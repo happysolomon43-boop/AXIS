@@ -2,7 +2,7 @@ import {act,fireEvent,render,screen,waitFor,within} from "@testing-library/react
 import {expect,test,vi} from "vitest";
 import {Binder} from "../src/binder/Binder";
 import {A,B,tree,list,listPath,row,part} from "./d18Fixtures";
-import {deferred,mockApi,internalError} from "./helpers";
+import {deferred,mockBinderApi as mockApi,internalError} from "./helpers";
 import {reply} from "./d06.fixtures";
 async function mount(openChapterId=A,locked=false){const open=vi.fn(),{calls}=mockApi([{method:"GET",path:listPath,reply:reply(list)}]);const ui=render(<Binder tree={tree} openChapterId={openChapterId} locked={locked} onOpenChapter={open}/>);await screen.findByRole("button",{name:"Open Chapter 2"});return {...ui,open,calls};}
 test("AXB-0131 AC1 selected chapter follows served order and does not navigate",async()=>{
