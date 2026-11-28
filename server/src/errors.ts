@@ -9,6 +9,7 @@ export type ErrorCode =
   | "write_conflict"
   | "not_in_book"
   | "pull_back_conflict"
+  | "end_revision_conflict"
   | "internal";
 
 export class AppError extends Error {
