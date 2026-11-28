@@ -1,46 +1,26 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { createChapter, listBookChapters, pullBackChapter } from "../api/endpoints";
+import { createChapter, listRevisionChapters, pullBackChapter, endChapterRevision } from "../api/endpoints";
 import { ApiError } from "../api/http";
-import type { BookRow, ChapterListItem } from "../api/types";
+import type { BookRow, RevisionChapterListItem } from "../api/types";
 import { copy } from "../copy";
 import { AxisMotif, ChevronGlyph } from "../glyphs";
-import { canPullBack, ChapterRow } from "./ChapterRow";
+import { canPullBack, canEndRevision, ChapterRow } from "./ChapterRow";
 import { useOverlayExit } from "../shell/useOverlayExit";
 import { fadeOutDriver } from "../shell/overlayExitMotion";
 
-type ChapterList = { state: "loading" | "failed" } | { state: "ready"; items: ChapterListItem[] };
+type ChapterList = { state: "loading" | "failed" } | { state: "ready"; items: RevisionChapterListItem[] };
 type GroupState = { list: ChapterList; expanded: boolean; adding: boolean; addFailed: boolean; selectedId: string | null };
 type Props = {
   book: BookRow; initiallyExpanded: boolean; refreshers: Set<() => void>;
   openChapterId?: string | null; locked?: boolean; onOpenChapter?: (chapterId: string) => void;
-  onChapterPullBackLanded?: (chapterId: string) => void; refreshToken?: number;
+  onChapterPullBackLanded?: (chapterId: string) => void; onChapterRevisionEnded?: (chapterId:string)=>void; refreshToken?: number;
 };
 type Target = { bookId: string; chapterId: string };
 type Attempt = Target & { active: string; phase: "posting" | "refreshing" | "settling" | "unsettled" | "checking"; uncertain: boolean;
-  epoch: number; initialOpen: string | null; focusRow: boolean; navigated?: boolean };
+  kind:"pull"|"end"; revisionToken?:string; startSequence:number; epoch: number; initialOpen: string | null; focusRow: boolean; navigated?: boolean };
 type Failure = { bookId: string; message: string };
 
 function record(value: unknown): value is Record<string, unknown> { return typeof value === "object" && value !== null && !Array.isArray(value); }
-function id(value: unknown, prefix: string): value is string {
-  return typeof value === "string" && new RegExp("^" + prefix + "_[0-9a-f]{12}$").test(value);
-}
-function validList(items: unknown, bookId: string): items is ChapterListItem[] {
-  const ids = new Set<string>();
-  return Array.isArray(items) && items.every(item => {
-    if (!record(item) || !id(item.id,"ch") || ids.has(item.id) || item.book_id !== bookId ||
-        typeof item.order_key !== "string" || !/^[0-9]{10}$/.test(item.order_key) ||
-        !(item.title === null || typeof item.title === "string") || typeof item.word_count !== "number" ||
-        !Number.isInteger(item.word_count) || item.word_count < 0 ||
-        !(item.version_id === null || id(item.version_id,"ver")) ||
-        !(item.active_version_id === null || id(item.active_version_id,"ver"))) return false;
-    ids.add(item.id);
-    if (item.sync === undefined) return true;
-    const sync = item.sync;
-    return record(sync) && typeof sync.same === "boolean" &&
-      ((sync.state === "draft_only" && !sync.same) || (sync.state === "in_book" && sync.same) ||
-      (sync.state === "edited" && !sync.same) || sync.state === "being_revised");
-  });
-}
 function refusal(error: unknown): { uncertain: boolean; message: string } {
   let message: string = copy["binder.pullBackFailed"];
   if (!(error instanceof ApiError)) return {uncertain:true,message};
@@ -54,6 +34,23 @@ function refusal(error: unknown): { uncertain: boolean; message: string } {
     if (error.details.reason === "active_changed") message = copy["binder.pullBackChanged"];
   }
   return {uncertain: !definite,message};
+}
+
+function endRefusal(error:unknown):string|null {
+  if(!(error instanceof ApiError))return null;
+  if(error.status===409&&error.code==="end_revision_conflict"&&record(error.details)&&Object.keys(error.details).length===1){
+    if(error.details.reason==="released_book")return copy["binder.endRevisionReleased"];
+    if(error.details.reason==="active_changed")return copy["binder.endRevisionActiveChanged"];
+    if(error.details.reason==="revision_changed")return copy["binder.endRevisionChanged"];
+    return null;
+  }
+  if((error.status===400&&error.code==="validation_failed")||
+    (error.status===401&&error.code==="auth_required")||
+    (error.status===404&&error.code==="not_found")||
+    (error.status===413&&error.code==="payload_too_large")||
+    (error.status===415&&error.code==="unsupported_media_type")||
+    (error.status===409&&error.code==="not_in_book"))return copy["binder.endRevisionFailed"];
+  return null;
 }
 
 export function usePullBackController() {
@@ -98,26 +95,29 @@ export function usePullBackController() {
 }
 export const PullBackContext = createContext<ReturnType<typeof usePullBackController> | null>(null);
 
-export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId = null, locked = false, onOpenChapter, onChapterPullBackLanded = () => {}, refreshToken = 0 }: Props) {
+export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId = null, locked = false, onOpenChapter, onChapterPullBackLanded = () => {}, onChapterRevisionEnded = () => {}, refreshToken = 0 }: Props) {
   const pullBack = useContext(PullBackContext);
   if (!pullBack) throw new Error("BookGroup requires its Binder controller");
   const controller = useRef(pullBack); controller.current = pullBack;
   const [view, setView] = useState<GroupState>({list:{state:"loading"}, expanded:initiallyExpanded, adding:false, addFailed:false, selectedId:null});
   const current = useRef(view);
   const latestRead = useRef(0);
+  const generation = useRef(0);
+  const admitted = useRef<{sequence:number;items:RevisionChapterListItem[]}|null>(null);
+  const invalidThrough = useRef(0);
   const mounted = useRef(false);
   const previousToken = useRef(refreshToken);
   const pendingRefresh = useRef(false);
-  const actions = useRef({locked,onOpenChapter,openChapterId,onChapterPullBackLanded,status:book.status});
+  const actions = useRef({locked,onOpenChapter,openChapterId,onChapterPullBackLanded,onChapterRevisionEnded,status:book.status});
   if (actions.current.openChapterId !== openChapterId) pullBack.epoch.current++;
-  actions.current = {locked,onOpenChapter,openChapterId,onChapterPullBackLanded,status:book.status};
+  actions.current = {locked,onOpenChapter,openChapterId,onChapterPullBackLanded,onChapterRevisionEnded,status:book.status};
   const group = useRef<HTMLLIElement>(null);
   const chapterList = useRef<HTMLOListElement>(null);
   const toggleButton = useRef<HTMLButtonElement>(null);
   const focusAfterRead = useRef<{id:string|null; previous:Element|null} | null>(null);
 
   function rowOpen(id: string | null) {
-    if (id === null) return null;
+    if (id === null || !current.current.expanded) return null;
     return Array.from(chapterList.current?.querySelectorAll<HTMLButtonElement>('[data-part="chapter-open"]') ?? [])
       .find(button => button.parentElement?.dataset.chapterId === id) ?? null;
   }
@@ -143,67 +143,91 @@ export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId =
   function applyLanding(a: Attempt) {
     const ctl=controller.current;
     if (!mounted.current || !ctl.mounted.current || ctl.pending.current !== a) return;
+    if(a.kind==="end"){ actions.current.onChapterRevisionEnded(a.chapterId); return; }
     actions.current.onChapterPullBackLanded(a.chapterId);
     const live=actions.current;
     if (current.current.expanded && !live.locked && live.openChapterId !== a.chapterId &&
         live.openChapterId === a.initialOpen && ctl.epoch.current === a.epoch && live.onOpenChapter) { a.navigated=true; navigate(a.chapterId); }
   }
 
-  const read = useCallback(async (blocking: boolean, write?: {failed:boolean;previousCount:number}, forAttempt?: Attempt) => {
-    const number = ++latestRead.current;
-    if (blocking) update({list:{state:"loading"}});
-    let items: ChapterListItem[];
-    try {
-      const result = await listBookChapters(book.id, 200);
-      if (!validList(result, book.id)) throw new Error("Unusable chapter list");
-      items = result;
-    } catch {
-      if (!mounted.current || latestRead.current !== number || (!write && current.current.adding)) return;
-      const ctl=controller.current, a=ctl.pending.current;
-      if (a?.bookId === book.id && a.phase !== "posting" && a.phase !== "refreshing") {
-        a.phase = "unsettled"; ctl.change(a);
-      } else if (a?.bookId === book.id && a.phase === "refreshing") {
-        ctl.end(a);
-        // Preserve the existing blocking failure path; a verified write needs no settlement.
-        update({list:{state:"failed"},adding:false,addFailed:false,selectedId:null});
-      } else if (!forAttempt) {
-        const focused=document.activeElement;
-        if (chapterList.current?.contains(focused)) focusAfterRead.current={id:null,previous:focused};
-        if (ctl.overlay.current?.payload.bookId === book.id) ctl.disposeMenu();
-        update({list:{state:"failed"},adding:false,addFailed:false,selectedId:null});
-      }
+  function liveAttempt(a:Attempt){
+    const ctl=controller.current;
+    return mounted.current && ctl.mounted.current && ctl.pending.current===a;
+  }
+
+  function finishEvidence(a:Attempt,items:RevisionChapterListItem[]|null) {
+    if(!liveAttempt(a))return;
+    const ctl=controller.current;
+    if(items===null){
+      if(a.phase==="refreshing"){ctl.end(a);return;}
+      a.phase="unsettled";ctl.change(a);
+      if(a.kind==="end")ctl.setFailure({bookId:book.id,message:copy["binder.endRevisionUnconfirmed"]});
       return;
     }
-    if (!mounted.current || latestRead.current !== number || (!write && current.current.adding)) return;
+    const focused=document.activeElement;
+    const check=group.current?.querySelector('[data-part="pull-back-check"]');
+    const item=items.find(x=>x.id===a.chapterId);
+    if(a.kind==="end"){
+      let message:string|null=copy["binder.endRevisionFailed"];
+      if(item){
+        if(item.active_version_id!==a.active)message=copy["binder.endRevisionActiveChanged"];
+        else if(item.revision_token===a.revisionToken)message=copy["binder.endRevisionStillMarked"];
+        else if(item.revision_token!==null)message=copy["binder.endRevisionChanged"];
+        else if(item.sync.state==="in_book"||item.sync.state==="edited")message=null;
+      }
+      ctl.setFailure(message===null?null:{bookId:book.id,message});
+      if(message===null)applyLanding(a);
+    }else{
+      const landed=a.phase!=="refreshing" && a.uncertain && item?.active_version_id===a.active && item.sync.state==="being_revised";
+      if(landed){ctl.setFailure(null);applyLanding(a);}
+    }
+    if(a.navigated)focusAfterRead.current=null;
+    else if(check && focused===check)focusAfterRead.current={id:items.some(x=>x.id===a.chapterId)?a.chapterId:null,previous:focused};
+    ctl.end(a);
+  }
+
+  const read = useCallback(async (blocking:boolean,write?:{failed:boolean;previousCount:number},forAttempt?:Attempt) => {
+    const number=++latestRead.current;
+    const cut=generation.current;
+    if(blocking)update({list:{state:"loading"}});
+    let items:RevisionChapterListItem[]|null=null;
+    try{items=(await listRevisionChapters(book.id)).chapters;}catch{/* Preserve last admitted rows for a silent read. */}
+    if(!mounted.current)return;
     const ctl=controller.current;
     const previous=current.current;
-    const nextSelected=previous.expanded ? (
-      items.some(x=>x.id===previous.selectedId) ? previous.selectedId :
-      items.some(x=>x.id===actions.current.openChapterId) ? actions.current.openChapterId : items[0]?.id ?? null
-    ) : null;
-    const focused=document.activeElement;
-    const row=focused?.closest('[data-part="chapter"]');
-    const rowId=row?.getAttribute("data-chapter-id");
-    const focusedHere=!!(row && chapterList.current?.contains(row));
-    if (ctl.overlay.current?.payload.bookId===book.id && (!previous.expanded || !items.some(x=>x.id===ctl.overlay.current?.payload.chapterId))) ctl.disposeMenu();
-    const nextRow=items.find(x=>x.id===rowId);
-    if (focusedHere && (!nextRow || (focused?.matches('[data-part="chapter-pull-back"]') && (!canPullBack(nextRow) || actions.current.status==="released")))) {
-      focusAfterRead.current={id:nextRow?.id??nextSelected,previous:focused};
+    const visible=previous.expanded && cut===generation.current && number>invalidThrough.current
+      && number>=(admitted.current?.sequence??0) && (Boolean(write)||!previous.adding);
+    if(items!==null && visible){
+      const nextSelected=items.some(x=>x.id===previous.selectedId)?previous.selectedId:
+        items.some(x=>x.id===actions.current.openChapterId)?actions.current.openChapterId:items[0]?.id??null;
+      const focused=document.activeElement;
+      const row=focused?.closest('[data-part="chapter"]');
+      const rowId=row?.getAttribute("data-chapter-id");
+      const focusedHere=!!(row&&chapterList.current?.contains(row));
+      const target=ctl.overlay.current?.payload;
+      if(target?.bookId===book.id&&!items.some(x=>x.id===target.chapterId))ctl.disposeMenu();
+      const nextRow=items.find(x=>x.id===rowId);
+      if(focusedHere&&(!nextRow||(focused?.matches('[data-part="chapter-pull-back"]')&&(!canPullBack(nextRow)||actions.current.status==="released")))){
+        focusAfterRead.current={id:nextRow?.id??nextSelected,previous:focused};
+      }
+      const old=previous.list;
+      const addFailed=write?write.failed&&items.length<=write.previousCount:
+        previous.addFailed&&(old.state==="ready"?items.length<=old.items.length:items.length===0);
+      admitted.current={sequence:number,items};
+      update({list:{state:"ready",items},adding:false,addFailed,selectedId:nextSelected});
+    }else if(items===null&&visible&&(blocking||write)&&number===latestRead.current){
+      const focused=document.activeElement;
+      if(chapterList.current?.contains(focused))focusAfterRead.current={id:null,previous:focused};
+      if(ctl.overlay.current?.payload.bookId===book.id)ctl.disposeMenu();
+      update({list:{state:"failed"},adding:false,addFailed:false,selectedId:null});
+    }else if(write&&previous.adding){
+      update({adding:false});
     }
-    const old=previous.list;
-    const addFailed=write ? write.failed && items.length<=write.previousCount :
-      previous.addFailed && (old.state==="ready" ? items.length<=old.items.length : items.length===0);
-    update({list:{state:"ready",items},adding:false,addFailed,selectedId:nextSelected});
-    const a=ctl.pending.current;
-    if (a?.bookId===book.id && a.phase!=="posting") {
-      const check=group.current?.querySelector('[data-part="pull-back-check"]');
-      const landed=a.phase!=="refreshing" && a.uncertain && items.some(x=>x.id===a.chapterId && x.active_version_id===a.active && x.sync?.state==="being_revised");
-      if (landed) { ctl.setFailure(null); applyLanding(a); }
-      if (a.navigated) focusAfterRead.current=null;
-      else if (focused===check) focusAfterRead.current={id:items.some(x=>x.id===a.chapterId)?a.chapterId:nextSelected,previous:focused};
-      ctl.end(a);
+    if(forAttempt&&liveAttempt(forAttempt)){
+      const later=admitted.current;
+      finishEvidence(forAttempt,later&&later.sequence>number?later.items:items);
     }
-  }, [book.id, update]);
+  },[book.id,update]);
 
   useEffect(() => {
     mounted.current=true;
@@ -214,7 +238,7 @@ export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId =
     refreshers.add(refresh);
     if (current.current.expanded) void read(true);
     return () => {
-      mounted.current=false; latestRead.current++; refreshers.delete(refresh);
+      mounted.current=false; latestRead.current++; generation.current++; refreshers.delete(refresh);
       const ctl=controller.current;
       if (ctl.overlay.current?.payload.bookId===book.id) ctl.disposeMenu();
       const a=ctl.pending.current;
@@ -233,6 +257,7 @@ export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId =
 
   function toggle() {
     const expanded=!current.current.expanded, ctl=controller.current;
+    generation.current++;
     if (!expanded) {
       if (group.current?.querySelector('[data-part="chapters"]')?.contains(document.activeElement)) {
         toggleButton.current?.focus();
@@ -265,11 +290,11 @@ export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId =
     if (state.expanded && state.list.state!=="loading") void read(state.list.state!=="ready");
   }
 
-  async function pullBackItem(item: ChapterListItem, fromMenu: boolean) {
+  async function pullBackItem(item: RevisionChapterListItem, fromMenu: boolean) {
     const ctl=controller.current, live=actions.current, list=current.current.list;
     const actual=list.state==="ready"?list.items.find(x=>x.id===item.id):undefined;
     if (!mounted.current || !current.current.expanded || live.locked || live.status==="released" || !actual || !canPullBack(actual) || actual.active_version_id===null || (fromMenu && (ctl.menu.current?.bookId!==book.id || ctl.menu.current.chapterId!==actual.id))) return;
-    const a:Attempt={bookId:book.id,chapterId:actual.id,active:actual.active_version_id,phase:"posting",uncertain:false,
+    const a:Attempt={bookId:book.id,chapterId:actual.id,active:actual.active_version_id,kind:"pull",startSequence:latestRead.current,phase:"posting",uncertain:false,
       epoch:ctl.epoch.current,initialOpen:live.openChapterId,focusRow:fromMenu};
     if (!ctl.begin(a)) return;
     if (fromMenu) rowOpen(actual.id)?.focus();
@@ -292,10 +317,56 @@ export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId =
     else ctl.end(a);
   }
 
+  async function endRevisionItem(item:RevisionChapterListItem) {
+    const ctl=controller.current, live=actions.current, list=current.current.list;
+    const actual=list.state==="ready"?list.items.find(x=>x.id===item.id):undefined;
+    if(!mounted.current||!current.current.expanded||live.locked||live.status==="released"||!actual||
+      !canEndRevision(actual)||actual.active_version_id===null||actual.revision_token===null||
+      actual.active_version_id!==item.active_version_id||actual.revision_token!==item.revision_token||
+      ctl.menu.current?.bookId!==book.id||ctl.menu.current.chapterId!==actual.id)return;
+    const a:Attempt={kind:"end",bookId:book.id,chapterId:actual.id,active:actual.active_version_id,revisionToken:actual.revision_token,
+      startSequence:latestRead.current,phase:"posting",uncertain:false,epoch:ctl.epoch.current,initialOpen:live.openChapterId,focusRow:true};
+    if(!ctl.begin(a))return;
+    rowOpen(actual.id)?.focus();
+    ctl.closeMenu();
+    ctl.setFailure({bookId:book.id,message:copy["binder.endingRevision"]});
+    try{
+      const result=await endChapterRevision(a.chapterId,book.id,{expected_active_version_id:a.active,expected_revision_token:actual.revision_token});
+      if(!liveAttempt(a))return;
+      const currentController=controller.current;
+      invalidThrough.current=Math.max(invalidThrough.current,a.startSequence);
+      const liveList=current.current.list;
+      const replace=(items:RevisionChapterListItem[])=>items.map(row=>
+        row.id===a.chapterId&&row.active_version_id===a.active&&row.revision_token===a.revisionToken?
+          {...row,sync:result.sync,revision_token:null}:row);
+      if(admitted.current)admitted.current={...admitted.current,items:replace(admitted.current.items)};
+      if(liveList.state==="ready")update({list:{state:"ready",items:replace(liveList.items)}});
+      currentController.setFailure(null);
+      applyLanding(a);
+      currentController.end(a);
+    }catch(error){
+      if(!liveAttempt(a))return;
+      const currentController=controller.current;
+      const message=endRefusal(error);
+      if(message!==null){
+        currentController.setFailure({bookId:book.id,message});
+        currentController.end(a);
+        if(current.current.expanded)await read(false);
+      }else{
+        a.uncertain=true;a.phase="settling";
+        currentController.setFailure({bookId:book.id,message:copy["binder.checkingEndRevision"]});
+        currentController.change(a);
+        await read(false,undefined,a);
+      }
+    }
+  }
+
   function checkAgain() {
     const ctl=controller.current,a=ctl.pending.current;
-    if (!mounted.current || !current.current.expanded || a?.bookId!==book.id || a.phase!=="unsettled") return;
-    a.phase="checking";ctl.change(a);void read(false,undefined,a);
+    if (!mounted.current || a?.bookId!==book.id || a.phase!=="unsettled") return;
+    a.phase="checking";ctl.change(a);
+    if(a.kind==="end")ctl.setFailure({bookId:book.id,message:copy["binder.checkingEndRevision"]});
+    void read(false,undefined,a);
   }
 
   const {list,expanded,adding,addFailed,selectedId}=view;
@@ -332,10 +403,9 @@ export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId =
             onMenu={()=>pullBack.openMenu({bookId:book.id,chapterId:item.id})} onDismiss={pullBack.closeMenu}
             onMove={direction=>rowOpen(list.items[index+direction]?.id??item.id)?.focus()}
             onOpen={()=>navigate(item.id)} onPullBack={fromMenu=>{void pullBackItem(item,fromMenu);}}
-            pendingPullBack={pending?.chapterId??null}/>)}
+            onEndRevision={()=>{void endRevisionItem(item);}}
+            operationPending={pending!==null} pendingPullBack={pending?.kind==="pull"?pending.chapterId:null}/>)}
         </ol>}
-        {expanded&&status!==null&&<p className={"ax-binder__pullback-failure"+(unsettled?" ax-binder__pullback-failure--unsettled":"")} data-part="pull-back-failure" role="status">{status}</p>}
-        {expanded&&unsettled&&<button className="ax-button ax-button--quiet ax-binder__pullback-check" data-part="pull-back-check" type="button" aria-disabled={pending?.phase==="checking"||undefined} onClick={checkAgain}>{copy["binder.pullBackCheck"]}</button>}
         {state==="ready"&&<>
           <button type="button" data-part="add-chapter" className="ax-button ax-button--secondary" aria-disabled={adding||locked} onClick={()=>{void addChapter(false);}}>
             {adding?copy["binder.adding"]:copy["binder.addChapter"]}
@@ -343,6 +413,8 @@ export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId =
           {addFailed&&<p role="alert" data-part="add-failure">{copy["binder.addChapterFailed"]}</p>}
         </>}
       </div>
+        {status!==null&&<p className={"ax-binder__pullback-failure"+(unsettled?" ax-binder__pullback-failure--unsettled":"")} data-part="pull-back-failure" role="status">{status}</p>}
+        {unsettled&&<button className="ax-button ax-button--quiet ax-binder__pullback-check" data-part="pull-back-check" type="button" aria-disabled={pending?.phase==="checking"||undefined} onClick={checkAgain}>{copy["binder.pullBackCheck"]}</button>}
     </li>
   );
 }
