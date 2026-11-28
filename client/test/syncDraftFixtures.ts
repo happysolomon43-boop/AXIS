@@ -6,7 +6,7 @@ import type { ChapterDetail, ChapterSync } from "../src/api/types";
 import { Shell } from "../src/shell/Shell";
 import { chapterPath, detailText, reply } from "./d06.fixtures";
 import { draftNone } from "./draftFixtures";
-import { chaptersPath, mockApi } from "./helpers";
+import { chaptersPath, mockBinderApi as mockApi } from "./helpers";
 import { historyPath, versionPath, versionTextB } from "./historyFixtures";
 import { pbList, pbTree } from "./pullbackFixtures";
 import { historyAfterRestore, historyH3, restorePath, restoreReply, rowB } from "./restoreFixtures";
