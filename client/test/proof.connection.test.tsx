@@ -12,7 +12,7 @@ test("AXB-0126 AC2 same named Connection trace: list failure then explicit retry
   const {calls}=mockApi([
     {method:"GET",path:service+"/series",reply:(_,n)=>{const step=expectedTrace[n];return {status:step.status,body:step.body,headers:{"Access-Control-Allow-Origin":step.origin}};}},
     {method:"GET",path:service+"/series/"+series.id,reply:()=>{const step=expectedTrace[2];return {status:step.status,body:step.body,headers:{"Access-Control-Allow-Origin":step.origin}};}},
-    {method:"GET",path:service+"/books/"+book.id+"/chapters",reply:{status:200,body:{chapters:[]}}},
+    {method:"GET",path:service+"/books/"+book.id+"/chapters?view=revision-episodes",reply:{status:200,body:{chapters:[]}}},
   ]);
   const transport=vi.mocked(fetch);
   const implementation=transport.getMockImplementation()!;
