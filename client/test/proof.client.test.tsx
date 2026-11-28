@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { expect, test, vi } from "vitest";
 import { App } from "../src/App";
 import type { ChapterListItem } from "../src/api/types";
-import { chapterA, chaptersPath, mockApi, seriesA, seriesPath, treeA } from "./helpers";
+import { chapterA, chaptersPath, legacyChaptersPath, mockBinderApi as mockApi, seriesA, seriesPath, treeA } from "./helpers";
 
 test("AXB-0034 AC2 recovers a lost chapter response without writing a second chapter", async () => {
   const originalFetch = globalThis.fetch;
@@ -14,7 +14,7 @@ test("AXB-0034 AC2 recovers a lost chapter response without writing a second cha
     { method: "GET", path: chaptersPath, reply: () => ({ status: 200, body: { chapters: stored } }) },
     {
       method: "POST",
-      path: chaptersPath,
+      path: legacyChaptersPath,
       reply: () => {
         stored.push(chapterA);
         return "network";
@@ -36,7 +36,7 @@ test("AXB-0034 AC2 recovers a lost chapter response without writing a second cha
     expect(stored).toEqual([chapterA]);
     expect(calls.filter(({ method }) => method === "POST")).toHaveLength(1);
     expect(calls.slice(-2).map(({ method, path }) => [method, path]))
-      .toEqual([["POST", chaptersPath], ["GET", chaptersPath]]);
+      .toEqual([["POST", legacyChaptersPath], ["GET", chaptersPath]]);
   } finally {
     cleanup();
     vi.unstubAllGlobals();
