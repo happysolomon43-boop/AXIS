@@ -5,7 +5,7 @@ import css from "../src/shell/drawer.css?raw";
 import { Shell } from "../src/shell/Shell";
 import { chapterList, chapterPath, detailText, fourRows, reply } from "./d06.fixtures";
 import { contrast } from "./draftFixtures";
-import { chaptersPath, mockApi, treeA } from "./helpers";
+import { chaptersPath, mockBinderApi as mockApi, treeA } from "./helpers";
 import { historyColors, historyPath, historyTwo, permittedHistoryTokens } from "./historyFixtures";
 
 test("AC1 draws the drawer, quiet Close button, History door and open-only underline", async () => {
