@@ -5,7 +5,7 @@ import css from "../src/binder/open.css?raw";
 import binderSource from "../src/binder/Binder.tsx?raw";
 import syncLayoutCss from "../src/binder/sync-layout.css?raw";
 import syncCss from "../src/styles/binder-sync.css?raw";
-import { chaptersPath, deferred, mockApi, treeA } from "./helpers";
+import { chaptersPath, deferred, mockBinderApi as mockApi, treeA } from "./helpers";
 import { chapterList, fourRows, reply } from "./d06.fixtures";
 import { contrast } from "./draftFixtures";
 
