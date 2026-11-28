@@ -1,0 +1,4 @@
+@keyframes ax-binder-menu-arrive { from { opacity: 0; } to { opacity: 1; } }
+.ax-binder__menu { animation: ax-binder-menu-arrive var(--ax-dur-enter) var(--ax-ease-out) both; }
+.ax-binder__menu[inert] { pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { .ax-binder__menu { animation: none; } }
