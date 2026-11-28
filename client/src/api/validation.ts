@@ -1,6 +1,6 @@
 import { serializeBlocks } from "../editor/model";
 import { checkParagraphLineage } from "../editor/paragraphLineage";
-import type { EditorDocument, EditorWorkingState, EditorLineageState, ChapterDetail, ChapterRow, ChapterSync, WorkingDraftHead, VersionBlock, VersionRow, WorkingState } from "./types";
+import type { RevisionChapterListItem, EndRevisionRequest, EndRevisionWritten, EditorDocument, EditorWorkingState, EditorLineageState, ChapterDetail, ChapterRow, ChapterSync, WorkingDraftHead, VersionBlock, VersionRow, WorkingState } from "./types";
 
 export function object(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -165,4 +165,30 @@ export function validEditorLineageState(value:unknown,expectedChapter:string):va
   const {paragraph_lineage,...legacy}=value;
   return validEditorWorkingState(legacy,expectedChapter) &&
     (paragraph_lineage===null||(legacy.editor_document!==null&&checkParagraphLineage(paragraph_lineage,legacy.editor_document)));
+}
+
+export function validRevisionChapters(value: unknown, expectedBook: string): value is {chapters:RevisionChapterListItem[]} {
+  if (!exactObject(value, ["chapters"]) || !Array.isArray(value.chapters)) return false;
+  let previous = "";
+  const seen = new Set<string>();
+  for (const row of value.chapters) {
+    if (!exactObject(row, ["id","book_id","order_key","title","word_count","version_id","active_version_id","sync","revision_token"])
+      || typeof row.id !== "string" || !validChapter({id:row.id,book_id:row.book_id,order_key:row.order_key},row.id,expectedBook)
+      || seen.has(row.id) || !nullableString(row.title) || !integer(row.word_count,0)
+      || (row.version_id !== null && !versionId(row.version_id))
+      || (row.active_version_id !== null && !versionId(row.active_version_id))
+      || !validSync(row.sync) || (row.active_version_id === null) !== (row.sync.state === "draft_only")
+      || (row.sync.state === "being_revised" ? !uuidV4(row.revision_token) : row.revision_token !== null)) return false;
+    const key = String(row.order_key) + row.id;
+    if (key <= previous) return false;
+    previous = key;
+    seen.add(row.id);
+  }
+  return true;
+}
+export function validEndRevision(value:unknown,chapter:string,book:string,body:EndRevisionRequest):value is EndRevisionWritten {
+  return exactObject(value,["chapter","active_version_id","sync"])
+    && validChapter(value.chapter,chapter,book)
+    && versionId(value.active_version_id) && value.active_version_id === body.expected_active_version_id
+    && validSync(value.sync) && (value.sync.state === "in_book" || value.sync.state === "edited");
 }
