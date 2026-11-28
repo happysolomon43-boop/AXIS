@@ -6,7 +6,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { Shell } from "../src/shell/Shell";
 import { chapterList, chapterPath, detailText, fourRows, reply } from "./d06.fixtures";
 import { draftNone, edit, fakeClock } from "./draftFixtures";
-import { chaptersPath, deferred, mockApi, treeA, type Call } from "./helpers";
+import { chaptersPath, deferred, mockBinderApi as mockApi, treeA, type Call } from "./helpers";
 import { historyPath, versionPath, versionTextB } from "./historyFixtures";
 import { historyAfterRestore, historyH3, restorePath, restoreReply, rowB } from "./restoreFixtures";
 
