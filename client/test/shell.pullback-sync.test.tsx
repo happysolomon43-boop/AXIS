@@ -6,7 +6,7 @@ import { Shell } from "../src/shell/Shell";
 import type { ChapterSync } from "../src/api/types";
 import { b, chapterA, chapterPath, detailText, reply } from "./d06.fixtures";
 import { draftNone, draftPath } from "./draftFixtures";
-import { chaptersPath, deferred, mockApi } from "./helpers";
+import { chaptersPath, deferred, mockBinderApi as mockApi } from "./helpers";
 import { pbTree, pbList, pullBackReplyB } from "./pullbackFixtures";
 import { syncInBook, syncRevisedSame, withSync } from "./syncDraftFixtures";
 const editor = vi.hoisted(() => ({ view: null as EditorView | null }));
