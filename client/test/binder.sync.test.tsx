@@ -3,7 +3,7 @@ import { expect, test } from "vitest";
 import type { ChapterSync } from "../src/api/types";
 import { Binder } from "../src/binder/Binder";
 import { syncChip, versionChip } from "../src/binder/format";
-import { chaptersPath, mockApi } from "./helpers";
+import { chaptersPath, mockBinderApi as mockApi } from "./helpers";
 import { pbList, pbListAfterB, pbTree } from "./pullbackFixtures";
 
 const labels = ["Draft only", null, "In Book, edited since upload", "Being revised, no changes yet", "Being revised"];
