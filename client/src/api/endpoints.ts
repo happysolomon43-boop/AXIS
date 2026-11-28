@@ -1,6 +1,6 @@
 import { ApiError, request } from "./http";
-import { exactObject, integer, orderedBlocks, revision, uuidV4, validChapter, validSync, validVersionRow, validWorkingState, validEditorWorkingState, validEditorLineageState, versionId } from "./validation";
-import type { SnapshotLifecycle, SnapshotLabelAction, SnapshotLabelResult, CaptureRequest, CaptureResult, ChapterCreated, ChapterDetail, ChapterHistory, ChapterListItem, ChapterSync, NamedSnapshot, DraftDetail, DraftWritten, PullBackRequest, PullBackWritten, SeriesRow, SeriesTree, VersionText, EditorDocument, EditorWorkingState, EditorLineageState, ParagraphLineageRecord, WorkingState, WriteOperation, WriteRequest, WriteResult } from "./types";
+import { validRevisionChapters, validEndRevision, exactObject, integer, orderedBlocks, revision, uuidV4, validChapter, validSync, validVersionRow, validWorkingState, validEditorWorkingState, validEditorLineageState, versionId } from "./validation";
+import type { RevisionChapterListItem, EndRevisionRequest, EndRevisionWritten, SnapshotLifecycle, SnapshotLabelAction, SnapshotLabelResult, CaptureRequest, CaptureResult, ChapterCreated, ChapterDetail, ChapterHistory, ChapterListItem, ChapterSync, NamedSnapshot, DraftDetail, DraftWritten, PullBackRequest, PullBackWritten, SeriesRow, SeriesTree, VersionText, EditorDocument, EditorWorkingState, EditorLineageState, ParagraphLineageRecord, WorkingState, WriteOperation, WriteRequest, WriteResult } from "./types";
 
 export function listSeries(): Promise<SeriesRow[]>;
 export function listSeries(expectedSuccessStatus: 200): Promise<SeriesRow[]>;
@@ -262,4 +262,17 @@ export async function changeSnapshotLabel(chapterId:string, id:string, body:Snap
   if (body.action==="remove" ? result.snapshot!==null :
     !validNamedSnapshot(result.snapshot,chapterId,id) || result.snapshot.name!==body.name || result.can_name_snapshot!==false) return null;
   return {chapter_id:chapterId,version_id:id,snapshot_lifecycle:result.snapshot_lifecycle,snapshot:result.snapshot as NamedSnapshot|null,can_name_snapshot:result.can_name_snapshot};
+}
+
+export async function listRevisionChapters(bookId:string):Promise<{chapters:RevisionChapterListItem[]}> {
+  const result = await request<unknown>("GET",`/books/${encodeURIComponent(bookId)}/chapters?view=revision-episodes`,undefined,200);
+  if (!validRevisionChapters(result,bookId)) throw new ApiError(200,"unreadable");
+  return result;
+}
+
+export async function endChapterRevision(chapterId:string,bookId:string,body:EndRevisionRequest):Promise<EndRevisionWritten> {
+  const guards = {expected_active_version_id:body.expected_active_version_id,expected_revision_token:body.expected_revision_token};
+  const result = await request<unknown>("POST",`/chapters/${encodeURIComponent(chapterId)}/end-revision`,guards,200);
+  if (!validEndRevision(result,chapterId,bookId,guards)) throw new ApiError(200,"unreadable");
+  return result;
 }
