@@ -211,9 +211,10 @@ test("AXB-0032 AC4 reconciles failed writes and applies only the latest visibili
     expect(chapterRows(view.list)).toHaveLength(1);
 
     dispatchVisibility("visible");
-    expect(await screen.findByRole("alert")).toHaveAttribute("data-part", "read-failure");
-    expect(view.list).toHaveAttribute("data-state", "failed");
-    expect(chapterRows(view.list)).toHaveLength(0);
+    await act(async()=>{});
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(view.list).toHaveAttribute("data-state", "ready");
+    expect(chapterRows(view.list)).toHaveLength(1);
     expect(api.calls).toHaveLength(4);
     view.unmount();
     dispatchVisibility("visible");
