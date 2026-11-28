@@ -26,6 +26,7 @@ type Props = {
   restoredVersionId?: string;
   onDocumentChange?: () => void;
   syncRefreshToken?: number;
+  pullBackMetadataToken?:number;
   onLockChange: (locked: boolean) => void;
   onWritten: () => void;
   onEditorReady?: (view: EditorView) => void;
@@ -153,7 +154,7 @@ function fromRead(detail: EditorLineageState): Ready {
   };
 }
 
-export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefreshToken = 0, onLockChange, onWritten, onEditorReady, onEditorDispose, onDocumentChange, pageOwnsText }: Props) {
+export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefreshToken = 0, pullBackMetadataToken = syncRefreshToken, onLockChange, onWritten, onEditorReady, onEditorDispose, onDocumentChange, pageOwnsText }: Props) {
   const [snapshot, setSnapshot] = useState<Snapshot>({ state: "loading" });
   const [identityFailed, setIdentityFailed] = useState(false);
   const current = useRef(snapshot);
@@ -202,7 +203,9 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
   const autosaveBasis = ordinarySnapshot.current;
   const ordinary = useRef({ generation: 0, active: 0 });
   const baseGeneration = useRef(0);
-  const handledBaseToken = useRef(syncRefreshToken);
+  const handledBaseToken = useRef(pullBackMetadataToken);
+  const latestBaseToken=useRef(pullBackMetadataToken);
+  latestBaseToken.current=pullBackMetadataToken;
   const latestSyncToken = useRef(syncRefreshToken);
   const handledSyncToken = useRef(syncRefreshToken);
   const syncInFlight = useRef<{ token: number; generation: number } | null>(null);
@@ -581,7 +584,7 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
   // The chip projection and the base check are independent. Only the notice's clean,
   // idle editor can adopt new metadata; no writer action waits for these reads.
   useEffect(() => {
-    const token = latestSyncToken.current;
+    const token = latestBaseToken.current;
     if (token <= handledBaseToken.current) return;
     handledBaseToken.current = token;
     const s = current.current;
@@ -596,7 +599,7 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
       const live = current.current;
       return mounted.current && generation.current === number && editor.current === view &&
         view.state.doc === doc && baseGeneration.current === checkGeneration &&
-        latestSyncToken.current === token && ordinary.current === activity && activity.active === 0 &&
+        latestBaseToken.current === token && ordinary.current === activity && activity.active === 0 &&
         live.state === "ready" && live.doc === original && !dirty(live) && live.phase === null &&
         !live.stopped && !live.capturing && !live.autosaveInFlight &&
         (live.persistedDoc && sameContentDoc(live.doc, live.persistedDoc) && live.persistedRaw !== null ? live.persistedRaw : live.baselineRaw) === raw;
@@ -620,7 +623,7 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
       } catch { /* Background verification leaves the previous guards intact. */ }
     }
     void verifyBase();
-  }, [chapterId, syncRefreshToken]);
+  }, [chapterId, pullBackMetadataToken]);
 
   // A stopped ordinary autosave dismisses an idle capture form.
   useLayoutEffect(() => {
