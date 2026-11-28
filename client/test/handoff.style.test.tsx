@@ -8,7 +8,7 @@ import css from "../src/styles/binder-sync.css?raw";
 import draftSource from "../src/draft/Draft.tsx?raw";
 import { b, chapterA, chapterPath, detailText, reply } from "./d06.fixtures";
 import { draftNone, draftPath } from "./draftFixtures";
-import { chaptersPath, deferred, mockApi } from "./helpers";
+import { chaptersPath, deferred, mockBinderApi as mockApi } from "./helpers";
 import { internalEnvelope } from "./historyFixtures";
 import { pbList, pbTree, pullBackReplyB, chapterNotFoundEnvelope } from "./pullbackFixtures";
 import { syncDraftOnly, syncInBook, syncEdited, syncRevisedSame, syncRevised, withSync } from "./syncDraftFixtures";
