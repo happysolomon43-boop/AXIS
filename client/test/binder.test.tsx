@@ -4,7 +4,7 @@ import type { ChapterListItem, SeriesTree } from "../src/api/types";
 import { Binder } from "../src/binder/Binder";
 import binderCss from "../src/binder/binder.css?raw";
 import baseCss from "../src/styles/base.css?raw";
-import { bookA, bookC, chapterA, chaptersPath, createdChapter, deferred, internalError, mockApi, treeA } from "./helpers";
+import { bookA, bookC, chapterA, chaptersPath, legacyChaptersPath, createdChapter, deferred, internalError, mockBinderApi as mockApi, treeA } from "./helpers";
 
 const chapters = (items: ChapterListItem[]) => ({ status: 200, body: { chapters: items } });
 const fixtures: ChapterListItem[] = [
@@ -19,7 +19,7 @@ const fixtures: ChapterListItem[] = [
   },
   { ...chapterA, id: "ch_00000000000d", order_key: "0000004000", version_id: null },
 ];
-const secondPath = `/api/books/${bookC.id}/chapters`;
+const secondPath = `/api/books/${bookC.id}/chapters?view=revision-episodes`;
 const created = { status: 201, body: createdChapter };
 
 function mountBinder(tree: SeriesTree = treeA) {
@@ -118,7 +118,7 @@ test("AXB-0032 AC3 adds one empty chapter and draws the subsequent GET result", 
   const pending = deferred<typeof created>();
   const { calls } = mockApi([
     { method: "GET", path: chaptersPath, reply: (_, n) => chapters(n === 0 ? [] : [chapterA]) },
-    { method: "POST", path: chaptersPath, reply: () => pending.promise },
+    { method: "POST", path: legacyChaptersPath, reply: () => pending.promise },
   ]);
   const { list } = mountBinder();
   const button = await addButton();
@@ -143,7 +143,7 @@ test("AXB-0032 AC4 reconciles failed writes and applies only the latest visibili
   const stored: ChapterListItem[] = [];
   let api = mockApi([
     { method: "GET", path: chaptersPath, reply: () => chapters(stored) },
-    { method: "POST", path: chaptersPath, reply: () => { stored.push(chapterA); return "network"; } },
+    { method: "POST", path: legacyChaptersPath, reply: () => { stored.push(chapterA); return "network"; } },
   ]);
   mountBinder();
   fireEvent.click(await addButton());
@@ -156,7 +156,7 @@ test("AXB-0032 AC4 reconciles failed writes and applies only the latest visibili
   const recheck = deferred<ReturnType<typeof chapters>>();
   api = mockApi([
     { method: "GET", path: chaptersPath, reply: (_, n) => n === 0 ? chapters([]) : recheck.promise },
-    { method: "POST", path: chaptersPath, reply: internalError },
+    { method: "POST", path: legacyChaptersPath, reply: internalError },
   ]);
   let view = mountBinder();
   fireEvent.click(await addButton());
@@ -171,7 +171,7 @@ test("AXB-0032 AC4 reconciles failed writes and applies only the latest visibili
 
   mockApi([
     { method: "GET", path: chaptersPath, reply: (_, n) => n === 0 ? chapters([]) : internalError },
-    { method: "POST", path: chaptersPath, reply: created },
+    { method: "POST", path: legacyChaptersPath, reply: created },
   ]);
   view = mountBinder();
   fireEvent.click(await addButton());
