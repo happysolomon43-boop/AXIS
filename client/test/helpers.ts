@@ -71,7 +71,29 @@ export const chapterA: ChapterListItem = {
 };
 
 export const seriesPath = "/api/series";
-export const chaptersPath = `/api/books/${bookA.id}/chapters`;
+export const legacyChaptersPath = `/api/books/${bookA.id}/chapters`;
+export const chaptersPath = legacyChaptersPath+"?view=revision-episodes";
 export const internalError = {
   status: 500, body: { error: { code: "internal", message: "Internal error", details: null } },
 };
+
+/** Upgrade only inherited, intentionally legacy-shaped Binder fixtures. New
+ * endpoint tests use mockApi directly and therefore exercise strict decoding. */
+export function revisionFixture(body:unknown):unknown {
+  if(!body||typeof body!=="object"||!("chapters" in body)||!Array.isArray(body.chapters))return body;
+  return {...body,chapters:body.chapters.map((row:ChapterListItem&{revision_token?:string|null})=>{
+    if(!row||typeof row!=="object"||"revision_token" in row)return row;
+    const sync=row.sync??(row.active_version_id===null?{state:"draft_only",same:false}:row.active_version_id===row.version_id?{state:"in_book",same:true}:{state:"edited",same:false});
+    return {...row,sync,revision_token:sync.state==="being_revised"?"00000000-0000-4000-8000-"+row.id.slice(3):null};
+  })};
+}
+export function mockBinderApi(handlers:Handler[]){
+  return mockApi(handlers.map(handler=>{
+    if(handler.method!=="GET"||typeof handler.path!=="string"||!handler.path.endsWith("?view=revision-episodes"))return handler;
+    const original=handler.reply;
+    return {...handler,reply:async(call:Call,n:number)=>{
+      const result=typeof original==="function"?await original(call,n):original;
+      return result==="network"||result.status!==200?result:{...result,body:revisionFixture(result.body)};
+    }};
+  }));
+}
