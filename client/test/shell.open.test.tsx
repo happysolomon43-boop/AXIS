@@ -2,7 +2,7 @@ import { workingPath, workingRead } from "./writeFixtures";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { Shell } from "../src/shell/Shell";
-import { chaptersPath, mockApi, treeA } from "./helpers";
+import { chaptersPath, mockBinderApi as mockApi, treeA } from "./helpers";
 import { chapterList, chapterPath, detailText, fourRows, reply } from "./d06.fixtures";
 import { draftPath } from "./draftFixtures";
 
