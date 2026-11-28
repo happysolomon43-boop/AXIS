@@ -5,7 +5,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { Shell } from "../src/shell/Shell";
 import { chapterPath, detailText, reply } from "./d06.fixtures";
 import { edit, fakeClock } from "./draftFixtures";
-import { chaptersPath, deferred, mockApi } from "./helpers";
+import { chaptersPath, deferred, mockBinderApi as mockApi } from "./helpers";
 import { pbList, pbListAfterB, pbTree } from "./pullbackFixtures";
 
 const editor = vi.hoisted(() => ({ view: null as EditorView | null }));
