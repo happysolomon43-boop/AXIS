@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { expect, test, vi } from "vitest";
 import { Binder } from "../src/binder/Binder";
 import { reply } from "./d06.fixtures";
-import { bookC, chaptersPath, deferred, mockApi, type Call } from "./helpers";
+import { bookC, chaptersPath, deferred, mockBinderApi as mockApi, type Call } from "./helpers";
 import { internalEnvelope } from "./historyFixtures";
 import { notInBookEnvelope, pbList, pbListAfterB, pbListAfterC, pbTree, pullBackReplyB } from "./pullbackFixtures";
 
@@ -20,7 +20,7 @@ const ready = () => screen.findByRole("button", { name: names[0] });
 
 test("AXB-0072 AC1 offers the action on the two eligible rows and respects the Draft lock", async () => {
   const secondBook = { ...pbTree, books: [...pbTree.books, bookC] };
-  const secondBookPath = `/api/books/${bookC.id}/chapters`;
+  const secondBookPath = `/api/books/${bookC.id}/chapters?view=revision-episodes`;
   const anotherChapter = { ...b, id: "ch_00000000000f", book_id: bookC.id, title: "The Next Book" };
   const post = deferred<typeof pullBackReplyB>();
   const { calls } = mockApi([
