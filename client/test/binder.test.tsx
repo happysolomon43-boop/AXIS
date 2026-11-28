@@ -8,13 +8,13 @@ import { bookA, bookC, chapterA, chaptersPath, legacyChaptersPath, createdChapte
 
 const chapters = (items: ChapterListItem[]) => ({ status: 200, body: { chapters: items } });
 const fixtures: ChapterListItem[] = [
-  { ...chapterA, order_key: "0000003000", title: "Chapter One", word_count: 10 },
+  { ...chapterA, order_key: "0000001000", title: "Chapter One", word_count: 10 },
   {
     ...chapterA, id: "ch_00000000000b", order_key: "0000002000", word_count: 1,
     version_id: "ver_00000000000b", active_version_id: "ver_00000000000b",
   },
   {
-    ...chapterA, id: "ch_00000000000c", word_count: 3404,
+    ...chapterA, id: "ch_00000000000c", order_key: "0000003000", word_count: 3404,
     version_id: "ver_00000000000d", active_version_id: "ver_00000000000c",
   },
   { ...chapterA, id: "ch_00000000000d", order_key: "0000004000", version_id: null },
@@ -255,7 +255,7 @@ test("AXB-0032 AC5 applies the exact Binder design across the named parts and st
   const parts = [["numeral", "title", "count", "chip"], ["numeral", "count"], ["numeral", "count", "chip"], ["numeral", "count", "chip"]] as const;
   chapterRows(list).forEach((row, index) => {
     expect(row).toHaveClass("ax-binder-chapter");
-    expect([...row.children].map((child) => child.getAttribute("data-part"))).toEqual([...(index===0?["selected-rule"]:[]), ...parts[index], "chapter-menu-trigger", "chapter-open"]);
+    expect([...row.children].map((child) => child.getAttribute("data-part"))).toEqual([...(index===0?["selected-rule"]:[]), ...parts[index], "chapter-menu-trigger", ...([1,2].includes(index)?["chapter-pull-back"]:[]), "chapter-open"]);
     for (const part of parts[index]) expect(row.querySelector(`[data-part="${part}"]`)).toHaveClass(classes[part]);
   });
 
