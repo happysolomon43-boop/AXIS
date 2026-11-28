@@ -8,7 +8,7 @@ import { writeChapter, type ChapterWriteBody } from "../writes/ordinary.js";
 import { getWriteReceipt } from "../writes/receipts.js";
 import {
   activateVersion, createChapterWithFirstVersion, findOwnedBook,
-  findOwnedChapter, getChapterDetail, getChapterHistory, listBookChapters,
+  findOwnedChapter, getChapterDetail, getChapterHistory, listBookChapters, assertRevisionChapters,
   type BookChapters,
 } from "./repo.js";
 import { checkContent } from "./validate.js";
@@ -147,11 +147,20 @@ export function registerCorpusRoutes(app: FastifyInstance, { pool }: Deps): void
     },
   );
 
-  app.get<{ Params: ChapterParams; Reply: BookChapters }>(bookChaptersPath, async (request) => {
+  app.get<{ Params: ChapterParams; Reply: BookChapters }>(bookChaptersPath, async (request, reply) => {
     const ownerId = requireUser(request);
     const { id } = request.params;
     if (isMalformedId(id)) throw bookNotFound();
 
+    const url = request.raw.url ?? "";
+    const separator = url.indexOf("?");
+    const views = new URLSearchParams(separator === -1 ? "" : url.slice(separator + 1)).getAll("view");
+    if (views.length === 1 && views[0] === "revision-episodes") {
+      const chapters = await listBookChapters(pool, id, ownerId, true);
+      if (!chapters) throw bookNotFound();
+      assertRevisionChapters(chapters,id);
+      return reply.header("Cache-Control","no-store").code(200).send({chapters});
+    }
     const chapters = await listBookChapters(pool, id, ownerId);
     if (!chapters) throw bookNotFound();
     return { chapters };
