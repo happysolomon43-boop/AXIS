@@ -51,6 +51,9 @@ jobs:
       - name: D22 drawing acceptance
         working-directory: client
         run: npm test -- draft-lineage-drawing.test.tsx draft-lineage-styles.test.ts
+      - name: D23 client affected acceptance
+        working-directory: client
+        run: npm test -- revision-endpoints.test.ts binder-overlay-exit.test.tsx binder-end-revision.test.tsx binder.chapter-menu.test.tsx binder.pullback-menu.test.tsx binder.pullback-notice.test.tsx draft.sync-refresh.test.tsx draft.pullback-base.test.tsx shell.pullback-sync.test.tsx shell-compare-page.test.tsx draft-paragraph-lineage.test.tsx binder-menu-motion.test.tsx binder-end-revision-drawing.test.tsx binder-menu.design.test.ts binder-pullback-check.design.test.ts
       - name: Client production build
         working-directory: client
         run: npm run build
@@ -63,11 +66,14 @@ jobs:
       - name: D22 server affected acceptance
         working-directory: server
         run: npm test -- draft-paragraph-lineage.schema.test.ts draft-paragraph-lineage.test.ts draft-paragraph-lineage.api.test.ts proof.draft-paragraph-lineage.test.ts draft-editor-document.schema.test.ts draft-editor-document.test.ts draft-editor-document.api.test.ts proof.draft-editor-document.test.ts
+      - name: D23 server affected acceptance and rollback probe
+        working-directory: server
+        run: npm test -- revision-mark.schema.test.ts end-revision.api.test.ts revision-chapter-list.api.test.ts pullback.api.test.ts chapter-sync.api.test.ts proof.end-revision.test.ts
       - name: Migration verification and isolated rollback
         working-directory: server
         run: |
           npm run migrate
-          test "$(psql "$DATABASE_URL" -Atc 'SELECT count(*) FROM schema_migrations')" = 18
+          test "$(psql "$DATABASE_URL" -Atc 'SELECT count(*) FROM schema_migrations')" = 19
           psql "$DATABASE_URL" -Atc 'SELECT row_to_json(named_cuts) FROM named_cuts' > "$RUNNER_TEMP/named_cuts-backup.jsonl"
           test "$(wc -l < "$RUNNER_TEMP/named_cuts-backup.jsonl" | tr -d ' ')" = "$(psql "$DATABASE_URL" -Atc 'SELECT count(*) FROM named_cuts')"
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c 'TRUNCATE series CASCADE'
@@ -75,7 +81,7 @@ jobs:
             psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1 -f "$f"
           done
           npm run migrate
-          test "$(psql "$DATABASE_URL" -Atc 'SELECT count(*) FROM schema_migrations')" = 18
+          test "$(psql "$DATABASE_URL" -Atc 'SELECT count(*) FROM schema_migrations')" = 19
       - name: D06 live preview proxy smoke and graceful shutdown
         run: node .github/scripts/d06-smoke.mjs
       - name: D07 live preview proxy smoke and graceful shutdown
