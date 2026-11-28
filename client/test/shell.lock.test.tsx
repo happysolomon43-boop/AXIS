@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { Shell } from "../src/shell/Shell";
-import { chaptersPath, mockApi, treeA } from "./helpers";
+import { chaptersPath, mockBinderApi as mockApi, treeA } from "./helpers";
 import { chapterList, fourRows } from "./d06.fixtures";
 
 vi.mock("../src/draft/Draft", () => ({ Draft: ({ onLockChange, onWritten }: { onLockChange: (locked: boolean) => void; onWritten: () => void }) => (
