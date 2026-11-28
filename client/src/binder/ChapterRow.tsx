@@ -1,7 +1,7 @@
 import "./open.css";
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { copy } from "../copy";
-import type { ChapterListItem } from "../api/types";
+import type { ChapterListItem, RevisionChapterListItem } from "../api/types";
 import { OverflowGlyph } from "../glyphs";
 import { chapterRowName, formatWordCount, syncChip } from "./format";
 
@@ -9,17 +9,22 @@ export function canPullBack(item: ChapterListItem): boolean {
   return item.active_version_id !== null && (item.sync?.state === "in_book" || item.sync?.state === "edited");
 }
 
-export function ChapterRow({ item, position, current = false, locked = false, onOpen, onPullBack, pendingPullBack,
+export function canEndRevision(item:ChapterListItem):item is RevisionChapterListItem {
+  return item.active_version_id!==null&&item.sync?.state==="being_revised"&&"revision_token" in item&&typeof item.revision_token==="string";
+}
+
+export function ChapterRow({ item, position, current = false, locked = false, onOpen, onPullBack, onEndRevision, pendingPullBack, operationPending = false,
   selected = false, menuOpen = false, menuInstance, attachExitElement, released = false, onSelect, onMenu, onDismiss, onMove }: {
   item: ChapterListItem; position: number; current?: boolean; locked?: boolean; onOpen?: () => void;
-  onPullBack?: (fromMenu: boolean) => void; pendingPullBack?: string | null; selected?: boolean; menuOpen?: boolean; menuInstance?:number; attachExitElement?:(element:HTMLElement|null)=>void; released?: boolean;
+  onPullBack?: (fromMenu: boolean) => void; onEndRevision?:()=>void; operationPending?:boolean; pendingPullBack?: string | null; selected?: boolean; menuOpen?: boolean; menuInstance?:number; attachExitElement?:(element:HTMLElement|null)=>void; released?: boolean;
   onSelect?: () => void; onMenu?: () => void; onDismiss?: () => void; onMove?: (direction: number) => void;
 }) {
   const chip = syncChip(item);
   const name = chapterRowName(position, item.title);
   const menuLabel = copy["binder.menuPrefix"] + name;
   const eligible = !released && canPullBack(item);
-  const pullBackInert = locked || Boolean(pendingPullBack);
+  const endEligible = !released && canEndRevision(item);
+  const pullBackInert = locked || operationPending || Boolean(pendingPullBack);
   const row = useRef<HTMLLIElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const opener = useRef<HTMLButtonElement>(null);
@@ -27,9 +32,9 @@ export function ChapterRow({ item, position, current = false, locked = false, on
   const [roving, setRoving] = useState(0);
   const shown = menuOpen || menuInstance !== undefined;
   const exiting = shown && !menuOpen;
-  const command = useRef({eligible,pullBackInert,current,locked});
-  if(menuOpen)command.current={eligible,pullBackInert,current,locked};
-  const displayed = exiting ? command.current : {eligible,pullBackInert,current,locked};
+  const command = useRef({eligible,endEligible,pullBackInert,current,locked});
+  if(menuOpen)command.current={eligible,endEligible,pullBackInert,current,locked};
+  const displayed = exiting ? command.current : {eligible,endEligible,pullBackInert,current,locked};
   function attach(node: HTMLDivElement|null) {
     menu.current=node;
     if(node){
@@ -45,10 +50,10 @@ export function ChapterRow({ item, position, current = false, locked = false, on
     menu.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus();
   }, [menuOpen]);
   useLayoutEffect(() => {
-    if (!menuOpen || eligible || roving === 0) return;
+    if (!menuOpen || eligible || endEligible || roving === 0) return;
     setRoving(0);
     if (document.activeElement === document.body) menu.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus();
-  }, [eligible, menuOpen, roving]);
+  }, [eligible, endEligible, menuOpen, roving]);
 
   function openMenu() {
     onSelect?.();
@@ -105,6 +110,10 @@ export function ChapterRow({ item, position, current = false, locked = false, on
         {displayed.eligible && <button type="button" className="ax-binder__menu-item" role={menuOpen?"menuitem":undefined} tabIndex={menuOpen&&roving === 1 ? 0 : -1}
           aria-disabled={displayed.pullBackInert || undefined} onFocus={menuOpen?()=>setRoving(1):undefined}
           onClick={menuOpen?()=> { if (!pullBackInert) onPullBack?.(true); }:undefined}>{copy["binder.menuPullBack"]}</button>}
+        {displayed.endEligible && <button type="button" className="ax-binder__menu-item" data-part="chapter-end-revision"
+          role={menuOpen?"menuitem":undefined} tabIndex={menuOpen&&roving===1?0:-1}
+          aria-disabled={displayed.pullBackInert||undefined} onFocus={menuOpen?()=>setRoving(1):undefined}
+          onClick={menuOpen?()=>{if(!pullBackInert)onEndRevision?.();}:undefined}>{copy["binder.endRevision"]}</button>}
       </div>}
       {eligible && (
         <button className="ax-button ax-button--quiet ax-binder__pullback" type="button" data-part="chapter-pull-back"
