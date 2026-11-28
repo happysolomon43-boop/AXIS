@@ -4,7 +4,7 @@ import { expect, test, vi } from "vitest";
 import { App } from "../src/App";
 import shellCss from "../src/shell/shell.css?raw";
 import {
-  bookA, chaptersPath, deferred, internalError, mockApi, seriesA, seriesB, seriesPath, treeA,
+  bookA, chaptersPath, deferred, internalError, mockBinderApi as mockApi, seriesA, seriesB, seriesPath, treeA,
 } from "./helpers";
 
 const deviceKey = "axis.lastSeriesId";
