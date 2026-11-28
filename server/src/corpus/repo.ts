@@ -280,6 +280,7 @@ export type ChapterListItem = ChapterRow & {
   sync: ChapterSync;
 };
 
+export type RevisionChapterListItem = ChapterListItem & { revision_token: string | null };
 export type BookChapters = { chapters: ChapterListItem[] };
 
 export type HistoryItem = VersionRow & { at: string; word_count: number; snapshot: NamedSnapshot | null; snapshot_lifecycle: SnapshotLifecycle | null; can_name_snapshot: boolean };
@@ -297,10 +298,12 @@ const versionWordCount = `COALESCE((
 
 export function listBookChapters(pool: Pool, bookId: string): Promise<ChapterListItem[]>;
 export function listBookChapters(pool: Pool, bookId: string, ownerId: string): Promise<ChapterListItem[] | null>;
+export function listBookChapters(pool: Pool, bookId: string, ownerId: string, revisionEpisodes: true): Promise<RevisionChapterListItem[] | null>;
 export function listBookChapters(
   pool: Pool,
   bookId: string,
   ownerId?: string,
+  revisionEpisodes = false,
 ): Promise<ChapterListItem[] | null> {
   return corpusTransaction(pool, readOnlyTransaction, async (client) => {
     if (ownerId !== undefined && !await findOwnedBook(client, ownerId, bookId)) return null;
@@ -311,6 +314,7 @@ export function listBookChapters(
       head_text_hash: string | null;
       active_text_hash: string | null;
       pulled_from: string | null;
+      revision_token: string | null;
     }>(
       `SELECT c.id, c.book_id, c.order_key, v.id AS version_id, opening.text AS title,
               active.version_id AS active_version_id,
@@ -319,6 +323,7 @@ export function listBookChapters(
                FROM chapter_drafts AS d WHERE d.chapter_id = c.id) AS head_text_hash,
               book_version.text_hash AS active_text_hash,
               (SELECT p.book_version FROM chapter_pullbacks AS p WHERE p.chapter_id = c.id) AS pulled_from,
+              ${revisionEpisodes ? "(SELECT p.revision_token::text FROM chapter_pullbacks p WHERE p.chapter_id=c.id AND p.book_version=active.version_id)" : "NULL::text"} AS revision_token,
               ${versionWordCount} AS word_count
        FROM chapters AS c
        LEFT JOIN LATERAL (
@@ -334,7 +339,7 @@ export function listBookChapters(
        ORDER BY c.order_key COLLATE "C" ASC, c.id COLLATE "C" ASC`,
       [bookId],
     );
-    return rows.map(({ latest_text_hash, head_text_hash, active_text_hash, pulled_from, word_count, ...item }) => ({
+    const items = rows.map(({ latest_text_hash, head_text_hash, active_text_hash, pulled_from, word_count, revision_token, ...item }) => ({
       ...item,
       word_count: Number(word_count),
       sync: computeSync({
@@ -343,8 +348,44 @@ export function listBookChapters(
         draftTextHash: head_text_hash ?? latest_text_hash,
         pulledFrom: pulled_from,
       }),
+      ...(revisionEpisodes ? { revision_token } : {}),
     }));
+    if (revisionEpisodes) assertRevisionChapters(items, bookId);
+    return items;
   });
+}
+
+const canonicalChapter = /^ch_[0-9a-f]{12}$/;
+const canonicalBook = /^bk_[0-9a-f]{12}$/;
+const canonicalVersion = /^ver_[0-9a-f]{12}$/;
+const canonicalToken = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+export function assertRevisionChapters(items: unknown, bookId: string): asserts items is RevisionChapterListItem[] {
+  const exact = (v:unknown,keys:string[]):v is Record<string,unknown> =>
+    v !== null && typeof v === "object" && !Array.isArray(v) &&
+    Object.keys(v).length === keys.length && keys.every(k=>Object.prototype.hasOwnProperty.call(v,k));
+  const match = (v:unknown,re:RegExp,n:number):v is string => typeof v==="string" && v.length===n && re.test(v);
+  const fail = ():never => { throw new Error("Inconsistent revision chapter projection"); };
+  if(!Array.isArray(items)) return fail();
+  const ids=new Set<string>();
+  let previous="";
+  for(const row of items){
+    if(!exact(row,["id","book_id","order_key","title","word_count","version_id","active_version_id","sync","revision_token"])
+      || !match(row.id,canonicalChapter,15) || !match(row.book_id,canonicalBook,15) || row.book_id!==bookId
+      || !match(row.order_key,/^[0-9]{10}$/,10) || ids.has(row.id)
+      || (row.title!==null && typeof row.title!=="string") || typeof row.word_count!=="number"
+      || !Number.isSafeInteger(row.word_count) || row.word_count<0
+      || (row.version_id!==null && !match(row.version_id,canonicalVersion,16))
+      || (row.active_version_id!==null && !match(row.active_version_id,canonicalVersion,16))
+      || !exact(row.sync,["state","same"]) || typeof row.sync.same!=="boolean"
+      || !((row.sync.state==="draft_only" && !row.sync.same) || (row.sync.state==="in_book" && row.sync.same) || (row.sync.state==="edited" && !row.sync.same) || row.sync.state==="being_revised")
+      || (row.active_version_id===null)!==(row.sync.state==="draft_only")
+      || (row.sync.state==="being_revised" ? !match(row.revision_token,canonicalToken,36) : row.revision_token!==null)) return fail();
+    const key=row.order_key+row.id;
+    if(key<=previous)return fail();
+    previous=key;
+    ids.add(row.id);
+  }
 }
 
 export function getChapterHistory(pool: Pool, chapter: ChapterRef): Promise<ChapterHistory>;
