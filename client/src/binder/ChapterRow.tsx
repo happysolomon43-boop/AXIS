@@ -10,9 +10,9 @@ export function canPullBack(item: ChapterListItem): boolean {
 }
 
 export function ChapterRow({ item, position, current = false, locked = false, onOpen, onPullBack, pendingPullBack,
-  selected = false, menuOpen = false, released = false, onSelect, onMenu, onDismiss, onMove }: {
+  selected = false, menuOpen = false, menuInstance, attachExitElement, released = false, onSelect, onMenu, onDismiss, onMove }: {
   item: ChapterListItem; position: number; current?: boolean; locked?: boolean; onOpen?: () => void;
-  onPullBack?: (fromMenu: boolean) => void; pendingPullBack?: string | null; selected?: boolean; menuOpen?: boolean; released?: boolean;
+  onPullBack?: (fromMenu: boolean) => void; pendingPullBack?: string | null; selected?: boolean; menuOpen?: boolean; menuInstance?:number; attachExitElement?:(element:HTMLElement|null)=>void; released?: boolean;
   onSelect?: () => void; onMenu?: () => void; onDismiss?: () => void; onMove?: (direction: number) => void;
 }) {
   const chip = syncChip(item);
@@ -25,6 +25,20 @@ export function ChapterRow({ item, position, current = false, locked = false, on
   const opener = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const [roving, setRoving] = useState(0);
+  const shown = menuOpen || menuInstance !== undefined;
+  const exiting = shown && !menuOpen;
+  const command = useRef({eligible,pullBackInert,current,locked});
+  if(menuOpen)command.current={eligible,pullBackInert,current,locked};
+  const displayed = exiting ? command.current : {eligible,pullBackInert,current,locked};
+  function attach(node: HTMLDivElement|null) {
+    menu.current=node;
+    if(node){
+      node.inert=exiting;
+      if(exiting)node.setAttribute("inert","");
+      else node.removeAttribute("inert");
+    }
+    attachExitElement?.(node);
+  }
   useLayoutEffect(() => {
     if (!menuOpen) return;
     setRoving(0);
@@ -43,6 +57,7 @@ export function ChapterRow({ item, position, current = false, locked = false, on
   function navigate() {
     onSelect?.();
     if (locked || current) return;
+    if(menuOpen)opener.current?.focus();
     onDismiss?.();
     onOpen?.();
   }
@@ -51,16 +66,16 @@ export function ChapterRow({ item, position, current = false, locked = false, on
     const items = Array.from(menu.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []);
     const index = items.indexOf(document.activeElement as HTMLButtonElement);
     if (event.key === "Escape") {
-      event.preventDefault(); event.stopPropagation(); onDismiss?.(); opener.current?.focus();
+      event.preventDefault(); event.stopPropagation(); opener.current?.focus(); onDismiss?.();
     } else if (event.key === "Tab") {
       // Resume ordinary tab order relative to the trigger, skipping the transient menu.
       const controls = Array.from(document.querySelectorAll<HTMLElement>('button, a[href], input, textarea, select, [tabindex], [contenteditable="true"]'))
         .filter(el => el.tabIndex >= 0 && !el.matches(":disabled") && !el.closest("[hidden]") && !el.closest('[data-part="chapter-menu"]'));
       const i = controls.indexOf(trigger.current!);
       const next = controls[i + (event.shiftKey ? -1 : 1)];
-      onDismiss?.();
       if (next) { event.preventDefault(); next.focus(); }
       else trigger.current?.focus();
+      onDismiss?.();
     } else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
       event.preventDefault(); event.stopPropagation();
       const target = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 :
@@ -71,8 +86,8 @@ export function ChapterRow({ item, position, current = false, locked = false, on
   return (
     <li ref={row} className="ax-binder-chapter ax-binder__selectable" data-part="chapter" data-chapter-id={item.id}
       data-selected={selected ? "true" : "false"} aria-label={name}
-      onContextMenu={event => { event.preventDefault(); openMenu(); }}
-      onClick={event => { if (event.button === 0 && !(event.target as Element).closest("button,[role=menu]")) navigate(); }}>
+      onContextMenu={event => { if((event.target as Element).closest('[data-part="chapter-menu"]'))return; event.preventDefault(); openMenu(); }}
+      onClick={event => { if (event.button === 0 && !(event.target as Element).closest('button,[data-part="chapter-menu"]')) navigate(); }}>
       {selected && <span className="ax-binder__selected-rule" data-part="selected-rule" aria-hidden="true" />}
       <span className="ax-binder-numeral" data-part="numeral">{position}</span>
       {item.title !== null && (
@@ -83,13 +98,13 @@ export function ChapterRow({ item, position, current = false, locked = false, on
       <button ref={trigger} className="ax-button ax-button--quiet ax-binder__menu-trigger" type="button"
         data-part="chapter-menu-trigger" aria-label={menuLabel} aria-haspopup="menu" aria-expanded={menuOpen}
         onClick={openMenu}><OverflowGlyph /></button>
-      {menuOpen && <div ref={menu} className="ax-binder__menu" data-part="chapter-menu" role="menu" aria-label={menuLabel}
-        onKeyDown={menuKey}>
-        <button type="button" className="ax-binder__menu-item" role="menuitem" tabIndex={roving === 0 ? 0 : -1}
-          aria-disabled={current || locked || undefined} onFocus={() => setRoving(0)} onClick={navigate}>{copy["binder.menuOpen"]}</button>
-        {eligible && <button type="button" className="ax-binder__menu-item" role="menuitem" tabIndex={roving === 1 ? 0 : -1}
-          aria-disabled={pullBackInert || undefined} onFocus={() => setRoving(1)}
-          onClick={() => { if (!pullBackInert) onPullBack?.(true); }}>{copy["binder.menuPullBack"]}</button>}
+      {shown && <div key={menuInstance??0} ref={attach} className="ax-binder__menu" data-part="chapter-menu" role={menuOpen?"menu":undefined} aria-label={menuOpen?menuLabel:undefined} aria-hidden={exiting?true:undefined}
+        onKeyDown={menuOpen?menuKey:undefined}>
+        <button type="button" className="ax-binder__menu-item" role={menuOpen?"menuitem":undefined} tabIndex={menuOpen&&roving === 0 ? 0 : -1}
+          aria-disabled={displayed.current || displayed.locked || undefined} onFocus={menuOpen?()=>setRoving(0):undefined} onClick={menuOpen?navigate:undefined}>{copy["binder.menuOpen"]}</button>
+        {displayed.eligible && <button type="button" className="ax-binder__menu-item" role={menuOpen?"menuitem":undefined} tabIndex={menuOpen&&roving === 1 ? 0 : -1}
+          aria-disabled={displayed.pullBackInert || undefined} onFocus={menuOpen?()=>setRoving(1):undefined}
+          onClick={menuOpen?()=> { if (!pullBackInert) onPullBack?.(true); }:undefined}>{copy["binder.menuPullBack"]}</button>}
       </div>}
       {eligible && (
         <button className="ax-button ax-button--quiet ax-binder__pullback" type="button" data-part="chapter-pull-back"
