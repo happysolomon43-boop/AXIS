@@ -4,7 +4,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { Binder } from "../src/binder/Binder";
 import type { ChapterSync } from "../src/api/types";
 import { chapterA, b, reply } from "./d06.fixtures";
-import { chaptersPath, deferred, mockApi } from "./helpers";
+import { chaptersPath, deferred, mockBinderApi as mockApi } from "./helpers";
 import { internalEnvelope } from "./historyFixtures";
 import { pbList, pbTree, pullBackReplyB } from "./pullbackFixtures";
 import { syncEdited, syncInBook, syncRevised, syncRevisedSame } from "./syncDraftFixtures";
