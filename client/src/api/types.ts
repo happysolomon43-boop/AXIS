@@ -129,3 +129,14 @@ export type CaptureResult = {
 export type SnapshotLifecycle = { snapshot_id: string; state_token: string; previous_token: string | null };
 export type SnapshotLabelAction = { action: "remove"; snapshot_id: string; expected_token: string } | { action: "undo"; snapshot_id: string; expected_token: string; name: string };
 export type SnapshotLabelResult = { chapter_id: string; version_id: string; snapshot_lifecycle: SnapshotLifecycle; snapshot: NamedSnapshot | null; can_name_snapshot: boolean };
+
+export type RevisionChapterListItem = Omit<ChapterListItem, "sync"> & {
+  sync: ChapterSync;
+  revision_token: string | null;
+};
+export type EndRevisionRequest = { expected_active_version_id: string; expected_revision_token: string };
+export type EndRevisionWritten = {
+  chapter: ChapterRow;
+  active_version_id: string;
+  sync: {state:"in_book";same:true} | {state:"edited";same:false};
+};
