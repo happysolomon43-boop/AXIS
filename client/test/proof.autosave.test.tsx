@@ -6,7 +6,7 @@ import { App } from "../src/App";
 import type { ChapterDetail, DraftDetail, DraftHead, VersionDetail, EditorDocument } from "../src/api/types";
 import { a, chapterList, chapterPath, detailText, reply, verRow } from "./d06.fixtures";
 import { advance, chapterA, draftPath, edit, fakeClock } from "./draftFixtures";
-import { chapterA as binderChapter, chaptersPath, mockApi, seriesA, seriesPath, treeA } from "./helpers";
+import { chapterA as binderChapter, chaptersPath, mockBinderApi as mockApi, seriesA, seriesPath, treeA } from "./helpers";
 
 const editor = vi.hoisted(() => ({ view: null as EditorView | null }));
 
