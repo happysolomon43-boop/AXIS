@@ -5,7 +5,7 @@ import { expect, test, vi } from "vitest";
 import { Shell } from "../src/shell/Shell";
 import { binderChapter, chapter, chapterPath, head, ok, proofRoutes, text, textPath, v1, v3, working } from "./d20Fixtures";
 import { compareEntry, liveView, openDraft, recordEditor, part } from "./d20Ui";
-import { chaptersPath, deferred, mockApi, treeA } from "./helpers";
+import { chaptersPath, deferred, mockBinderApi as mockApi, treeA } from "./helpers";
 
 vi.mock("../src/editor/Editor", async (original) => {
   const { Editor } = await original<typeof import("../src/editor/Editor")>();
