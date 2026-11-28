@@ -128,7 +128,7 @@ test("AXB-0072 AC3 settles errors once, discovers a landed write and allows manu
     const message = await screen.findByRole("status");
     expect(message).toHaveAttribute("data-part", "pull-back-failure");
     expect(message).toHaveTextContent(failureText);
-    expect(message.previousElementSibling).toBe(part(container, "chapter-list"));
+    expect(message.previousElementSibling).toBe(part(container, "chapters"));
     expect(active).toHaveAttribute("aria-disabled", "true");
 
     await act(async () => { settle.resolve(read); });
