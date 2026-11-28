@@ -5,7 +5,7 @@ import { App } from "../src/App";
 import { book, series, service } from "./connectionFixtures";
 import { deferred, internalError, mockApi } from "./helpers";
 
-const list=service+"/series", detail=list+"/"+series.id, chapters=service+"/books/"+book.id+"/chapters";
+const list=service+"/series", detail=list+"/"+series.id, chapters=service+"/books/"+book.id+"/chapters?view=revision-episodes";
 const empty={status:200,body:{series:[]}}, owned={status:200,body:{series:[series]}}, tree={status:200,body:{series,books:[book]}};
 const chapterList={method:"GET",path:chapters,reply:{status:200,body:{chapters:[]}}};
 const identity={status:401,body:{error:{code:"auth_required",message:"private",details:null}}};
