@@ -5,6 +5,8 @@ import type { BookRow, ChapterListItem } from "../api/types";
 import { copy } from "../copy";
 import { AxisMotif, ChevronGlyph } from "../glyphs";
 import { canPullBack, ChapterRow } from "./ChapterRow";
+import { useOverlayExit } from "../shell/useOverlayExit";
+import { fadeOutDriver } from "../shell/overlayExitMotion";
 
 type ChapterList = { state: "loading" | "failed" } | { state: "ready"; items: ChapterListItem[] };
 type GroupState = { list: ChapterList; expanded: boolean; adding: boolean; addFailed: boolean; selectedId: string | null };
@@ -57,7 +59,7 @@ function refusal(error: unknown): { uncertain: boolean; message: string } {
 export function usePullBackController() {
   const [attempt, setAttempt] = useState<Attempt | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
-  const [menuTarget, setMenuTarget] = useState<Target | null>(null);
+  const overlay = useOverlayExit<Target>(fadeOutDriver);
   const pending = useRef<Attempt | null>(null);
   const menu = useRef<Target | null>(null);
   const epoch = useRef(0);
@@ -66,7 +68,8 @@ export function usePullBackController() {
     mounted.current = true;
     return () => { mounted.current = false; pending.current = null; menu.current = null; epoch.current++; };
   }, []);
-  const closeMenu = useCallback(() => { menu.current = null; if (mounted.current) setMenuTarget(null); }, []);
+  const closeMenu = useCallback(() => { menu.current = null; if (mounted.current) overlay.close(); }, [overlay.close]);
+  const disposeMenu = useCallback(() => { menu.current = null; overlay.dispose(); }, [overlay.dispose]);
   useEffect(() => {
     function dismiss(event: PointerEvent) {
       const target = menu.current;
@@ -81,13 +84,13 @@ export function usePullBackController() {
   }, [closeMenu]);
   function change(a: Attempt | null) { pending.current = a; if (mounted.current) setAttempt(a ? {...a} : null); }
   return {
-    attempt, pending, failure, setFailure, menuTarget, menu, epoch, mounted,
+    attempt, pending, failure, setFailure, menuTarget: overlay.current?.phase === "open" ? overlay.current.payload : null, overlay, menu, epoch, mounted,
     openMenu(target: Target) {
       if (menu.current?.bookId === target.bookId && menu.current.chapterId === target.chapterId) return;
       epoch.current++;
-      menu.current = target; setMenuTarget(target);
+      menu.current = target; overlay.show(target.bookId+":"+target.chapterId,target);
     },
-    closeMenu,
+    closeMenu, disposeMenu,
     begin(a: Attempt) { if (!mounted.current || pending.current) return false; setFailure(null); change(a); return true; },
     change,
     end(a: Attempt) { if (pending.current === a) change(null); },
@@ -96,8 +99,8 @@ export function usePullBackController() {
 export const PullBackContext = createContext<ReturnType<typeof usePullBackController> | null>(null);
 
 export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId = null, locked = false, onOpenChapter, onChapterPullBackLanded = () => {}, refreshToken = 0 }: Props) {
-  const localPullBack = usePullBackController();
-  const pullBack = useContext(PullBackContext) ?? localPullBack;
+  const pullBack = useContext(PullBackContext);
+  if (!pullBack) throw new Error("BookGroup requires its Binder controller");
   const controller = useRef(pullBack); controller.current = pullBack;
   const [view, setView] = useState<GroupState>({list:{state:"loading"}, expanded:initiallyExpanded, adding:false, addFailed:false, selectedId:null});
   const current = useRef(view);
@@ -166,7 +169,7 @@ export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId =
       } else if (!forAttempt) {
         const focused=document.activeElement;
         if (chapterList.current?.contains(focused)) focusAfterRead.current={id:null,previous:focused};
-        if (ctl.menu.current?.bookId === book.id) ctl.closeMenu();
+        if (ctl.overlay.current?.payload.bookId === book.id) ctl.disposeMenu();
         update({list:{state:"failed"},adding:false,addFailed:false,selectedId:null});
       }
       return;
@@ -182,8 +185,7 @@ export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId =
     const row=focused?.closest('[data-part="chapter"]');
     const rowId=row?.getAttribute("data-chapter-id");
     const focusedHere=!!(row && chapterList.current?.contains(row));
-    const target=ctl.menu.current;
-    if (target?.bookId===book.id && (!previous.expanded || !items.some(x=>x.id===target.chapterId))) ctl.closeMenu();
+    if (ctl.overlay.current?.payload.bookId===book.id && (!previous.expanded || !items.some(x=>x.id===ctl.overlay.current?.payload.chapterId))) ctl.disposeMenu();
     const nextRow=items.find(x=>x.id===rowId);
     if (focusedHere && (!nextRow || (focused?.matches('[data-part="chapter-pull-back"]') && (!canPullBack(nextRow) || actions.current.status==="released")))) {
       focusAfterRead.current={id:nextRow?.id??nextSelected,previous:focused};
@@ -214,7 +216,7 @@ export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId =
     return () => {
       mounted.current=false; latestRead.current++; refreshers.delete(refresh);
       const ctl=controller.current;
-      if (ctl.menu.current?.bookId===book.id) ctl.closeMenu();
+      if (ctl.overlay.current?.payload.bookId===book.id) ctl.disposeMenu();
       const a=ctl.pending.current;
       if (a?.bookId===book.id) ctl.end(a);
     };
@@ -235,7 +237,7 @@ export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId =
       if (group.current?.querySelector('[data-part="chapters"]')?.contains(document.activeElement)) {
         toggleButton.current?.focus();
       }
-      if (ctl.menu.current?.bookId===book.id) ctl.closeMenu();
+      if (ctl.overlay.current?.payload.bookId===book.id) ctl.disposeMenu();
       update({expanded,selectedId:null}); return;
     }
     const list=current.current.list;
@@ -266,12 +268,12 @@ export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId =
   async function pullBackItem(item: ChapterListItem, fromMenu: boolean) {
     const ctl=controller.current, live=actions.current, list=current.current.list;
     const actual=list.state==="ready"?list.items.find(x=>x.id===item.id):undefined;
-    if (!mounted.current || !current.current.expanded || live.locked || live.status==="released" || !actual || !canPullBack(actual) || actual.active_version_id===null) return;
+    if (!mounted.current || !current.current.expanded || live.locked || live.status==="released" || !actual || !canPullBack(actual) || actual.active_version_id===null || (fromMenu && (ctl.menu.current?.bookId!==book.id || ctl.menu.current.chapterId!==actual.id))) return;
     const a:Attempt={bookId:book.id,chapterId:actual.id,active:actual.active_version_id,phase:"posting",uncertain:false,
       epoch:ctl.epoch.current,initialOpen:live.openChapterId,focusRow:fromMenu};
     if (!ctl.begin(a)) return;
-    ctl.closeMenu();
     if (fromMenu) rowOpen(actual.id)?.focus();
+    ctl.closeMenu();
     try {
       const result=await pullBackChapter(actual.id,a.active);
       if (result.chapter.book_id!==book.id) throw new ApiError(200,"unreadable");
@@ -324,6 +326,8 @@ export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId =
         {list.state==="ready"&&state!=="empty"&&<ol ref={chapterList} className="ax-binder-chapter-list" data-part="chapter-list">
           {list.items.map((item,index)=><ChapterRow key={item.id} item={item} position={index+1} current={item.id===openChapterId}
             selected={selectedId===item.id} menuOpen={pullBack.menuTarget?.bookId===book.id&&pullBack.menuTarget.chapterId===item.id}
+            menuInstance={pullBack.overlay.current?.payload.bookId===book.id&&pullBack.overlay.current.payload.chapterId===item.id?pullBack.overlay.current.instance:undefined}
+            attachExitElement={pullBack.overlay.attachExitElement}
             released={book.status==="released"} locked={locked} onSelect={()=>choose(item.id)}
             onMenu={()=>pullBack.openMenu({bookId:book.id,chapterId:item.id})} onDismiss={pullBack.closeMenu}
             onMove={direction=>rowOpen(list.items[index+direction]?.id??item.id)?.focus()}
