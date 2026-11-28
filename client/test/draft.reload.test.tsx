@@ -5,7 +5,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { Draft } from "../src/draft/Draft";
 import { chapterA, chapterPath, detailText, reply } from "./d06.fixtures";
 import { advance, draftNone, draftPath, edit, fakeClock, putOk } from "./draftFixtures";
-import { chaptersPath, deferred, mockApi, type Call } from "./helpers";
+import { chaptersPath, deferred, mockBinderApi as mockApi, type Call } from "./helpers";
 import { historyPath, internalEnvelope } from "./historyFixtures";
 import { restorePath, restoreReply, rowB } from "./restoreFixtures";
 import { detailAfterRestore, mountRestore, restoredText, syncInBook, withSync } from "./syncDraftFixtures";
