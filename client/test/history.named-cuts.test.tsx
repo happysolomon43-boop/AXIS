@@ -6,7 +6,7 @@ import { Shell } from "../src/shell/Shell";
 import { chapterList,chapterPath,detailText,fourRows,reply } from "./d06.fixtures";
 import { draftNone } from "./draftFixtures";
 import { histB,historyPath,versionPath,versionTextB } from "./historyFixtures";
-import { deferred,mockApi,chaptersPath,treeA } from "./helpers";
+import { deferred,mockBinderApi as mockApi,chaptersPath,treeA } from "./helpers";
 import { chapterA,eligible,named,historyEligible,historyNamed,namePath,namedHistory,seriesId,snapshot,errorReply } from "./namedCutFixtures";
 type Handler=Parameters<typeof mockApi>[0][number];
 const part=(root:Element,name:string)=>root.querySelector<HTMLElement>('[data-part="'+name+'"]')!;
