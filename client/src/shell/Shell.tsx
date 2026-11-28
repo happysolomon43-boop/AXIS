@@ -59,6 +59,7 @@ function MountedShell({ tree }: { tree: SeriesTree }) {
   const documentChanges = useRef(0);
   const pendingRestores = useRef(new Map<string, RestoreAttempt>());
   const [syncRefreshToken, setSyncRefreshToken] = useState(0);
+  const [pullBackMetadataToken,setPullBackMetadataToken]=useState(0);
   const mounted = useRef(false);
   useLayoutEffect(() => {
     mounted.current = true;
@@ -169,8 +170,12 @@ function MountedShell({ tree }: { tree: SeriesTree }) {
   const onChapterPullBackLanded = useCallback((chapterId: string) => {
     if (mounted.current && openChapterIdRef.current === chapterId) {
       setSyncRefreshToken((token) => token + 1);
+      setPullBackMetadataToken(token=>token+1);
     }
   }, []);
+  const onChapterRevisionEnded=useCallback((chapterId:string)=>{
+    if(mounted.current&&openChapterIdRef.current===chapterId)setSyncRefreshToken(token=>token+1);
+  },[]);
   const onWritten = useCallback(() => {
     setRefreshToken((token) => token + 1);
     setHistoryRefreshToken((token) => token + 1);
@@ -253,12 +258,12 @@ function MountedShell({ tree }: { tree: SeriesTree }) {
       </header>
       <aside className="ax-binder-region" data-region="binder" aria-label={copy["shell.binderRegion"]}
         id={binderId} ref={binder} hidden={!shown}>
-        <Binder tree={tree} openChapterId={openChapterId} locked={locked} onOpenChapter={onOpenChapter} onChapterPullBackLanded={onChapterPullBackLanded} refreshToken={refreshToken} />
+        <Binder tree={tree} openChapterId={openChapterId} locked={locked} onOpenChapter={onOpenChapter} onChapterPullBackLanded={onChapterPullBackLanded} onChapterRevisionEnded={onChapterRevisionEnded} refreshToken={refreshToken} />
       </aside>
       <main ref={textRegion} className="ax-text-region" data-region="text" aria-label={copy["shell.textRegion"]}>
         {openChapterId !== null && <div data-part="draft-host" hidden={session !== null}>
           <Draft key={openChapterId} chapterId={openChapterId} reloadToken={reload.token} restoredVersionId={reload.version}
-            onDocumentChange={() => { documentChanges.current++; }} syncRefreshToken={syncRefreshToken} onLockChange={onLockChange} onWritten={onWritten}
+            onDocumentChange={() => { documentChanges.current++; }} syncRefreshToken={syncRefreshToken} pullBackMetadataToken={pullBackMetadataToken} onLockChange={onLockChange} onWritten={onWritten}
             onEditorReady={view => onEditorReady(openChapterId, view)} onEditorDispose={onEditorDispose} pageOwnsText={pageOwnsText} />
         </div>}
         {session && <div ref={pageHost} className="ax-compare-host ax-leaf" data-region="page"
@@ -280,7 +285,7 @@ function MountedShell({ tree }: { tree: SeriesTree }) {
       </main>
       {historyOpen && openChapterId !== null &&
         <Drawer title={copy["history.title"]} onClose={closeHistory}>
-          <History key={openChapterId} seriesId={tree.series.id} chapterId={openChapterId} refreshToken={historyRefreshToken + syncRefreshToken} locked={locked}
+          <History key={openChapterId} seriesId={tree.series.id} chapterId={openChapterId} refreshToken={historyRefreshToken + pullBackMetadataToken} locked={locked}
             onCompare={openCompare} compareEditorAvailable={compareEditorAvailable}
             pendingRestores={pendingRestores.current} onRestoreStart={() => startRestore(openChapterId)} />
         </Drawer>}
