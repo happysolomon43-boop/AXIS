@@ -1,7 +1,7 @@
 import { expect, test, vi } from "vitest";
 import { createChapter, createSeries, getSeries, listBookChapters, listSeries } from "../src/api/endpoints";
 import {
-  bookA, chapterA, chaptersPath, createdChapter, mockApi, seriesA, seriesPath, treeA,
+  bookA, chapterA, legacyChaptersPath as chaptersPath, createdChapter, mockApi, seriesA, seriesPath, treeA,
 } from "./helpers";
 
 test("AXB-0030 AC2 maps all five endpoint contracts and records matching calls", async () => {
