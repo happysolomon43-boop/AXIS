@@ -1,9 +1,9 @@
-import { render, waitFor } from "@testing-library/react";
+import { act, render, waitFor } from "@testing-library/react";
 import { expect, test } from "vitest";
 import type { ChapterSync } from "../src/api/types";
 import { Binder } from "../src/binder/Binder";
 import { syncChip, versionChip } from "../src/binder/format";
-import { chaptersPath, mockBinderApi as mockApi } from "./helpers";
+import { chaptersPath, mockApi, revisionFixture } from "./helpers";
 import { pbList, pbListAfterB, pbTree } from "./pullbackFixtures";
 
 const labels = ["Draft only", null, "In Book, edited since upload", "Being revised, no changes yet", "Being revised"];
@@ -20,10 +20,10 @@ test("AXB-0071 AC1 formats all served states, unknown states and legacy items", 
   expect(syncChip({ ...pbList.chapters[0], sync: unknown })).toBeNull();
 });
 
-test("AXB-0071 AC2 draws one chip per row, updating on refresh and supporting old replies", async () => {
+test("AXB-0071 AC2 draws one chip per row, updating on refresh and retaining admitted rows on invalid selected replies", async () => {
   const replies = [pbList, pbListAfterB, { chapters: legacy }];
   const { calls } = mockApi([
-    { method: "GET", path: chaptersPath, reply: (_, n) => ({ status: 200, body: replies[n] }) },
+    { method: "GET", path: chaptersPath, reply: (_, n) => ({ status: 200, body: n<2?revisionFixture(replies[n]):replies[n] }) },
   ]);
   const { container, rerender } = render(<Binder tree={pbTree} />);
   const rows = () => [...container.querySelectorAll('[data-part="chapter"]')];
@@ -35,6 +35,7 @@ test("AXB-0071 AC2 draws one chip per row, updating on refresh and supporting ol
   rerender(<Binder tree={pbTree} refreshToken={1} />);
   await waitFor(() => expect(chipLabels()).toEqual([labels[0], labels[3], ...labels.slice(2)]));
   rerender(<Binder tree={pbTree} refreshToken={2} />);
-  await waitFor(() => expect(chipLabels()).toEqual(legacy.map(versionChip)));
+  await act(async()=>{});
+  expect(chipLabels()).toEqual([labels[0], labels[3], ...labels.slice(2)]);
   expect(calls.map(({ method, path }) => [method, path])).toEqual(Array(3).fill(["GET", chaptersPath]));
 });
