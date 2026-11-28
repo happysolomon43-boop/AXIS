@@ -5,7 +5,7 @@ import { expect, test, vi } from "vitest";
 import type { EditorView } from "prosemirror-view";
 import { App } from "../src/App";
 import type { VersionDetail } from "../src/api/types";
-import { chapterA as listA, chaptersPath, mockApi, seriesA, seriesPath, treeA } from "./helpers";
+import { chapterA as listA, chaptersPath, mockBinderApi as mockApi, seriesA, seriesPath, treeA } from "./helpers";
 import { a, b, chapterList, chapterPath, detailEmpty, hash, reply, verRow } from "./d06.fixtures";
 
 // Observe the real Editor's ready hook without replacing any product behavior.
