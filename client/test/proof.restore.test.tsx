@@ -6,7 +6,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { App } from "../src/App";
 import { chapterList, chapterPath, detailText, fourRows, reply } from "./d06.fixtures";
 import { edit, fakeClock } from "./draftFixtures";
-import { chaptersPath, deferred, mockApi, seriesA, seriesPath, treeA } from "./helpers";
+import { chaptersPath, deferred, mockBinderApi as mockApi, seriesA, seriesPath, treeA } from "./helpers";
 import { historyPath, versionPath, versionTextB } from "./historyFixtures";
 import { historyAfterRestore, historyH3, restorePath, restoreReply, rowB } from "./restoreFixtures";
 
