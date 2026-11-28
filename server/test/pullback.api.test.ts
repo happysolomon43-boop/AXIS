@@ -70,6 +70,8 @@ function errorEnvelope(code: string, message: string) {
 
 test("AC1 applies, rolls back and reapplies migration 0011 and constrains the marked version", async () => {
   const down = await readFile(new URL("../db/rollback/0011_chapter_pullbacks.down.sql", import.meta.url), "utf8");
+  const tokenDown = await readFile(new URL("../db/rollback/0019_revision_mark_token.down.sql", import.meta.url), "utf8");
+  await pool.query(tokenDown);
   const migrationRows = () => pool.query("SELECT filename FROM schema_migrations");
   const table = () => pool.query("SELECT to_regclass('chapter_pullbacks')::text AS name");
   const { rows: columns } = await pool.query(
@@ -95,9 +97,9 @@ test("AC1 applies, rolls back and reapplies migration 0011 and constrains the ma
     const { rows } = await migrationRows();
     expect(rows).toHaveLength(17);
     expect(rows).not.toContainEqual({ filename: migration });
-    await expect(runMigrations(pool, migrationDir)).resolves.toEqual([migration]);
+    await expect(runMigrations(pool, migrationDir)).resolves.toEqual([migration,"0019_revision_mark_token.sql"]);
     expect((await table()).rows).toEqual([{ name: "chapter_pullbacks" }]);
-    expect((await migrationRows()).rows).toHaveLength(18);
+    expect((await migrationRows()).rows).toHaveLength(19);
     expect(await marks()).toEqual([]);
     await expect(pool.query("INSERT INTO chapter_pullbacks VALUES ($1, $2)", [first.chapter.id, second.version.id]))
       .rejects.toMatchObject({ code: "23503" });
@@ -196,7 +198,7 @@ test("AXB-0129 AC1 preserves an inert version, hints and every active coordinate
   expect((await pool.query("SELECT pov_hint,location_hint,time_hint,time_mode FROM scenes WHERE version_id=$1",[after.latest.id])).rows).toEqual([{pov_hint:"Mara",location_hint:null,time_hint:null,time_mode:"linear"}]);
   const history=await app.inject({method:"GET",url:"/chapters/"+A+"/history",headers:owner});
   expect(history.statusCode).toBe(200);expect(history.json()).toMatchObject({active_version_id:V,versions:[{id:after.latest.id,source:"draft_edit",snapshot:null,can_name_snapshot:false},{id:V}]});
-  expect((await pool.query("SELECT count(*)::int AS count FROM schema_migrations")).rows[0].count).toBe(18);
+  expect((await pool.query("SELECT count(*)::int AS count FROM schema_migrations")).rows[0].count).toBe(19);
 });
 function deferred(){let resolve!:()=>void;const promise=new Promise<void>(r=>{resolve=r;});return {resolve,promise};}
 async function ordered(first:()=>PromiseLike<unknown>,second:()=>PromiseLike<unknown>){
