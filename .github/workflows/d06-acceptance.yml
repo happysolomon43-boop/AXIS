@@ -111,13 +111,14 @@ jobs:
       - name: Install native desktop verification tools (CI only)
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends xvfb xauth xdotool xclip openbox dbus-x11 python3-pyatspi
+          sudo apt-get install -y --no-install-recommends xvfb xauth xdotool xclip openbox dbus-x11 python3-pyatspi scrot
       - name: D24 physical system clipboard and computed browser acceptance
         env:
           AXIS_BROWSER_MODULE: ${{ runner.temp }}/axis-browser/node_modules/playwright/index.mjs
         run: |
           xvfb-run -a -s '-screen 0 1600x1000x24' dbus-run-session -- bash -ec '
             export NO_AT_BRIDGE=0
+            /usr/bin/python3 -c "import pyatspi; pyatspi.Registry.getDesktop(0)"
             openbox > "$RUNNER_TEMP/d24-openbox.log" 2>&1 &
             wm=$!
             trap "kill $wm 2>/dev/null || true" EXIT

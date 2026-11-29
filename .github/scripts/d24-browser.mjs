@@ -4,6 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { platform, release } from "node:os";
+import { isDeepStrictEqual } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
 import { request, withPreview } from "./preview-smoke.mjs";
 
@@ -17,7 +18,7 @@ const P="dp_00000000-0000-4000-8000-000000000001";
 const S="dp_00000000-0000-4000-8000-000000000004";
 const J="dp_00000000-0000-4000-8000-000000000005";
 const raw=doc=>doc.map(x=>x.text).filter(Boolean).join("\n\n");
-const equal=(a,b,label)=>assert.ok(JSON.stringify(a)===JSON.stringify(b),label);
+const equal=(a,b,label)=>assert.ok(isDeepStrictEqual(a,b),label);
 const native=(...args)=>execFileSync("xdotool",args,{encoding:"utf8",timeout:5000});
 const key=async(keys)=>{native("key","--clearmodifiers",...keys.split(" "));await delay(180);};
 const evidence=[];
@@ -29,7 +30,7 @@ async function head(chapter){
 async function awaitHead(f,doc,lineage,description){
  for(let n=0;n<160;n++){
   const h=await head(f.chapter);
-  if(JSON.stringify(h.editor_document)===JSON.stringify(doc)&&JSON.stringify(h.paragraph_lineage??[])===JSON.stringify(lineage)&&h.draft?.content===raw(doc)){
+  if(isDeepStrictEqual(h.editor_document,doc)&&isDeepStrictEqual(h.paragraph_lineage??[],lineage)&&h.draft?.content===raw(doc)){
    assert.equal(h.version.id,f.version);record(description,{revision:h.draft.revision});return h;
   }
   await delay(100);
@@ -76,7 +77,7 @@ async function fixture(browser,texts,withLineage=false){
 async function select(f,first,last=first,start=0,end=null){
  await f.page.evaluate(({first,last,start,end})=>{
   const e=document.querySelector('[data-part="editor"]');e.focus();
-  const a=e.children[first],b=e.children[last],an=a.firstChild??a,bn=b.firstChild??b;
+  const a=e.children[first],b=e.children[last],an=a.firstChild?.nodeType===3?a.firstChild:a,bn=b.firstChild?.nodeType===3?b.firstChild:b;
   const r=document.createRange();
   r.setStart(an,start);r.setEnd(bn,end??(bn.nodeType===3?bn.textContent.length:0));
   const s=window.getSelection();s.removeAllRanges();s.addRange(r);
@@ -119,7 +120,9 @@ async function menu(f,type,requireTicket){
  // Native Chromium menu is outside the document. Use the OS accessibility
  // bridge to locate and click the actual enabled command, not a DOM imitation.
  const label=type==="cut"?"Cut":type==="copy"?"Copy":"Paste";
- const coords=execFileSync("/usr/bin/python3",[new URL("./d24-native-menu.py",import.meta.url).pathname,label],{encoding:"utf8",timeout:6000}).trim();
+ let coords;
+ try{coords=execFileSync("/usr/bin/python3",[new URL("./d24-native-menu.py",import.meta.url).pathname,label],{encoding:"utf8",timeout:6000}).trim();}
+ catch(error){execFileSync("scrot",["--overwrite",join(output,"native-menu-"+type+".png")],{timeout:5000});throw error;}
  const [x,y]=coords.split(" ").map(Number);
  assert.ok(Number.isInteger(x)&&Number.isInteger(y),"native menu command unavailable");
  native("mousemove",String(x),String(y),"click","1");
@@ -135,7 +138,7 @@ await mkdir(output,{recursive:true});
 try{
  await withPreview(async()=>{
   assert.ok(process.env.DISPLAY,"native X11 desktop required");
-  const browser=await chromium.launch({headless:false,args:["--force-renderer-accessibility","--disable-features=Translate","--lang=en-US"],...(process.env.AXIS_BROWSER_EXECUTABLE?{executablePath:process.env.AXIS_BROWSER_EXECUTABLE}:{})});
+  const browser=await chromium.launch({headless:false,args:["--ozone-platform=x11","--force-renderer-accessibility","--disable-features=Translate","--lang=en-US"],...(process.env.AXIS_BROWSER_EXECUTABLE?{executablePath:process.env.AXIS_BROWSER_EXECUTABLE}:{})});
   record("environment",{browser:browser.version(),os:platform()+" "+release(),display:"X11 virtual desktop",input:"xdotool X11 native keyboard/mouse"});
   let f;
   try{
