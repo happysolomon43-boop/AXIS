@@ -19,11 +19,11 @@ const STYLESHEETS = [
   "../src/editor/editor.css","../src/history/compare-action.css","../src/history/history.css","../src/history/restore.css","../src/history/snapshot-lifecycle.css","../src/history/snapshots.css",
   "../src/onboarding/onboarding.css","../src/shell/drawer.css","../src/shell/shell.css",
   "../src/styles/base.css","../src/styles/binder-sync.css","../src/styles/compare.css",
-  "../src/styles/binder-menu.css","../src/styles/binder-pullback-check.css","../src/styles/draft-identity.css","../src/styles/draft-snapshot.css","../src/styles/page.css","../src/styles/opening.css","../src/styles/tokens.css",
+  "../src/styles/binder-menu.css","../src/styles/binder-menu-motion.css","../src/styles/binder-pullback-check.css","../src/styles/draft-identity.css","../src/styles/draft-snapshot.css","../src/styles/page.css","../src/styles/opening.css","../src/styles/tokens.css",
 ].sort();
 const unauthorizedEnvelope={status:401,body:{error:{code:"auth_required",message:"Missing or invalid X-Axis-User header",details:null}}};
 const A=chapterA.id, meta=draftPath+"?view=sync", pull=chapterPath+"/pull-back";
-const list=(sync:ChapterSync)=>({chapters:pbList.chapters.map(row=>row.id===A?{...row,version_id:b,active_version_id:b,sync}:row)});
+const list=(sync:ChapterSync)=>({chapters:pbList.chapters.map(row=>row.id===A?{...row,version_id:b,active_version_id:sync.state==="draft_only"?null:b,sync}:row)});
 const postA={...pullBackReplyB,body:{chapter:chapterA,active_version_id:b}};
 const part=(scope:ParentNode,name:string)=>scope.querySelector<HTMLElement>('[data-part="'+name+'"]')!;
 const root=(scope:ParentNode,surface:string)=>scope.querySelector<HTMLElement>('[data-surface="'+surface+'"]')!;
