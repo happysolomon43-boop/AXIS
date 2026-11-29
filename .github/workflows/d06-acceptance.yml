@@ -42,9 +42,12 @@ jobs:
       - name: Client typecheck
         working-directory: client
         run: npm run typecheck
-      - name: Client regression and lost-reply probes
+      - name: D24 six targeted suites
         working-directory: client
-        run: npm test
+        run: npm test -- editor-paragraph-clipboard-authority.test.ts editor-paragraph-clipboard-move.test.ts draft-paragraph-clipboard-events.test.tsx draft-paragraph-clipboard-autosave.test.tsx proof.draft-paragraph-clipboard.test.tsx draft-clipboard-design-values.test.ts
+      - name: D24 inherited paragraph and Draft acceptance
+        working-directory: client
+        run: npm test -- editor-paragraph-model.test.ts editor-paragraph-identity.test.ts editor-draft-identity.test.ts editor-lineage-identity.test.ts editor-lineage-state.test.ts editor-working-state.test.ts draft-paragraph-identity.test.tsx draft-editor-document.test.tsx draft-paragraph-lineage.test.tsx draft-lineage-drawing.test.tsx draft-lineage-styles.test.ts draft.pullback-base.test.tsx draft.sync-refresh.test.tsx shell-compare-page.test.tsx binder-end-revision.test.tsx binder-overlay-exit.test.tsx binder-menu-motion.test.tsx binder-end-revision-drawing.test.tsx
       - name: D22 client affected acceptance
         working-directory: client
         run: npm test -- editor-lineage-state.test.ts editor-lineage-identity.test.ts draft-paragraph-lineage.test.tsx editor-working-state.test.ts editor-draft-identity.test.ts draft-editor-document.test.tsx draft-paragraph-identity.test.tsx draft.pullback-base.test.tsx shell-compare-page.test.tsx
@@ -54,6 +57,9 @@ jobs:
       - name: D23 client affected acceptance
         working-directory: client
         run: npm test -- revision-endpoints.test.ts binder-overlay-exit.test.tsx binder-end-revision.test.tsx binder.chapter-menu.test.tsx binder.pullback-menu.test.tsx binder.pullback-notice.test.tsx draft.sync-refresh.test.tsx draft.pullback-base.test.tsx shell.pullback-sync.test.tsx shell-compare-page.test.tsx draft-paragraph-lineage.test.tsx binder-menu-motion.test.tsx binder-end-revision-drawing.test.tsx binder-menu.design.test.ts binder-pullback-check.design.test.ts
+      - name: Client regression and lost-reply probes
+        working-directory: client
+        run: npm test
       - name: Client production build
         if: success() || failure()
         working-directory: client
@@ -102,6 +108,28 @@ jobs:
           else
             "$RUNNER_TEMP/axis-browser/node_modules/.bin/playwright" install --with-deps chromium
           fi
+      - name: Install native desktop verification tools (CI only)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends xvfb xauth xdotool xclip openbox dbus-x11 python3-pyatspi
+      - name: D24 physical system clipboard and computed browser acceptance
+        env:
+          AXIS_BROWSER_MODULE: ${{ runner.temp }}/axis-browser/node_modules/playwright/index.mjs
+        run: |
+          xvfb-run -a -s '-screen 0 1600x1000x24' dbus-run-session -- bash -ec '
+            export NO_AT_BRIDGE=0
+            openbox > "$RUNNER_TEMP/d24-openbox.log" 2>&1 &
+            wm=$!
+            trap "kill $wm 2>/dev/null || true" EXIT
+            node .github/scripts/d24-browser.mjs
+          '
+      - name: Retain D24 native browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: d24-browser-evidence
+          path: ${{ runner.temp }}/axis-d24-browser
+          if-no-files-found: error
       - name: D13 computed responsive and keyboard preview acceptance
         env:
           AXIS_BROWSER_MODULE: ${{ runner.temp }}/axis-browser/node_modules/playwright/index.mjs

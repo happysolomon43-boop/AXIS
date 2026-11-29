@@ -1,0 +1,241 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { platform, release } from "node:os";
+import { setTimeout as delay } from "node:timers/promises";
+import { request, withPreview } from "./preview-smoke.mjs";
+
+const { chromium } = await import(pathToFileURL(process.env.AXIS_BROWSER_MODULE).href);
+const output=join(process.env.RUNNER_TEMP,"axis-d24-browser");
+const mime="application/x-axis-draft-cut";
+const part=(page,name)=>page.locator('[data-part="'+name+'"]');
+const themes=["light","dark","sepia"],profiles=["literary","modern","warm"];
+const p=(text,paragraph_id)=>({kind:"paragraph",text,paragraph_id});
+const P="dp_00000000-0000-4000-8000-000000000001";
+const S="dp_00000000-0000-4000-8000-000000000004";
+const J="dp_00000000-0000-4000-8000-000000000005";
+const raw=doc=>doc.map(x=>x.text).filter(Boolean).join("\n\n");
+const equal=(a,b,label)=>assert.ok(JSON.stringify(a)===JSON.stringify(b),label);
+const native=(...args)=>execFileSync("xdotool",args,{encoding:"utf8",timeout:5000});
+const key=async(keys)=>{native("key","--clearmodifiers",...keys.split(" "));await delay(180);};
+const evidence=[];
+function record(label,details={}){const entry={label,...details};evidence.push(entry);console.log(JSON.stringify(entry));}
+async function head(chapter){
+ const r=await fetch("http://localhost:4173/api/chapters/"+chapter+"/working-state?view=editor-lineage",{headers:{"X-Axis-User":"usr_alice"}});
+ assert.equal(r.status,200);return r.json();
+}
+async function awaitHead(f,doc,lineage,description){
+ for(let n=0;n<160;n++){
+  const h=await head(f.chapter);
+  if(JSON.stringify(h.editor_document)===JSON.stringify(doc)&&JSON.stringify(h.paragraph_lineage??[])===JSON.stringify(lineage)&&h.draft?.content===raw(doc)){
+   assert.equal(h.version.id,f.version);record(description,{revision:h.draft.revision});return h;
+  }
+  await delay(100);
+ }
+ throw Error("Exact persisted document/lineage/raw not observed: "+description);
+}
+async function fixture(browser,texts,withLineage=false){
+ const tree=await request("seed series","POST","/series",201,{title:"D24 isolated browser"});
+ const first=await request("seed chapter","POST","/books/"+tree.books[0].id+"/chapters",201,{content:texts.join("\n\n")});
+ const chapter=first.chapter.id,version=first.version.id;
+ const state=await head(chapter);
+ const doc=state.blocks.map((b,i)=>p(b.text,withLineage&&i===2?P:b.block_uid));
+ const lineage=withLineage?[{kind:"merge",old_id:J,new_id:doc[1].paragraph_id},{kind:"split",old_id:S,new_id:P}]:[];
+ await request("seed head","PUT","/chapters/"+chapter+"/draft",200,{content:raw(doc),base_version:version,base_revision:0,editor_document:doc,paragraph_lineage:lineage});
+ const context=await browser.newContext({viewport:{width:1360,height:860},reducedMotion:"reduce"});
+ await context.addInitScript(({series,mime})=>{
+  localStorage.setItem("axis.lastSeriesId",series);
+  // Test-only passive observers: never mutate the clipboard or intercept dispatch.
+  window.__d24={events:[],animate:0,context:0};
+  for(const type of ["copy","cut","paste"])document.addEventListener(type,e=>{
+   if(!e.target.closest?.('[data-part="editor"]'))return;
+   const d=e.clipboardData;
+   const types=Array.from(d?.types??[]);
+   const ticket=d?.getData(mime)??"",html=d?.getData("text/html")??"";
+   window.__d24.events.push({type,trusted:e.isTrusted,types,
+    canonical:/^axis-cut-v1:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(ticket),
+    htmlClean:!/(?:block_uid|data-block-uid|axis-cut-v1:|dp_[0-9a-f-]{36}|b_[0-9a-f]{12})/.test(html),
+    plainPresent:types.includes("text/plain")});
+  });
+  document.addEventListener("contextmenu",e=>{if(e.isTrusted&&e.target.closest?.('[data-part="editor"]'))window.__d24.context++;});
+  const animate=Element.prototype.animate;
+  Element.prototype.animate=function(...args){if(this.closest?.('[data-surface="draft"]'))window.__d24.animate++;return animate.apply(this,args);};
+ },{series:tree.series.id,mime});
+ const page=await context.newPage();await page.goto("http://localhost:4173/");
+ await part(page,"chapter-open").first().click();
+ await part(page,"editor").waitFor();await page.bringToFront();await part(page,"editor").focus();
+ const editor=part(page,"editor");
+ assert.equal(await editor.getAttribute("aria-label"),"Chapter text");
+ assert.equal(await editor.getAttribute("role"),"textbox");assert.equal(await editor.getAttribute("aria-multiline"),"true");
+ await page.evaluate(()=>{window.__d24.editor=document.querySelector('[data-part="editor"]');});
+ await awaitHead({chapter,version},doc,lineage,"seed confirmed");
+ return {context,page,editor,chapter,version,doc,lineage};
+}
+async function select(f,first,last=first,start=0,end=null){
+ await f.page.evaluate(({first,last,start,end})=>{
+  const e=document.querySelector('[data-part="editor"]');e.focus();
+  const a=e.children[first],b=e.children[last],an=a.firstChild??a,bn=b.firstChild??b;
+  const r=document.createRange();
+  r.setStart(an,start);r.setEnd(bn,end??(bn.nodeType===3?bn.textContent.length:0));
+  const s=window.getSelection();s.removeAllRanges();s.addRange(r);
+ },{first,last,start,end});
+ await delay(120);
+}
+async function caret(f,i,atEnd=true){
+ const length=await f.editor.locator(":scope > p").nth(i).evaluate(e=>e.textContent.length);
+ await select(f,i,i,atEnd?length:0,atEnd?length:0);
+}
+async function texts(f,expected){
+ await f.page.waitForFunction(expected=>JSON.stringify([...document.querySelector('[data-part="editor"]').children].map(e=>e.textContent))===JSON.stringify(expected),expected,{timeout:4000});
+}
+async function eventCount(f){return f.page.evaluate(()=>window.__d24.events.length);}
+async function checkedEvent(f,type,before,requireTicket){
+ await f.page.waitForFunction(n=>window.__d24.events.length>n,before,{timeout:4000});
+ const events=await f.page.evaluate(n=>window.__d24.events.slice(n),before);
+ assert.equal(events.length,1,"one native clipboard event");
+ const e=events[0];assert.equal(e.type,type);assert.equal(e.trusted,true);
+ if(requireTicket){assert.ok(e.types.includes(mime),"native clipboard stripped custom MIME");assert.equal(e.canonical,true);}
+ assert.equal(e.htmlClean,true);
+ record("native "+type,{types:e.types,customCanonical:e.canonical,trusted:e.trusted});
+ return e;
+}
+async function gesture(f,type,shortcut,requireTicket=false){
+ const n=await eventCount(f);await key(shortcut);return checkedEvent(f,type,n,requireTicket);
+}
+async function sameMount(f){
+ assert.equal(await f.page.evaluate(()=>window.__d24.editor===document.querySelector('[data-part="editor"]')),true);
+ assert.equal(await f.editor.evaluate(e=>document.activeElement===e),true);
+ assert.equal(await f.page.evaluate(()=>window.__d24.animate),0);
+ assert.equal(await f.editor.locator("[data-block-uid],[data-paragraph-id]").count(),0);
+}
+async function saved(f,doc,lineage,label){await texts(f,doc.map(x=>x.text));return awaitHead(f,doc,lineage,label);}
+async function screenshot(f,label){await f.page.screenshot({path:join(output,label+".png"),animations:"disabled",caret:"hide"});}
+async function menu(f,type,requireTicket){
+ const count=await eventCount(f),before=await f.page.evaluate(()=>window.__d24.context);
+ await key("Shift+F10");
+ await f.page.waitForFunction(n=>window.__d24.context>n,before,{timeout:3000});
+ // Native Chromium menu is outside the document. Use the OS accessibility
+ // bridge to locate and click the actual enabled command, not a DOM imitation.
+ const label=type==="cut"?"Cut":type==="copy"?"Copy":"Paste";
+ const coords=execFileSync("/usr/bin/python3",[new URL("./d24-native-menu.py",import.meta.url).pathname,label],{encoding:"utf8",timeout:6000}).trim();
+ const [x,y]=coords.split(" ").map(Number);
+ assert.ok(Number.isInteger(x)&&Number.isInteger(y),"native menu command unavailable");
+ native("mousemove",String(x),String(y),"click","1");
+ await delay(200);
+ await checkedEvent(f,type,count,requireTicket);
+ record("native context menu "+label);
+}
+function contrast(a,b){
+ function lum(s){const n=s.match(/[\d.]+/g).slice(0,3).map(Number);return n.map(x=>x/255).map(x=>x<=.04045?x/12.92:((x+.055)/1.055)**2.4).reduce((s,v,i)=>s+v*[.2126,.7152,.0722][i],0);}
+ const x=lum(a),y=lum(b);return (Math.max(x,y)+.05)/(Math.min(x,y)+.05);
+}
+await mkdir(output,{recursive:true});
+try{
+ await withPreview(async()=>{
+  assert.ok(process.env.DISPLAY,"native X11 desktop required");
+  const browser=await chromium.launch({headless:false,args:["--force-renderer-accessibility","--disable-features=Translate","--lang=en-US"],...(process.env.AXIS_BROWSER_EXECUTABLE?{executablePath:process.env.AXIS_BROWSER_EXECUTABLE}:{})});
+  record("environment",{browser:browser.version(),os:platform()+" "+release(),display:"X11 virtual desktop",input:"xdotool X11 native keyboard/mouse"});
+  let f;
+  try{
+   f=await fixture(browser,["Alpha.","River.","Mere.","Brook."],true);
+   const D0=f.doc,L0=f.lineage,D1=[D0[0],D0[3]],D2=[...D1,D0[1],D0[2]];
+   await f.page.evaluate(()=>{const e=window.__d24.editor;window.__d24.untouched=[e.children[0],e.children[3]];});
+   await select(f,1,2);
+   await gesture(f,"cut","ctrl+x",true);
+   record("OS clipboard targets",{targets:execFileSync("xclip",["-selection","clipboard","-o","-t","TARGETS"],{encoding:"utf8",timeout:5000}).trim().split(/\s+/)});
+   await saved(f,D1,[],"whole-run cut confirmed");
+   await caret(f,1);
+   await gesture(f,"paste","ctrl+v",true);
+   await saved(f,D2,L0,"whole-run move confirmed after cut acknowledgement");
+   await sameMount(f);
+   assert.equal(await f.page.evaluate(()=>{const e=window.__d24.editor,s=getSelection();return e.children[0]===window.__d24.untouched[0]&&e.children[1]===window.__d24.untouched[1]&&s.isCollapsed&&s.anchorNode.parentElement===e.lastElementChild&&s.anchorOffset===e.lastElementChild.textContent.length;}),true);
+   await screenshot(f,"keyboard-move");
+   for(const [shortcut,doc,lineage,label] of [["ctrl+z",D1,[],"undo paste"],["ctrl+z",D0,L0,"undo cut"],["ctrl+y",D1,[],"redo cut"],["ctrl+y",D2,L0,"redo paste"]]){
+    await key(shortcut);await saved(f,doc,lineage,label);
+   }
+   await caret(f,0,false);await gesture(f,"paste","ctrl+v",true);
+   await f.page.waitForFunction(()=>document.querySelector('[data-part="editor"]').children.length>4);
+   await f.page.waitForFunction(()=>document.querySelector('[data-surface="draft"]').dataset.autosave==="saved");
+   const replay=await head(f.chapter),ids=replay.editor_document.map(x=>x.paragraph_id);
+   assert.equal(new Set(ids).size,ids.length);for(const item of D2)assert.ok(ids.includes(item.paragraph_id));
+   assert.ok(ids.some(id=>id.startsWith("dp_")&&!D2.some(x=>x.paragraph_id===id)));
+   equal(replay.paragraph_lineage,L0,"replay retained unrelated lineage");
+   await key("ctrl+z");await saved(f,D2,L0,"ordinary replay undo");
+   await f.page.reload();await part(f.page,"chapter-open").first().click();await f.editor.waitFor();await texts(f,D2.map(x=>x.text));
+   await awaitHead(f,D2,L0,"guarded head reopen");
+   await f.context.close();f=null;
+
+   // Distinct native context-menu gestures with real OS clipboard.
+   f=await fixture(browser,["Alpha.","River.","Mere.","Brook."],true);
+   const E0=f.doc,E1=[E0[0],E0[3]],E2=[...E1,E0[1],E0[2]];
+   await select(f,1,2);await menu(f,"cut",true);await saved(f,E1,[],"context cut");
+   await caret(f,1);await menu(f,"paste",true);await saved(f,E2,f.lineage,"context paste");
+   await sameMount(f);await screenshot(f,"context-move");
+   await select(f,2,3);await menu(f,"copy",false);await caret(f,0,false);await menu(f,"paste",false);
+   await f.page.waitForFunction(()=>document.querySelector('[data-surface="draft"]').dataset.autosave==="saved");
+   const copied=await head(f.chapter);
+   assert.ok(copied.editor_document.length>E2.length);assert.equal(new Set(copied.editor_document.map(x=>x.paragraph_id)).size,copied.editor_document.length);
+   await key("ctrl+z");await saved(f,E2,f.lineage,"context copy ordinary undo");
+   await f.context.close();f=null;
+
+   f=await fixture(browser,["He nodded.","He nodded.","Brook."]);
+   const same=f.doc;
+   await select(f,0);await gesture(f,"cut","ctrl+x",true);await saved(f,same.slice(1),[],"duplicate-text cut");
+   await caret(f,0);await gesture(f,"paste","ctrl+v",true);await saved(f,[same[1],same[0],same[2]],[],"duplicate text exact ID order");
+   await select(f,0);await gesture(f,"cut","ctrl+x",true);await saved(f,[same[0],same[2]],[],"new cut");
+   await select(f,1);await gesture(f,"cut","ctrl+x",true);await saved(f,[same[0]],[],"second cut supersedes");
+   await caret(f,0);await gesture(f,"paste","ctrl+v",true);await saved(f,[same[0],same[2]],[],"second cut move");
+   await select(f,1);await gesture(f,"cut","ctrl+x",true);await saved(f,[same[0]],[],"plain shortcut cut");
+   await caret(f,0);await gesture(f,"paste","ctrl+shift+v");
+   await f.page.waitForFunction(()=>document.querySelector('[data-surface="draft"]').dataset.autosave==="saved");
+   const plain=await head(f.chapter);assert.ok(!plain.editor_document.some(n=>n.paragraph_id===same[2].paragraph_id),"plain paste must not retain cut identity");
+   await f.context.close();f=null;
+
+   f=await fixture(browser,["River.","Mere."]);
+   const all=f.doc;
+   await select(f,0,1);await gesture(f,"cut","ctrl+x",true);await texts(f,[""]);
+   await f.page.waitForFunction(()=>document.querySelector('[data-surface="draft"]').dataset.autosave==="saved");
+   const placeholder=await head(f.chapter);assert.equal(placeholder.editor_document.length,1);assert.equal(placeholder.editor_document[0].text,"");
+   assert.ok(placeholder.editor_document[0].paragraph_id.startsWith("dp_"));assert.ok(!all.some(x=>x.paragraph_id===placeholder.editor_document[0].paragraph_id));
+   await caret(f,0,false);await gesture(f,"paste","ctrl+v",true);await saved(f,all,[],"all-cut placeholder replacement");
+   await f.context.close();f=null;
+
+   f=await fixture(browser,["Alpha.","River.","Mere.","Brook."]);
+   const base=f.doc,after=[base[0],base[3],base[1],base[2]];
+   for(const reducedMotion of ["no-preference","reduce"]){
+    await f.page.emulateMedia({reducedMotion});
+    for(const theme of themes)for(const profile of profiles){
+     await f.page.evaluate(([t,p])=>{document.documentElement.dataset.theme=t;const l=document.querySelector(".ax-leaf");l.dataset.theme=t;l.dataset.profile=p;const e=window.__d24.editor;window.__d24.untouched=[e.children[0],e.children[3]];},[theme,profile]);
+     await select(f,1,2);
+     const colors=await f.page.evaluate(()=>{const e=window.__d24.editor,l=document.querySelector(".ax-leaf"),p=e.children[1];return {ink:getComputedStyle(l).color,paper:getComputedStyle(l).backgroundColor,tint:getComputedStyle(p,"::selection").backgroundColor,caret:getComputedStyle(e).caretColor};});
+     const ratios=[contrast(colors.ink,colors.tint),contrast(colors.caret,colors.paper)];
+     assert.ok(ratios[0]>=4.5&&ratios[1]>=3,"DV24 computed contrast");
+     await gesture(f,"cut","ctrl+x",true);await texts(f,["Alpha.","Brook."]);
+     await caret(f,1);await gesture(f,"paste","ctrl+v",true);await texts(f,after.map(x=>x.text));await sameMount(f);
+     assert.ok(await f.page.evaluate(()=>{const e=window.__d24.editor,s=getSelection();return e.children[0]===window.__d24.untouched[0]&&e.children[1]===window.__d24.untouched[1]&&s.isCollapsed&&s.anchorNode.parentElement===e.lastElementChild&&s.anchorOffset===e.lastElementChild.textContent.length;}));
+     const drawing=await f.editor.evaluate(e=>[...e.children].map(n=>({indent:getComputedStyle(n).textIndent,gap:getComputedStyle(n).marginBlockStart,animation:getComputedStyle(n).animationName,scroll:getComputedStyle(n).scrollBehavior})));
+     assert.equal(drawing[0].indent,"0px");assert.equal(drawing[0].gap,"0px");
+     assert.ok(drawing.slice(1).every(d=>d.indent===drawing[1].indent&&d.gap===drawing[1].gap&&d.animation==="none"&&d.scroll==="auto"));
+     record("DV24 native drawing",{theme,profile,reducedMotion,ratios,drawing});
+     await screenshot(f,theme+"-"+profile+"-"+reducedMotion);
+     await key("ctrl+z");await texts(f,["Alpha.","Brook."]);await key("ctrl+z");await texts(f,base.map(x=>x.text));
+    }
+   }
+   await f.page.setViewportSize({width:320,height:900});
+   await f.page.evaluate(()=>document.documentElement.style.fontSize="32px");
+   assert.ok(await f.page.evaluate(()=>innerWidth===320&&getComputedStyle(document.documentElement).fontSize==="32px"&&document.documentElement.scrollWidth<=innerWidth+1));
+   await select(f,1,2);await gesture(f,"cut","ctrl+x",true);await texts(f,["Alpha.","Brook."]);
+   await caret(f,1);await gesture(f,"paste","ctrl+v",true);await texts(f,after.map(x=>x.text));await sameMount(f);
+   await saved(f,after,[],"320 CSS px and 200 percent root text");
+   await screenshot(f,"320px-200percent");
+   await f.context.close();f=null;
+  }finally{
+   if(f)await f.context.close();
+   await browser.close();
+  }
+ });
+ record("D24 physical gate passed");
+}catch(error){record("D24 physical gate failed",{error:String(error)});throw error;}
+finally{await writeFile(join(output,"results.json"),JSON.stringify(evidence,null,2));}
