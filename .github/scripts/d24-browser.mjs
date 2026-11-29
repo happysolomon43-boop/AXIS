@@ -45,13 +45,12 @@ async function fixture(browser,texts,withLineage=false){
  const doc=state.blocks.map((b,i)=>p(b.text,withLineage&&i===2?P:b.block_uid));
  const lineage=withLineage?[{kind:"merge",old_id:J,new_id:doc[1].paragraph_id},{kind:"split",old_id:S,new_id:P}]:[];
  await request("seed head","PUT","/chapters/"+chapter+"/draft",200,{content:raw(doc),base_version:version,base_revision:0,editor_document:doc,paragraph_lineage:lineage});
- const context=await browser.newContext({viewport:{width:1360,height:860},reducedMotion:"reduce"});
+ const context=await browser.newContext({viewport:null,reducedMotion:"reduce"});
  await context.addInitScript(({series,mime})=>{
   localStorage.setItem("axis.lastSeriesId",series);
   // Test-only passive observers: never mutate the clipboard or intercept dispatch.
   window.__d24={events:[],animate:0,context:0};
-  for(const type of ["copy","cut","paste"])document.addEventListener(type,e=>{
-   if(!e.target.closest?.('[data-part="editor"]'))return;
+  window.__d24.attach=(editor)=>{for(const type of ["copy","cut","paste"])editor.addEventListener(type,e=>{
    const d=e.clipboardData;
    const types=Array.from(d?.types??[]);
    const ticket=d?.getData(mime)??"",html=d?.getData("text/html")??"";
@@ -59,7 +58,7 @@ async function fixture(browser,texts,withLineage=false){
     canonical:/^axis-cut-v1:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(ticket),
     htmlClean:!/(?:block_uid|data-block-uid|axis-cut-v1:|dp_[0-9a-f-]{36}|b_[0-9a-f]{12})/.test(html),
     plainPresent:types.includes("text/plain")});
-  });
+  });};
   document.addEventListener("contextmenu",e=>{if(e.isTrusted&&e.target.closest?.('[data-part="editor"]'))window.__d24.context++;});
   const animate=Element.prototype.animate;
   Element.prototype.animate=function(...args){if(this.closest?.('[data-surface="draft"]'))window.__d24.animate++;return animate.apply(this,args);};
@@ -70,7 +69,14 @@ async function fixture(browser,texts,withLineage=false){
  const editor=part(page,"editor");
  assert.equal(await editor.getAttribute("aria-label"),"Chapter text");
  assert.equal(await editor.getAttribute("role"),"textbox");assert.equal(await editor.getAttribute("aria-multiline"),"true");
- await page.evaluate(()=>{window.__d24.editor=document.querySelector('[data-part="editor"]');});
+ await page.evaluate(()=>{window.__d24.editor=document.querySelector('[data-part="editor"]');window.__d24.attach(window.__d24.editor);});
+ const point=await editor.evaluate(e=>{
+  const r=e.firstElementChild.getBoundingClientRect(),border=(outerWidth-innerWidth)/2;
+  return {x:Math.round(screenX+border+r.left+Math.min(20,r.width/2)),y:Math.round(screenY+outerHeight-innerHeight-border+r.top+r.height/2)};
+ });
+ native("mousemove",String(point.x),String(point.y),"click","1");
+ await delay(150);
+ assert.equal(await editor.evaluate(e=>document.activeElement===e&&document.hasFocus()),true,"native desktop focus");
  await awaitHead({chapter,version},doc,lineage,"seed confirmed");
  return {context,page,editor,chapter,version,doc,lineage};
 }
@@ -93,7 +99,8 @@ async function texts(f,expected){
 }
 async function eventCount(f){return f.page.evaluate(()=>window.__d24.events.length);}
 async function checkedEvent(f,type,before,requireTicket){
- await f.page.waitForFunction(n=>window.__d24.events.length>n,before,{timeout:4000});
+ try{await f.page.waitForFunction(n=>window.__d24.events.length>n,before,{timeout:4000});}
+ catch(error){await screenshot(f,"missing-event-"+type);throw error;}
  const events=await f.page.evaluate(n=>window.__d24.events.slice(n),before);
  assert.equal(events.length,1,"one native clipboard event");
  const e=events[0];assert.equal(e.type,type);assert.equal(e.trusted,true);
@@ -138,7 +145,7 @@ await mkdir(output,{recursive:true});
 try{
  await withPreview(async()=>{
   assert.ok(process.env.DISPLAY,"native X11 desktop required");
-  const browser=await chromium.launch({headless:false,args:["--ozone-platform=x11","--force-renderer-accessibility","--disable-features=Translate","--lang=en-US"],...(process.env.AXIS_BROWSER_EXECUTABLE?{executablePath:process.env.AXIS_BROWSER_EXECUTABLE}:{})});
+  const browser=await chromium.launch({headless:false,args:["--start-maximized","--ozone-platform=x11","--force-renderer-accessibility","--disable-features=Translate","--lang=en-US"],...(process.env.AXIS_BROWSER_EXECUTABLE?{executablePath:process.env.AXIS_BROWSER_EXECUTABLE}:{})});
   record("environment",{browser:browser.version(),os:platform()+" "+release(),display:"X11 virtual desktop",input:"xdotool X11 native keyboard/mouse"});
   let f;
   try{
