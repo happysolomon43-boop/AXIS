@@ -12,9 +12,16 @@ const part=(page,name)=>page.locator('[data-part="'+name+'"]');
 const style=(locator,key)=>locator.evaluate((e,k)=>getComputedStyle(e).getPropertyValue(k),key);
 const themes=["light","dark","sepia"],profiles=["literary","modern","warm"],widths=[1360,1024,768,320];
 const ratios=[];
+function channels(color){
+  const values=color.replace(/^color\(srgb\s*/,"").match(/\d+(?:\.\d+)?/g).map(Number);
+  return {rgb:values.slice(0,3).map(x=>color.startsWith("color(srgb")?x:x/255),alpha:values[3]??1};
+}
+function composite(color,background){
+  const {rgb,alpha}=channels(color),base=channels(background).rgb;
+  return "color(srgb "+rgb.map((x,i)=>x*alpha+base[i]*(1-alpha)).join(" ")+")";
+}
 function luminance(color){
-  const values=color.replace(/^color\(srgb\s*/,"").match(/\d+(?:\.\d+)?/g).slice(0,3).map(Number);
-  return values.map(x=>color.startsWith("color(srgb")?x:x/255).map(x=>x<=.04045?x/12.92:((x+.055)/1.055)**2.4).reduce((a,b,i)=>a+b*[.2126,.7152,.0722][i],0);
+  return channels(color).rgb.map(x=>x<=.04045?x/12.92:((x+.055)/1.055)**2.4).reduce((a,b,i)=>a+b*[.2126,.7152,.0722][i],0);
 }
 function floor(label,a,b,min){const x=luminance(a),y=luminance(b),ratio=(Math.max(x,y)+.05)/(Math.min(x,y)+.05);ratios.push({label,a,b,ratio,min});assert.ok(ratio>=min,JSON.stringify(ratios.at(-1)));}
 const cases=[];
@@ -22,6 +29,9 @@ for(const theme of themes)for(const profile of profiles)for(const width of width
 const label=c=>Object.values(c).join("-");
 async function configure(page,c){
   await page.setViewportSize({width:c.width,height:900});
+  const door=part(page,"binder-door");
+  const shown=(await door.getAttribute("aria-pressed"))==="true";
+  if(shown!==(c.width>=1024)) await door.click();
   await page.evaluate(({theme,profile,scale})=>{document.documentElement.dataset.theme=theme;document.documentElement.style.fontSize=scale+"px";const leaf=document.querySelector(".ax-leaf");leaf.dataset.theme=theme;leaf.dataset.profile=profile;},c);
 }
 async function geometry(page,action,c,touch,pending){
@@ -67,15 +77,15 @@ async function visual(browser,touch){
   const f=await fixture(browser,touch,"visual");const {page,action,context}=f;
   let release;const gate=new Promise(r=>{release=r;});let posts=0;
   try{
-    await part(page,"binder-door").click(); // existing door, not a new responsive control
+    // Keep docked Binder on wide viewports; use its existing door for overlay widths.
     const rest=new Map();
     for(const c of cases){
       await configure(page,c);rest.set(label(c),await geometry(page,action,c,touch,false));
       const ink=await style(action,"color"),shell=await style(page.locator("body"),"background-color"),leaf=page.locator(".ax-leaf");
       floor(label(c)+" action",ink,shell,4.5);floor(label(c)+" manuscript",await style(leaf,"color"),await style(leaf,"background-color"),10.3);
       if(!touch&&c.scale===16&&c.width===1360){
-        await action.hover();floor(label(c)+" hover",ink,await style(action,"background-color"),4.5);
-        await page.mouse.down();floor(label(c)+" pressed",ink,await style(action,"background-color"),4.5);
+        await action.hover();floor(label(c)+" hover",ink,composite(await style(action,"background-color"),shell),4.5);
+        await page.mouse.down();floor(label(c)+" pressed",ink,composite(await style(action,"background-color"),shell),4.5);
         await page.mouse.move(0,0);await page.mouse.up();
       }
     }
@@ -114,6 +124,9 @@ async function settlement(browser,kind){
   page.on("request",onRequest);page.on("requestfinished",r=>pending.delete(r));page.on("requestfailed",r=>pending.delete(r));
   try{
     const beforeHistory=await request(kind,"GET",f.path+"/history",200);
+    const series=f.tree.series.id;assert.match(series,/^ser_[0-9a-f]{12}$/);
+    const ledger=()=>Number(execFileSync("psql",[process.env.DATABASE_URL,"-Atc","SELECT count(*) FROM ledger WHERE series_id='"+series+"' AND op='chapter.pull_back'"],{encoding:"utf8"}).trim());
+    const beforeLedger=ledger();
     await page.route("**/api"+f.path+"/pull-back",async route=>{posts.push(route.request().postDataJSON());const response=await route.fetch();assert.equal(response.status(),kind==="refusal"?409:200);if(kind==="loss"||kind==="unusable")await route.abort("failed");else await route.fulfill({response});});
     if(kind==="unusable")await page.route(url=>url.pathname==="/api"+f.list&&url.search==="?view=revision-episodes",async route=>{if(reads.length===1)await route.abort("failed");else await route.continue();});
     await action.focus();await page.keyboard.press("Enter");
@@ -142,6 +155,7 @@ async function settlement(browser,kind){
     assert.equal(history.active_version_id,f.V);assert.equal(history.versions.length,beforeHistory.versions.length+(kind==="refusal"?0:1));
     if(kind==="refusal"){assert.deepEqual(after.draft,f.before.draft);assert.equal(after.version.id,f.V);}
     else{assert.equal(after.draft,null);assert.notEqual(after.version.id,f.V);assert.equal(after.version.content,"River.");assert.equal(after.sync.state,"being_revised");}
+    assert.equal(ledger()-beforeLedger,kind==="refusal"?0:1);
     assert.equal(pending.size,0);
     console.log("D25 endpoint "+kind,JSON.stringify({posts:posts.length,reads:reads.length,metadata:working.length,notices:meta.length,versionDelta:history.versions.length-beforeHistory.versions.length}));
   }finally{await page.unrouteAll({behavior:"wait"});await context.close();}
