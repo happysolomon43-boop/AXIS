@@ -61,7 +61,7 @@ async function fixture(browser,touch,kind){
   await context.addInitScript(id=>localStorage.setItem("axis.lastSeriesId",id),tree.series.id);
   const page=await context.newPage();
   await page.goto("http://localhost:4173/");
-  await part(page,"chapter-open").first().click();
+  await part(page,"chapter-open").first().press("Enter");
   const editor=part(page,"editor"),action=part(page,"draft-pull-back");
   await editor.waitFor();await page.waitForFunction(()=>document.querySelector('[data-part="draft-pull-back"]')?.getAttribute("aria-disabled")==="false");
   const handle=await editor.elementHandle();
