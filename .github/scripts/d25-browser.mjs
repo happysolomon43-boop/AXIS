@@ -40,7 +40,7 @@ async function geometry(page,action,c,touch,pending){
   assert.equal(g.minW,touch?"44px":"24px");assert.equal(g.minH,touch?"44px":"32px");
   assert.ok(g.w>=(touch?44:24)-.1&&g.h>=(touch?44:32)-.1,JSON.stringify(g));
   assert.equal(g.font,(c.width<768?15:14)*c.scale/16+"px");assert.equal(g.line,(c.width<768?22:20)*c.scale/16+"px");
-  assert.equal(g.weight,"600");assert.equal(g.border,"0px");assert.equal(g.display,"inline-grid");assert.equal(g.wrap,"normal");assert.equal(g.overflow,"anywhere");
+  assert.equal(g.weight,"600");assert.equal(g.border,"0px");assert.equal(g.display,"grid"); /* flex children blockify the declared inline-grid */ assert.equal(g.wrap,"normal");assert.equal(g.overflow,"anywhere");
   assert.equal(g.opacity,"1");assert.equal(g.contentOpacity,pending?"0.4":"1");assert.equal(g.transition,"0s");
   for(const span of g.hidden){assert.deepEqual(span.slice(0,3),["true","hidden","none"]);assert.match(span[3],/^1 \/ 1/);}
   assert.ok(g.right<=g.parentRight+1&&g.x>=g.parentX-1&&g.scroll<=g.client+1,JSON.stringify(g));
@@ -117,8 +117,8 @@ async function visual(browser,touch){
     await unchanged(f,true);assert.equal(await f.editor.evaluate(e=>document.activeElement===e),true);assert.equal(posts,1);
   }finally{release();await context.close();}
 }
-async function settlement(browser,kind){
-  const f=await fixture(browser,false,kind),{page,action,context}=f;
+async function settlement(browser,kind,touch){
+  const f=await fixture(browser,touch,kind),{page,action,context}=f;
   const posts=[],reads=[],meta=[],working=[],pending=new Set();
   const onRequest=r=>{pending.add(r);const u=new URL(r.url());if(u.pathname==="/api"+f.list&&u.search==="?view=revision-episodes")reads.push(r.method());if(u.pathname==="/api"+f.path+"/draft"&&u.search==="?view=sync")meta.push(r.method());if(u.pathname==="/api"+f.path+"/working-state")working.push(r.method());};
   page.on("request",onRequest);page.on("requestfinished",r=>pending.delete(r));page.on("requestfailed",r=>pending.delete(r));
@@ -133,13 +133,16 @@ async function settlement(browser,kind){
     if(kind==="refusal"){
       const status=part(page,"pull-back-failure");await status.waitFor();assert.equal(await status.textContent(),"Your draft and Book version differ. Both have been kept.");
       await page.waitForFunction(()=>document.querySelector('[data-part="draft-pull-back"]')?.getAttribute("aria-disabled")==="false");await unchanged(f,true);
+      for(const c of cases){await configure(page,c);await geometry(page,action,c,touch,false);if(c.width>=1024){assert.equal(await status.isVisible(),true);floor(label(c)+" refusal status",await style(status,"color"),await style(page.locator("body"),"background-color"),4.5);}}
+      await configure(page,cases[0]);
     }else if(kind==="unusable"){
       const check=part(page,"pull-back-check");await check.waitFor();await unchanged(f,true);
       await part(page,"book-toggle").click();
       assert.equal(await check.isVisible(),true);
       assert.equal(await check.evaluate(e=>e.previousElementSibling?.getAttribute("role")),"status");
       assert.equal(await check.evaluate(e=>e.parentElement.lastElementChild===e),true);
-      await check.focus();assert.equal(await style(check,"outline-offset"),"-2px");
+      for(const c of cases){await configure(page,c);const door=part(page,"binder-door");if(await door.getAttribute("aria-pressed")==="false")await door.click();assert.equal(await check.isVisible(),true);assert.equal(await style(check,"position"),"sticky");assert.equal(await style(check,"inset-block-end"),"0px");assert.equal(await style(check,"block-size"),touch?"44px":"32px");assert.equal(await style(part(page,"pull-back-failure"),"inset-block-end"),touch?"44px":"32px");floor(label(c)+" retry",await style(check,"color"),await style(check,"background-color"),7);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);}
+      await configure(page,cases[0]);await check.focus();assert.equal(await style(check,"outline-offset"),"-2px");
       await page.screenshot({path:join(output,"collapsed-unconfirmed.png")});
       await page.keyboard.press("Enter");await check.waitFor({state:"detached"});
       await action.waitFor({state:"detached"});await unchanged(f,true);
@@ -165,7 +168,7 @@ assert.ok(process.env.AXIS_TEST_DATABASE_URL&&process.env.DATABASE_URL===process
 try{
   await withPreview(async()=>{
     const browser=await chromium.launch({headless:true,...(process.env.AXIS_BROWSER_EXECUTABLE?{executablePath:process.env.AXIS_BROWSER_EXECUTABLE}:{})});
-    try{await visual(browser,false);await visual(browser,true);for(const kind of ["loss","refusal","unusable"])await settlement(browser,kind);}
+    try{await visual(browser,false);await visual(browser,true);await settlement(browser,"loss",false);for(const touch of [false,true])for(const kind of ["refusal","unusable"])await settlement(browser,kind,touch);}
     finally{await browser.close();}
   });
 }finally{

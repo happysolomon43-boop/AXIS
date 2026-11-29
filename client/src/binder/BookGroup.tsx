@@ -81,14 +81,15 @@ export function usePullBackController() {
   const pending = useRef<Attempt | null>(null);
   const published = useRef<Attempt | null>(null);
   const listeners = useRef(new Set<() => void>()).current;
-  const groups = useRef(new Map<string, ToolbarPullBackPort["start"]>()).current;
+  const groups = useRef(new Map<string, {start:ToolbarPullBackPort["start"]; hasChapter:(chapterId:string)=>boolean}>()).current;
   const port = useRef<ToolbarPullBackPort>({
     start(request, acquireHold, finishHold) {
       if (!mounted.current || pending.current || typeof request.bookId !== "string" || request.bookId.length !== 15 ||
           typeof request.chapterId !== "string" || request.chapterId.length !== 15 || typeof request.activeId !== "string" || request.activeId.length !== 16 ||
           !/^bk_[0-9a-f]{12}$/.test(request.bookId) || !/^ch_[0-9a-f]{12}$/.test(request.chapterId) ||
           !/^ver_[0-9a-f]{12}$/.test(request.activeId)) return false;
-      return groups.get(request.bookId)?.(request, acquireHold, finishHold) ?? false;
+      for (const [bookId, group] of groups) if (bookId !== request.bookId && group.hasChapter(request.chapterId)) return false;
+      return groups.get(request.bookId)?.start(request, acquireHold, finishHold) ?? false;
     },
     isBusy: () => mounted.current && pending.current !== null,
     subscribe(listener) { if (!mounted.current) return () => {}; listeners.add(listener); return () => { listeners.delete(listener); }; },
@@ -398,8 +399,9 @@ export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId =
   useLayoutEffect(() => {
     const groups = controller.current.groups;
     const start: ToolbarPullBackPort["start"] = (...args) => startToolbar.current(...args);
-    groups.set(book.id,start);
-    return () => { if (groups.get(book.id) === start) groups.delete(book.id); };
+    const entry = {start,hasChapter:(chapterId:string)=>admitted.current?.items.some(row=>row.id===chapterId)??false};
+    groups.set(book.id,entry);
+    return () => { if (groups.get(book.id) === entry) groups.delete(book.id); };
   },[book.id]);
 
   async function endRevisionItem(item:RevisionChapterListItem) {

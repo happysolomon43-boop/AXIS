@@ -126,3 +126,12 @@ test("AXB-0191 definite refusal with failed first evidence retains proof and nev
   expect(part(ui.container,"pull-back-failure")).toHaveTextContent("Your draft and Book version differ. Both have been kept.");
   expect(ui.calls.map(c=>c.method)).toEqual(["GET","POST","GET","GET"]);
 });
+
+test("AXB-0190 AC2 a current chapter admitted in another Book cannot dispatch through a wrong Book",async()=>{
+  const other="bk_000000000002";
+  const ui=await mount(reply(success),()=>selected(list),false,{...tree,books:[...tree.books,{...tree.books[0],id:other,title:"Other Book"}]});
+  const acquire=vi.fn(()=>true),finish=vi.fn();
+  expect(ui.port.start({...tuple,bookId:other},acquire,finish)).toBe(false);
+  expect(acquire).not.toHaveBeenCalled();expect(finish).not.toHaveBeenCalled();expect(ui.port.isBusy()).toBe(false);
+  expect(ui.calls.map(c=>c.method)).toEqual(["GET"]);
+});
