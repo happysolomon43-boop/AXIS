@@ -55,21 +55,27 @@ jobs:
         working-directory: client
         run: npm test -- revision-endpoints.test.ts binder-overlay-exit.test.tsx binder-end-revision.test.tsx binder.chapter-menu.test.tsx binder.pullback-menu.test.tsx binder.pullback-notice.test.tsx draft.sync-refresh.test.tsx draft.pullback-base.test.tsx shell.pullback-sync.test.tsx shell-compare-page.test.tsx draft-paragraph-lineage.test.tsx binder-menu-motion.test.tsx binder-end-revision-drawing.test.tsx binder-menu.design.test.ts binder-pullback-check.design.test.ts
       - name: Client production build
+        if: success() || failure()
         working-directory: client
         run: npm run build
       - name: Server build
+        if: success() || failure()
         working-directory: server
         run: npm run build
       - name: Server regression and earlier probes
+        if: success() || failure()
         working-directory: server
         run: npm test
       - name: D22 server affected acceptance
+        if: success() || failure()
         working-directory: server
         run: npm test -- draft-paragraph-lineage.schema.test.ts draft-paragraph-lineage.test.ts draft-paragraph-lineage.api.test.ts proof.draft-paragraph-lineage.test.ts draft-editor-document.schema.test.ts draft-editor-document.test.ts draft-editor-document.api.test.ts proof.draft-editor-document.test.ts
       - name: D23 server affected acceptance and rollback probe
+        if: success() || failure()
         working-directory: server
         run: npm test -- revision-mark.schema.test.ts end-revision.api.test.ts revision-chapter-list.api.test.ts pullback.api.test.ts chapter-sync.api.test.ts proof.end-revision.test.ts
       - name: Migration verification and isolated rollback
+        if: success() || failure()
         working-directory: server
         run: |
           npm run migrate
