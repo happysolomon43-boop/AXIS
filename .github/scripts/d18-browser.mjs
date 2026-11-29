@@ -47,7 +47,7 @@ await withPreview(async () => {
         assert.equal((await route.fetch()).status(), 200);
         await route.abort("failed");
       });
-      await page.route("**/api" + list, async route => {
+      await page.route(url => url.pathname === "/api" + list && url.search === "?view=revision-episodes", async route => {
         assert.equal(route.request().method(), "GET");
         listReads++;
         if (listReads === 1) {
