@@ -5,7 +5,7 @@ import { ParagraphAllocationError, type createParagraphIdentity } from "./paragr
 import type { LineageChange } from "./paragraphLineage";
 import { ParagraphLineageStep, canonicalLineage, checkParagraphLineage, lineageChanges, lineageMap, normalizeLineage, paragraphIds, sameLineage, sameRecord, lineageKey } from "./paragraphLineage";
 
-import { docToEditorDocument } from "./model";
+import { docToEditorDocument, docToBlocks, serializeBlocks } from "./model";
 
 export const CUT_MIME = "application/x-axis-draft-cut";
 const prefix = "axis-cut-v1:";
@@ -39,8 +39,8 @@ export function createDraftClipboardAuthority(options?: {newUuid?: () => string}
   const issued = new Set<string>();
   let reserved: string | null = null;
   let episode: CutEpisode | null = null;
-  let destroyed = false;
-  function invalidate(): void { episode = null; reserved = null; }
+  let destroyed = false, epoch=0;
+  function invalidate(): void { episode = null; reserved = null; epoch++; }
   function reserveTicket(): string {
     reserved = null;
     if (destroyed) throw new Error("Clipboard authority unavailable");
@@ -51,7 +51,7 @@ export function createDraftClipboardAuthority(options?: {newUuid?: () => string}
     issued.add(value);
     return reserved = prefix + value;
   }
-  function publish(candidate: CutEpisode): void {
+  function preparePublication(candidate: CutEpisode): () => void {
     const reservation = reserved;
     reserved = null;
     if (destroyed || reservation === null || candidate.ticket !== reservation ||
@@ -68,8 +68,14 @@ export function createDraftClipboardAuthority(options?: {newUuid?: () => string}
     let delta: readonly CutLineageChange[];
     try { delta = candidate.lineageDelta.length ? new ParagraphLineageStep(candidate.lineageDelta).changes : Object.freeze([]); }
     catch { throw new Error("Clipboard authority unavailable"); }
-    episode = Object.freeze({...candidate, nodes: Object.freeze([...candidate.nodes]),
+    const sealed=Object.freeze({...candidate, nodes: Object.freeze([...candidate.nodes]),
       ids: Object.freeze([...candidate.ids]), lineageDelta: delta});
+    const publicationEpoch=epoch;
+    let used=false;
+    return ()=>{if(!used&&!destroyed&&epoch===publicationEpoch){episode=sealed;used=true;}};
+  }
+  function publish(candidate:CutEpisode):void{
+    preparePublication(candidate)();
   }
   function inspect(ticket: unknown, plain: unknown, generation: number, liveIds: ReadonlySet<string>): CutEpisode | null {
     if (destroyed || episode === null || typeof ticket !== "string" || ticket.length !== prefix.length + 36 ||
@@ -80,7 +86,7 @@ export function createDraftClipboardAuthority(options?: {newUuid?: () => string}
   }
   function consume(ticket: string): void { if (episode?.ticket === ticket) episode = null; }
   function destroy(): void { invalidate(); destroyed = true; issued.clear(); }
-  return {reserveTicket, publish, inspect, consume, invalidate, destroy};
+  return {reserveTicket, publish, preparePublication, inspect, consume, invalidate, destroy};
 }
 
 type Identity = ReturnType<typeof createParagraphIdentity>;
@@ -129,6 +135,7 @@ export function planParagraphPaste(state:EditorState,episode:CutEpisode): {from:
 }
 function checkedPair(state:EditorState,identity:Identity): void {
   const doc=docToEditorDocument(state.doc);
+  if(!boundedPlain(serializeBlocks(docToBlocks(state.doc))))throw new ParagraphAllocationError();
   if(doc.length<1||doc.length>1_000_000)throw new ParagraphAllocationError();
   const ids=new Set<string>();
   let scalars=0;
@@ -152,7 +159,10 @@ function closeAfter(state:EditorState):EditorState{
   return state.apply(closeHistory(state.tr).setMeta("addToHistory",false));
 }
 export function prepareParagraphCut(state:EditorState,identity:Identity,plan:CutPlan){
-  if(!boundedPlain(plan.plain))throw new ParagraphAllocationError();
+  const actual=planParagraphCut(state);
+  if(!actual||actual.from!==plan.from||actual.to!==plan.to||actual.plain!==plan.plain||actual.all!==plan.all||
+    actual.nodes.length!==plan.nodes.length||actual.nodes.some((node,i)=>node!==plan.nodes[i])||
+    !boundedPlain(plan.plain))throw new ParagraphAllocationError();
   const expected=children(state.doc).filter(c=>c.start<plan.from||c.end>plan.to).map(c=>c.node);
   const replacement=plan.all?Fragment.from(state.schema.nodes.paragraph.create()):Fragment.empty;
   const tr=closeHistory(state.tr.replace(plan.from,plan.to,new Slice(replacement,0,0)));
@@ -172,7 +182,11 @@ export function prepareParagraphCut(state:EditorState,identity:Identity,plan:Cut
   if(!sameLineage(canonicalLineage(normalizeLineage(before,paragraphIds(result.doc))),identity.lineage(result)))throw new ParagraphAllocationError();
   return {state:closeAfter(result),placeholderId,lineageDelta:lineageChanges(before,after)};
 }
-export function prepareParagraphMove(state:EditorState,identity:Identity,episode:CutEpisode,plan:{from:number;to:number}){
+export function prepareParagraphMove(state:EditorState,identity:Identity,authority:ReturnType<typeof createDraftClipboardAuthority>,
+  episode:CutEpisode,generation:number,plan:{from:number;to:number}){
+  const actual=planParagraphPaste(state,episode);
+  if(!actual||actual.from!==plan.from||actual.to!==plan.to||
+    authority.inspect(episode.ticket,episode.plain,generation,paragraphIds(state.doc))!==episode)throw new ParagraphAllocationError();
   const beforeIds=paragraphIds(state.doc);
   if(episode.ids.some(id=>beforeIds.has(id)))throw new ParagraphAllocationError();
   const list=children(state.doc),expected=[

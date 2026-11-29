@@ -73,7 +73,7 @@ export function Editor({ blocks, editable, onDocChange, onReady, onDispose, draf
       if(!editableNow(view))return false;
       const prior=view.state, plan=planParagraphCut(prior);
       if(plan===null)return false;
-      let candidate:ReturnType<typeof prepareParagraphCut>;
+      let candidate:ReturnType<typeof prepareParagraphCut>, publish:()=>void;
       try{
         const ticket=authority!.reserveTicket();
         candidate=prepareParagraphCut(prior,identity,plan);
@@ -90,7 +90,7 @@ export function Editor({ blocks, editable, onDocChange, onReady, onDispose, draf
         if(!editableNow(view)||view.state!==prior)throw new ParagraphAllocationError();
         // The exact candidate is admitted but not live. Finish authority validation
         // before publishing either state, with no further allocation or application.
-        authority!.publish({ticket,nodes:plan.nodes,ids:plan.nodes.map(n=>n.attrs.block_uid),plain:plan.plain,
+        publish=authority!.preparePublication({ticket,nodes:plan.nodes,ids:plan.nodes.map(n=>n.attrs.block_uid),plain:plan.plain,
           afterCutGeneration:generation+1,lineageDelta:candidate.lineageDelta,placeholderId:candidate.placeholderId});
       }catch{
         authority!.invalidate();
@@ -99,6 +99,7 @@ export function Editor({ blocks, editable, onDocChange, onReady, onDispose, draf
       event.preventDefault();
       generation++;
       view.updateState(candidate.state);
+      publish();
       notify(candidate.state);
       return true;
     }
@@ -119,7 +120,7 @@ export function Editor({ blocks, editable, onDocChange, onReady, onDispose, draf
       if(plan===null)return false;
       let next:EditorState;
       try{
-        next=prepareParagraphMove(prior,identity,episode,plan);
+        next=prepareParagraphMove(prior,identity,authority!,episode,generation,plan);
         if(!editableNow(view)||view.state!==prior)throw new ParagraphAllocationError();
       }catch{return reject(event);}
       event.preventDefault();
@@ -140,7 +141,7 @@ export function Editor({ blocks, editable, onDocChange, onReady, onDispose, draf
           return false;
         },
         keyup(_view:EditorView,event:KeyboardEvent){
-          if(event.code==="KeyV"||event.key.toLowerCase()==="v")plainOverride=false;
+          if(event.code==="KeyV"||(event.key??"").toLowerCase()==="v")plainOverride=false;
           return false;
         },
         blur(){plainOverride=false;return false;},

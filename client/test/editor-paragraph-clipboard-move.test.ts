@@ -27,7 +27,7 @@ test("whole-node cut and paste are separate history groups with exact lineage",(
   authority.publish({ticket,nodes:plan.nodes,ids:[O,P],plain:plan.plain,afterCutGeneration:1,placeholderId:cut.placeholderId,lineageDelta:cut.lineageDelta});
   state=state.apply(state.tr.setSelection(TextSelection.create(state.doc,state.doc.content.size-1)));
   const episode=authority.inspect(ticket,plan.plain,1,new Set([X,U]))!;
-  state=prepareParagraphMove(state,identity,episode,planParagraphPaste(state,episode)!);
+  state=prepareParagraphMove(state,identity,authority,episode,1,planParagraphPaste(state,episode)!);
   authority.consume(ticket);
   expect(docToEditorDocument(state.doc)).toEqual([A,B,R,M]);expect(identity.lineage(state)).toEqual(L);expect(undoDepth(state)).toBe(2);
   const check=(doc:EditorDocument,records:ParagraphLineageRecord[])=>{expect(docToEditorDocument(state.doc)).toEqual(doc);expect(identity.lineage(state)).toEqual(records);};
@@ -42,8 +42,10 @@ test("all-cut placeholder is replaced, never aliased",()=>{
   const state=initial.apply(initial.tr.setSelection(new AllSelection(initial.doc)));
   const plan=planParagraphCut(state)!,cut=prepareParagraphCut(state,identity,plan);
   expect(docToEditorDocument(cut.state.doc)).toEqual([para("",Q)]);
-  const episode={ticket:"",nodes:plan.nodes,ids:[O,P],plain:plan.plain,afterCutGeneration:1,placeholderId:Q,lineageDelta:cut.lineageDelta};
-  const final=prepareParagraphMove(cut.state,identity,episode,planParagraphPaste(cut.state,episode)!);
+  const authority=createDraftClipboardAuthority(),ticket=authority.reserveTicket();
+  authority.publish({ticket,nodes:plan.nodes,ids:[O,P],plain:plan.plain,afterCutGeneration:1,placeholderId:Q,lineageDelta:cut.lineageDelta});
+  const episode=authority.inspect(ticket,plan.plain,1,new Set([Q]))!;
+  const final=prepareParagraphMove(cut.state,identity,authority,episode,1,planParagraphPaste(cut.state,episode)!);
   expect(docToEditorDocument(final.doc)).toEqual([R,M]);expect(identity.lineage(final)).toEqual(L);
 });
 test("whole selection geometry and allocation failure",()=>{
