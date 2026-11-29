@@ -177,19 +177,6 @@ try{
    await awaitHead(f,D2,L0,"guarded head reopen");
    await f.context.close();f=null;
 
-   // Distinct native context-menu gestures with real OS clipboard.
-   f=await fixture(browser,["Alpha.","River.","Mere.","Brook."],true);
-   const E0=f.doc,E1=[E0[0],E0[3]],E2=[...E1,E0[1],E0[2]];
-   await select(f,1,2);await menu(f,"cut",true);await saved(f,E1,[],"context cut");
-   await caret(f,1);await menu(f,"paste",true);await saved(f,E2,f.lineage,"context paste");
-   await sameMount(f);await screenshot(f,"context-move");
-   await select(f,2,3);await menu(f,"copy",false);await caret(f,0,false);await menu(f,"paste",false);
-   await f.page.waitForFunction(()=>document.querySelector('[data-surface="draft"]').dataset.autosave==="saved");
-   const copied=await head(f.chapter);
-   assert.ok(copied.editor_document.length>E2.length);assert.equal(new Set(copied.editor_document.map(x=>x.paragraph_id)).size,copied.editor_document.length);
-   await key("ctrl+z");await saved(f,E2,f.lineage,"context copy ordinary undo");
-   await f.context.close();f=null;
-
    f=await fixture(browser,["He nodded.","He nodded.","Brook."]);
    const same=f.doc;
    await select(f,0);await gesture(f,"cut","ctrl+x",true);await saved(f,same.slice(1),[],"duplicate-text cut");
@@ -241,6 +228,20 @@ try{
    await saved(f,after,[],"320 CSS px and 200 percent root text");
    await screenshot(f,"320px-200percent");
    await f.context.close();f=null;
+
+   // Distinct native context-menu gestures with real OS clipboard.
+   f=await fixture(browser,["Alpha.","River.","Mere.","Brook."],true);
+   const E0=f.doc,E1=[E0[0],E0[3]],E2=[...E1,E0[1],E0[2]];
+   await select(f,1,2);await menu(f,"cut",true);await saved(f,E1,[],"context cut");
+   await caret(f,1);await menu(f,"paste",true);await saved(f,E2,f.lineage,"context paste");
+   await sameMount(f);await screenshot(f,"context-move");
+   await select(f,2,3);await menu(f,"copy",false);await caret(f,0,false);await menu(f,"paste",false);
+   await f.page.waitForFunction(()=>document.querySelector('[data-surface="draft"]').dataset.autosave==="saved");
+   const copied=await head(f.chapter);
+   assert.ok(copied.editor_document.length>E2.length);assert.equal(new Set(copied.editor_document.map(x=>x.paragraph_id)).size,copied.editor_document.length);
+   await key("ctrl+z");await saved(f,E2,f.lineage,"context copy ordinary undo");
+   await f.context.close();f=null;
+
   }finally{
    if(f)await f.context.close();
    await browser.close();
