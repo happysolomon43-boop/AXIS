@@ -36,7 +36,7 @@ export function registerPullBackRoutes(app: FastifyInstance, { pool }: Deps): vo
   app.post<{ Params: { id: string }; Body: EndRevisionRequest }>("/chapters/:id(^[\\s\\S]{1,100}$)/end-revision", {
     schema: { body: { type: "object", additionalProperties: false,
       required: ["expected_active_version_id", "expected_revision_token"], properties: {
-        expected_active_version_id: { type: "string", pattern: "^ver_[0-9a-f]{12}$" },
+        expected_active_version_id: { type: "string", pattern: "^ver_[0-9a-f]{12}$", minLength: 16, maxLength: 16 },
         expected_revision_token: { type: "string", pattern: uuidPattern, minLength: 36, maxLength: 36 },
       } } },
   }, async (request, reply) => {
