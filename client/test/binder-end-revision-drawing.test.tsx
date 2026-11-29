@@ -1,11 +1,11 @@
 import {fireEvent,render,screen,within} from "@testing-library/react";
 import {expect,test} from "vitest";
 import {Binder} from "../src/binder/Binder";
-import {mockApi,treeA} from "./helpers";
-import {list,listPath,endPath,ok} from "./revisionFixtures";
+import {mockApi} from "./helpers";
+import {tree,list,listPath,endPath,ok} from "./revisionFixtures";
 test("end command uses inherited menu drawing and is last",async()=>{
   mockApi([{method:"GET",path:listPath,reply:ok(list)}]);
-  const ui=render(<Binder tree={treeA} locked/>);
+  const ui=render(<Binder tree={tree} locked/>);
   await screen.findByRole("button",{name:"Open Chapter 1"});
   fireEvent.click(ui.container.querySelector('[data-part="chapter-menu-trigger"]')!);
   const items=within(screen.getByRole("menu")).getAllByRole("menuitem");
@@ -15,7 +15,7 @@ test("end command uses inherited menu drawing and is last",async()=>{
 });
 test("uncertainty uses exactly the inherited status and retry drawing",async()=>{
   mockApi([{method:"GET",path:listPath,reply:(_,n)=>n?{status:500,body:{error:{code:"internal",message:"Internal error",details:null}}}:ok(list)},{method:"POST",path:endPath,reply:"network"}]);
-  const ui=render(<Binder tree={treeA}/>);
+  const ui=render(<Binder tree={tree}/>);
   await screen.findByRole("button",{name:"Open Chapter 1"});
   fireEvent.click(ui.container.querySelector('[data-part="chapter-menu-trigger"]')!);
   fireEvent.click(screen.getByRole("menuitem",{name:"End revision without sending"}));
