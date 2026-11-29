@@ -1,0 +1,63 @@
+import {expect,test} from "vitest";
+import {EditorState,TextSelection,NodeSelection,AllSelection} from "prosemirror-state";
+import {history,undo,redo,undoDepth} from "prosemirror-history";
+import {createParagraphIdentity,ParagraphAllocationError} from "../src/editor/paragraphIdentity";
+import {createDraftClipboardAuthority,planParagraphCut,planParagraphPaste,prepareParagraphCut,prepareParagraphMove} from "../src/editor/paragraphClipboard";
+import {docToEditorDocument,editorDocumentToDoc} from "../src/editor/model";
+import type {EditorDocument,ParagraphLineageRecord} from "../src/api/types";
+const O="b_000000000002",U="b_000000000003",X="b_000000000004";
+const P="dp_00000000-0000-4000-8000-000000000001",Q="dp_00000000-0000-4000-8000-000000000002";
+const S="dp_00000000-0000-4000-8000-000000000004",J="dp_00000000-0000-4000-8000-000000000005";
+const para=(text:string,paragraph_id:string)=>({kind:"paragraph" as const,text,paragraph_id});
+const A=para("Alpha.",X), R=para("River.",O), M=para("Mere.",P), B=para("Brook.",U);
+const L:ParagraphLineageRecord[]=[{kind:"merge",old_id:J,new_id:O},{kind:"split",old_id:S,new_id:P}];
+function setup(doc:EditorDocument=[A,R,M,B],lineage=L,allocate=()=>Q.slice(3)){
+  const hp=history(),identity=createParagraphIdentity({mode:"draft",allocateUuid:allocate,restoredParagraphIds:doc.map(x=>x.paragraph_id),restoredLineage:lineage,isHistoryReplay:t=>t.getMeta(hp)!==undefined});
+  const state=EditorState.create({doc:identity.initialize(editorDocumentToDoc(doc)),plugins:[hp,identity.plugin]});
+  return {state,identity};
+}
+test("whole-node cut and paste are separate history groups with exact lineage",()=>{
+  const {identity,state:initial}=setup();
+  let state=initial.apply(initial.tr.setSelection(TextSelection.create(initial.doc,9,22)));
+  const authority=createDraftClipboardAuthority({newUuid:()=>"10000000-0000-4000-8000-000000000001"});
+  const plan=planParagraphCut(state)!;expect(plan.plain).toBe("River.\n\nMere.");
+  const ticket=authority.reserveTicket(),cut=prepareParagraphCut(state,identity,plan);
+  state=cut.state;
+  expect(docToEditorDocument(state.doc)).toEqual([A,B]);expect(identity.lineage(state)).toEqual([]);
+  authority.publish({ticket,nodes:plan.nodes,ids:[O,P],plain:plan.plain,afterCutGeneration:1,placeholderId:cut.placeholderId,lineageDelta:cut.lineageDelta});
+  state=state.apply(state.tr.setSelection(TextSelection.create(state.doc,state.doc.content.size-1)));
+  const episode=authority.inspect(ticket,plan.plain,1,new Set([X,U]))!;
+  state=prepareParagraphMove(state,identity,authority,episode,1,planParagraphPaste(state,episode)!);
+  authority.consume(ticket);
+  expect(docToEditorDocument(state.doc)).toEqual([A,B,R,M]);expect(identity.lineage(state)).toEqual(L);expect(undoDepth(state)).toBe(2);
+  const check=(doc:EditorDocument,records:ParagraphLineageRecord[])=>{expect(docToEditorDocument(state.doc)).toEqual(doc);expect(identity.lineage(state)).toEqual(records);};
+  expect(undo(state,tr=>{state=state.apply(tr);})).toBe(true);check([A,B],[]);
+  expect(undo(state,tr=>{state=state.apply(tr);})).toBe(true);check([A,R,M,B],L);
+  expect(redo(state,tr=>{state=state.apply(tr);})).toBe(true);check([A,B],[]);
+  expect(redo(state,tr=>{state=state.apply(tr);})).toBe(true);check([A,B,R,M],L);
+  expect(authority.inspect(ticket,plan.plain,1,new Set())).toBeNull();
+});
+test("all-cut placeholder is replaced, never aliased",()=>{
+  const {identity,state:initial}=setup([R,M]);
+  const state=initial.apply(initial.tr.setSelection(new AllSelection(initial.doc)));
+  const plan=planParagraphCut(state)!,cut=prepareParagraphCut(state,identity,plan);
+  expect(docToEditorDocument(cut.state.doc)).toEqual([para("",Q)]);
+  const authority=createDraftClipboardAuthority(),ticket=authority.reserveTicket();
+  authority.publish({ticket,nodes:plan.nodes,ids:[O,P],plain:plan.plain,afterCutGeneration:1,placeholderId:Q,lineageDelta:cut.lineageDelta});
+  const episode=authority.inspect(ticket,plan.plain,1,new Set([Q]))!;
+  const final=prepareParagraphMove(cut.state,identity,authority,episode,1,planParagraphPaste(cut.state,episode)!);
+  expect(docToEditorDocument(final.doc)).toEqual([R,M]);expect(identity.lineage(final)).toEqual(L);
+});
+test("whole selection geometry and allocation failure",()=>{
+  const {identity,state:initial}=setup([R,M],L,()=>{throw Error("fault");});
+  const set=(a:number,b:number)=>initial.apply(initial.tr.setSelection(TextSelection.create(initial.doc,a,b)));
+  expect(planParagraphCut(set(1,7))?.nodes).toEqual([initial.doc.firstChild]);
+  expect(planParagraphCut(set(7,1))?.nodes).toEqual([initial.doc.firstChild]);
+  expect(planParagraphCut(set(1,9))?.nodes).toEqual([initial.doc.firstChild]);
+  expect(planParagraphCut(set(2,7))).toBeNull();
+  expect(planParagraphCut(set(1,1))).toBeNull();
+  expect(planParagraphCut(initial.apply(initial.tr.setSelection(NodeSelection.create(initial.doc,0))))?.nodes).toEqual([initial.doc.firstChild]);
+  const all=initial.apply(initial.tr.setSelection(new AllSelection(initial.doc)));
+  expect(()=>prepareParagraphCut(all,identity,planParagraphCut(all)!)).toThrow(ParagraphAllocationError);
+  expect(docToEditorDocument(all.doc)).toEqual([R,M]);expect(identity.lineage(all)).toEqual(L);expect(undoDepth(all)).toBe(0);
+});
