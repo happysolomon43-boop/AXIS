@@ -1,0 +1,36 @@
+.ax-draft .ax-draft__pullback {
+  display: inline-grid; grid-template-columns: minmax(0,1fr); align-items: center; justify-items: start;
+  box-sizing: border-box; max-inline-size: 100%; min-inline-size: var(--ax-size-hit-min);
+  min-block-size: var(--ax-size-row); block-size: auto; padding-inline: var(--ax-space-4);
+  border: 0; border-radius: var(--ax-radius-2); background-color: transparent;
+  color: var(--ax-color-text-primary); font: 600 .875rem/1.25rem var(--ax-type-family-chrome);
+  text-align: start; white-space: normal; overflow-wrap: anywhere;
+  transition: background-color var(--ax-dur-hover) var(--ax-ease-state);
+}
+.ax-draft .ax-draft__pullback > span { grid-area: 1/1; min-inline-size: 0; }
+.ax-draft .ax-draft__pullback-size { visibility: hidden; pointer-events: none; }
+@media (hover: hover) {
+  .ax-draft .ax-draft__pullback:not([aria-disabled="true"]):hover { background-color: var(--ax-tint-hover); }
+}
+.ax-draft .ax-draft__pullback:not([aria-disabled="true"]):active {
+  background-color: var(--ax-tint-pressed); transition-duration: var(--ax-dur-press);
+}
+.ax-draft .ax-draft__pullback[aria-disabled="true"] { opacity: 1; cursor: default; background-color: transparent; transition: none; }
+.ax-draft .ax-draft__pullback[aria-disabled="true"] > span { opacity: var(--ax-opacity-disabled); }
+.ax-draft .ax-draft__pullback:focus-visible {
+  outline: 2px solid var(--ax-color-focus); outline-offset: 2px; box-shadow: none;
+}
+@media (pointer: coarse) {
+  .ax-draft .ax-draft__pullback { min-inline-size: var(--ax-size-hit-touch); min-block-size: var(--ax-size-hit-touch); }
+}
+@media (max-width: 767px) {
+  .ax-draft .ax-draft__pullback { font-size: .9375rem; line-height: 1.375rem; }
+}
+@media (forced-colors: active) {
+  .ax-draft .ax-draft__pullback { color: CanvasText; background-color: Canvas; forced-color-adjust: none; }
+  .ax-draft .ax-draft__pullback:not([aria-disabled="true"]):is(:hover,:active):not(:focus-visible) { background-color: Canvas; outline: 1px solid CanvasText; outline-offset: -1px; }
+  .ax-draft .ax-draft__pullback[aria-disabled="true"] { color: GrayText; background-color: Canvas; }
+  .ax-draft .ax-draft__pullback[aria-disabled="true"] > span { opacity: 1; }
+  .ax-draft .ax-draft__pullback:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
+}
+@media (prefers-reduced-motion: reduce) { .ax-draft .ax-draft__pullback { transition: none; } }

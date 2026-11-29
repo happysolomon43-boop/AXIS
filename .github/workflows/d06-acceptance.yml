@@ -42,6 +42,15 @@ jobs:
       - name: Client typecheck
         working-directory: client
         run: npm run typecheck
+      - name: D25 chapter-detail client acceptance
+        working-directory: client
+        run: npm test -- chapter-detail-sync.test.ts chapter-api.test.ts
+      - name: D25 chapter-detail server acceptance
+        working-directory: server
+        run: npm test -- chapter-detail-sync.api.test.ts chapter_read.test.ts chapter-sync.api.test.ts pullback.api.test.ts revision-chapter-list.api.test.ts end-revision.api.test.ts draft-paragraph-lineage.api.test.ts draft-editor-document.api.test.ts
+      - name: D25 shared toolbar command targeted acceptance
+        working-directory: client
+        run: npm test -- binder.toolbar-pullback.test.tsx shell.toolbar-pullback.test.tsx draft.toolbar-pullback.test.tsx toolbar-pullback.design.test.tsx proof.toolbar-pullback.test.tsx binder.pullback-menu.test.tsx binder-end-revision.test.tsx shell.pullback-sync.test.tsx draft.pullback-base.test.tsx draft-paragraph-lineage.test.tsx
       - name: D24 six targeted suites
         working-directory: client
         run: npm test -- editor-paragraph-clipboard-authority.test.ts editor-paragraph-clipboard-move.test.ts draft-paragraph-clipboard-events.test.tsx draft-paragraph-clipboard-autosave.test.tsx proof.draft-paragraph-clipboard.test.tsx draft-clipboard-design-values.test.ts
@@ -168,4 +177,61 @@ jobs:
         with:
           name: d19-browser-evidence
           path: ${{ runner.temp }}/axis-d19-browser
+          if-no-files-found: ignore
+
+
+  d25-browser:
+    # Independent isolated database and production build at the same commit.
+    # This allows physical browser acceptance to run concurrently with regressions.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: axis
+          POSTGRES_PASSWORD: axis_test_only
+          POSTGRES_DB: axis_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U axis -d axis_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 15
+    env:
+      AXIS_TEST_DATABASE_URL: postgresql://axis:axis_test_only@localhost:5432/axis_test
+      DATABASE_URL: postgresql://axis:axis_test_only@localhost:5432/axis_test
+      VITE_AXIS_USER: usr_alice
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install and build at the same commit
+        run: |
+          npm --prefix client ci --no-audit --no-fund
+          npm --prefix server ci --no-audit --no-fund
+          npm --prefix client run build
+          npm --prefix server run build
+          npm --prefix server run migrate
+          test "$(psql "$DATABASE_URL" -Atc 'SELECT count(*) FROM schema_migrations')" = 19
+      - name: Install isolated browser verification tooling
+        run: |
+          npm install --prefix "$RUNNER_TEMP/axis-browser" --no-audit --no-fund playwright@1.51.1
+          if browser=$(command -v google-chrome || command -v chromium || command -v chromium-browser); then
+            echo "AXIS_BROWSER_EXECUTABLE=$browser" >> "$GITHUB_ENV"
+          else
+            "$RUNNER_TEMP/axis-browser/node_modules/.bin/playwright" install --with-deps chromium
+          fi
+      - name: D25 toolbar physical browser acceptance and actual endpoint response-loss probe
+        env:
+          AXIS_BROWSER_MODULE: ${{ runner.temp }}/axis-browser/node_modules/playwright/index.mjs
+        run: node .github/scripts/d25-browser.mjs
+      - name: Retain D25 physical browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: d25-browser-evidence
+          path: ${{ runner.temp }}/axis-d25-browser
           if-no-files-found: ignore

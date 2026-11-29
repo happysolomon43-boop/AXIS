@@ -12,28 +12,49 @@ type ChapterList = { state: "loading" | "failed" } | { state: "ready"; items: Re
 type GroupState = { list: ChapterList; expanded: boolean; adding: boolean; addFailed: boolean; selectedId: string | null };
 type Props = {
   book: BookRow; initiallyExpanded: boolean; refreshers: Set<() => void>;
-  openChapterId?: string | null; locked?: boolean; onOpenChapter?: (chapterId: string) => void;
+  openChapterId?: string | null; locked?: boolean; isLocked?: () => boolean; onOpenChapter?: (chapterId: string) => void;
   onChapterPullBackLanded?: (chapterId: string) => void; onChapterRevisionEnded?: (chapterId:string)=>void; refreshToken?: number;
+};
+export type ToolbarHoldOutcome = "not_dispatched" | "definite_refusal" | "possible_commit";
+export type ToolbarPullBackRequest = { bookId: string; chapterId: string; activeId: string };
+export type ToolbarPullBackPort = {
+  start(request: ToolbarPullBackRequest, acquireHold: () => boolean, finishHold: (outcome: ToolbarHoldOutcome) => void): boolean;
+  isBusy(): boolean;
+  subscribe(listener: () => void): () => void;
+  isToolbarAutomatic(chapterId: string): boolean;
 };
 type Target = { bookId: string; chapterId: string };
 type Attempt = Target & { active: string; phase: "posting" | "refreshing" | "settling" | "unsettled" | "checking"; uncertain: boolean;
-  kind:"pull"|"end"; revisionToken?:string; startSequence:number; epoch: number; initialOpen: string | null; focusRow: boolean; navigated?: boolean };
+  kind:"pull"|"end"; origin?:"binder"|"toolbar"; dispatched?:boolean; finishHold?: (outcome: ToolbarHoldOutcome) => void; revisionToken?:string; startSequence:number; epoch: number; initialOpen: string | null; focusRow: boolean; navigated?: boolean };
 type Failure = { bookId: string; message: string };
 
 function record(value: unknown): value is Record<string, unknown> { return typeof value === "object" && value !== null && !Array.isArray(value); }
-function refusal(error: unknown): { uncertain: boolean; message: string } {
-  let message: string = copy["binder.pullBackFailed"];
+export function refusal(error: unknown): { uncertain: boolean; message: string } {
+  const message = copy["binder.pullBackFailed"];
   if (!(error instanceof ApiError)) return {uncertain:true,message};
-  const definite = (error.status === 400 && error.code === "validation_failed") ||
-    (error.status === 401 && error.code === "auth_required") || (error.status === 404 && error.code === "not_found") ||
-    (error.status === 409 && (error.code === "not_in_book" || error.code === "pull_back_conflict")) ||
-    (error.status === 413 && error.code === "payload_too_large") || (error.status === 415 && error.code === "unsupported_media_type");
-  if (error.status === 409 && error.code === "pull_back_conflict" && record(error.details)) {
-    if (error.details.reason === "base_choice_required") message = copy["binder.pullBackDivergent"];
-    if (error.details.reason === "released_book") message = copy["binder.pullBackReleased"];
-    if (error.details.reason === "active_changed") message = copy["binder.pullBackChanged"];
+  const details = error.details;
+  const exact = (value: unknown, keys: string[]): value is Record<string, unknown> =>
+    record(value) && Object.keys(value).length === keys.length && keys.every(key => Object.prototype.hasOwnProperty.call(value,key));
+  if (error.status === 409 && error.code === "pull_back_conflict" && exact(details,["reason"])) {
+    if (details.reason === "base_choice_required") return {uncertain:false,message:copy["binder.pullBackDivergent"]};
+    if (details.reason === "released_book") return {uncertain:false,message:copy["binder.pullBackReleased"]};
+    if (details.reason === "active_changed") return {uncertain:false,message:copy["binder.pullBackChanged"]};
   }
-  return {uncertain: !definite,message};
+  const validation = error.status === 400 && error.code === "validation_failed" &&
+    (details === null || (exact(details,["errors"]) && Array.isArray(details.errors) &&
+      details.errors.every(e => exact(e,["path","message"]) && typeof e.path === "string" && typeof e.message === "string")));
+  const definite = validation || (details === null && (
+    (error.status === 401 && error.code === "auth_required") ||
+    (error.status === 404 && error.code === "not_found") ||
+    (error.status === 409 && error.code === "not_in_book") ||
+    (error.status === 413 && error.code === "payload_too_large") ||
+    (error.status === 415 && error.code === "unsupported_media_type")));
+  return {uncertain:!definite,message};
+}
+function finishAutomatic(a: Attempt, outcome: ToolbarHoldOutcome) {
+  const finish = a.finishHold;
+  a.finishHold = undefined;
+  finish?.(outcome);
 }
 
 function endRefusal(error:unknown):string|null {
@@ -58,12 +79,32 @@ export function usePullBackController() {
   const [failure, setFailure] = useState<Failure | null>(null);
   const overlay = useOverlayExit<Target>(fadeOutDriver);
   const pending = useRef<Attempt | null>(null);
+  const published = useRef<Attempt | null>(null);
+  const listeners = useRef(new Set<() => void>()).current;
+  const groups = useRef(new Map<string, {start:ToolbarPullBackPort["start"]; hasChapter:(chapterId:string)=>boolean}>()).current;
+  const port = useRef<ToolbarPullBackPort>({
+    start(request, acquireHold, finishHold) {
+      if (!mounted.current || pending.current || typeof request.bookId !== "string" || request.bookId.length !== 15 ||
+          typeof request.chapterId !== "string" || request.chapterId.length !== 15 || typeof request.activeId !== "string" || request.activeId.length !== 16 ||
+          !/^bk_[0-9a-f]{12}$/.test(request.bookId) || !/^ch_[0-9a-f]{12}$/.test(request.chapterId) ||
+          !/^ver_[0-9a-f]{12}$/.test(request.activeId)) return false;
+      for (const [bookId, group] of groups) if (bookId !== request.bookId && group.hasChapter(request.chapterId)) return false;
+      return groups.get(request.bookId)?.start(request, acquireHold, finishHold) ?? false;
+    },
+    isBusy: () => mounted.current && pending.current !== null,
+    subscribe(listener) { if (!mounted.current) return () => {}; listeners.add(listener); return () => { listeners.delete(listener); }; },
+    isToolbarAutomatic(chapterId) {
+      const a = published.current;
+      return mounted.current && a?.origin === "toolbar" && !!a.finishHold && a.chapterId === chapterId &&
+        (a.phase === "posting" || a.phase === "settling");
+    }
+  }).current;
   const menu = useRef<Target | null>(null);
   const epoch = useRef(0);
   const mounted = useRef(false);
   useLayoutEffect(() => {
     mounted.current = true;
-    return () => { mounted.current = false; pending.current = null; menu.current = null; epoch.current++; };
+    return () => { mounted.current = false; if (pending.current) finishAutomatic(pending.current,pending.current.dispatched?"possible_commit":"not_dispatched"); pending.current = null; published.current = null; listeners.clear(); menu.current = null; epoch.current++; };
   }, []);
   const closeMenu = useCallback(() => { menu.current = null; if (mounted.current) overlay.close(); }, [overlay.close]);
   const disposeMenu = useCallback(() => { menu.current = null; overlay.dispose(); }, [overlay.dispose]);
@@ -79,9 +120,12 @@ export function usePullBackController() {
     document.addEventListener("pointerdown", dismiss);
     return () => document.removeEventListener("pointerdown", dismiss);
   }, [closeMenu]);
-  function change(a: Attempt | null) { pending.current = a; if (mounted.current) setAttempt(a ? {...a} : null); }
+  function change(a: Attempt | null) {
+    pending.current = a; published.current = a ? {...a} : null;
+    if (mounted.current) { setAttempt(published.current); listeners.forEach(listener => listener()); }
+  }
   return {
-    attempt, pending, failure, setFailure, menuTarget: overlay.current?.phase === "open" ? overlay.current.payload : null, overlay, menu, epoch, mounted,
+    attempt, pending, port, groups, reserved: () => pending.current !== null && published.current === null, failure, setFailure, menuTarget: overlay.current?.phase === "open" ? overlay.current.payload : null, overlay, menu, epoch, mounted,
     openMenu(target: Target) {
       if (menu.current?.bookId === target.bookId && menu.current.chapterId === target.chapterId) return;
       epoch.current++;
@@ -90,12 +134,12 @@ export function usePullBackController() {
     closeMenu, disposeMenu,
     begin(a: Attempt) { if (!mounted.current || pending.current) return false; setFailure(null); change(a); return true; },
     change,
-    end(a: Attempt) { if (pending.current === a) change(null); },
+    end(a: Attempt) { if (pending.current === a) { finishAutomatic(a,a.dispatched?"possible_commit":"not_dispatched"); change(null); } },
   };
 }
 export const PullBackContext = createContext<ReturnType<typeof usePullBackController> | null>(null);
 
-export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId = null, locked = false, onOpenChapter, onChapterPullBackLanded = () => {}, onChapterRevisionEnded = () => {}, refreshToken = 0 }: Props) {
+export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId = null, locked = false, isLocked, onOpenChapter, onChapterPullBackLanded = () => {}, onChapterRevisionEnded = () => {}, refreshToken = 0 }: Props) {
   const pullBack = useContext(PullBackContext);
   if (!pullBack) throw new Error("BookGroup requires its Binder controller");
   const controller = useRef(pullBack); controller.current = pullBack;
@@ -108,9 +152,9 @@ export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId =
   const mounted = useRef(false);
   const previousToken = useRef(refreshToken);
   const pendingRefresh = useRef(false);
-  const actions = useRef({locked,onOpenChapter,openChapterId,onChapterPullBackLanded,onChapterRevisionEnded,status:book.status});
+  const actions = useRef({locked,isLocked,onOpenChapter,openChapterId,onChapterPullBackLanded,onChapterRevisionEnded,status:book.status});
   if (actions.current.openChapterId !== openChapterId) pullBack.epoch.current++;
-  actions.current = {locked,onOpenChapter,openChapterId,onChapterPullBackLanded,onChapterRevisionEnded,status:book.status};
+  actions.current = {locked,isLocked,onOpenChapter,openChapterId,onChapterPullBackLanded,onChapterRevisionEnded,status:book.status};
   const group = useRef<HTMLLIElement>(null);
   const chapterList = useRef<HTMLOListElement>(null);
   const toggleButton = useRef<HTMLButtonElement>(null);
@@ -133,9 +177,10 @@ export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId =
   function choose(chapterId: string) {
     if (current.current.expanded && current.current.list.state === "ready" && current.current.list.items.some(item => item.id === chapterId)) update({selectedId:chapterId});
   }
+  function liveLocked() { return actions.current.isLocked?.() ?? actions.current.locked; }
   function navigate(chapterId: string) {
     const a=actions.current;
-    if (a.locked || a.openChapterId === chapterId || !a.onOpenChapter) return;
+    if (liveLocked() || controller.current.reserved() || a.openChapterId === chapterId || !a.onOpenChapter) return;
     controller.current.epoch.current++;
     a.onOpenChapter(chapterId);
   }
@@ -146,7 +191,7 @@ export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId =
     if(a.kind==="end"){ actions.current.onChapterRevisionEnded(a.chapterId); return; }
     actions.current.onChapterPullBackLanded(a.chapterId);
     const live=actions.current;
-    if (current.current.expanded && !live.locked && live.openChapterId !== a.chapterId &&
+    if (a.origin !== "toolbar" && current.current.expanded && !liveLocked() && live.openChapterId !== a.chapterId &&
         live.openChapterId === a.initialOpen && ctl.epoch.current === a.epoch && live.onOpenChapter) { a.navigated=true; navigate(a.chapterId); }
   }
 
@@ -158,6 +203,9 @@ export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId =
   function finishEvidence(a:Attempt,items:RevisionChapterListItem[]|null) {
     if(!liveAttempt(a))return;
     const ctl=controller.current;
+    const automatic = a.phase === "settling" && !!a.finishHold;
+    if (automatic) finishAutomatic(a, a.uncertain ? "possible_commit" : "definite_refusal");
+    if (automatic && items !== null) ctl.change(a);
     if(items===null){
       if(a.phase==="refreshing"){ctl.end(a);return;}
       a.phase="unsettled";ctl.change(a);
@@ -275,7 +323,7 @@ export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId =
 
   async function addChapter(first: boolean) {
     const {expanded,adding,list}=current.current;
-    if (!expanded || adding || actions.current.locked || list.state!=="ready" || (list.items.length===0)!==first) return;
+    if (!expanded || adding || liveLocked() || controller.current.reserved() || list.state!=="ready" || (list.items.length===0)!==first) return;
     const previousCount=list.items.length;
     latestRead.current++;
     update({adding:true,addFailed:false});
@@ -293,14 +341,19 @@ export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId =
   async function pullBackItem(item: RevisionChapterListItem, fromMenu: boolean) {
     const ctl=controller.current, live=actions.current, list=current.current.list;
     const actual=list.state==="ready"?list.items.find(x=>x.id===item.id):undefined;
-    if (!mounted.current || !current.current.expanded || live.locked || live.status==="released" || !actual || !canPullBack(actual) || actual.active_version_id===null || (fromMenu && (ctl.menu.current?.bookId!==book.id || ctl.menu.current.chapterId!==actual.id))) return;
-    const a:Attempt={bookId:book.id,chapterId:actual.id,active:actual.active_version_id,kind:"pull",startSequence:latestRead.current,phase:"posting",uncertain:false,
+    if (!mounted.current || !current.current.expanded || liveLocked() || live.status==="released" || !actual || !canPullBack(actual) || actual.active_version_id===null || (fromMenu && (ctl.menu.current?.bookId!==book.id || ctl.menu.current.chapterId!==actual.id))) return;
+    const a:Attempt={bookId:book.id,chapterId:actual.id,active:actual.active_version_id,kind:"pull",origin:"binder",startSequence:latestRead.current,phase:"posting",uncertain:false,
       epoch:ctl.epoch.current,initialOpen:live.openChapterId,focusRow:fromMenu};
     if (!ctl.begin(a)) return;
     if (fromMenu) rowOpen(actual.id)?.focus();
     ctl.closeMenu();
+    await dispatchPullBack(a);
+  }
+
+  async function dispatchPullBack(a: Attempt) {
+    const ctl=controller.current;
     try {
-      const result=await pullBackChapter(actual.id,a.active);
+      const result=await pullBackChapter(a.chapterId,a.active);
       if (result.chapter.book_id!==book.id) throw new ApiError(200,"unreadable");
     } catch(error) {
       if (!mounted.current || !ctl.mounted.current || ctl.pending.current!==a) return;
@@ -311,16 +364,50 @@ export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId =
       return;
     }
     if (!mounted.current || !ctl.mounted.current || ctl.pending.current!==a) return;
+    finishAutomatic(a,"possible_commit");
     a.phase="refreshing";ctl.change(a);
     applyLanding(a);
     if (current.current.expanded) await read(false,undefined,a);
     else ctl.end(a);
   }
 
+  const startToolbar = useRef<ToolbarPullBackPort["start"]>(() => false);
+  startToolbar.current = (request, acquireHold, finishHold) => {
+    const ctl = controller.current, live = actions.current;
+    if (!mounted.current || !ctl.mounted.current || ctl.pending.current || request.bookId !== book.id ||
+        live.openChapterId !== request.chapterId || liveLocked() || live.status === "released" ||
+        !["planned","drafting","complete"].includes(live.status)) return false;
+    const row = admitted.current?.items.find(x => x.id === request.chapterId);
+    if (row && (row.active_version_id !== request.activeId || !canPullBack(row))) return false;
+    const a: Attempt = {bookId:book.id,chapterId:request.chapterId,active:request.activeId,
+      kind:"pull",origin:"toolbar",startSequence:latestRead.current,phase:"posting",uncertain:false,
+      epoch:ctl.epoch.current,initialOpen:live.openChapterId,focusRow:false,finishHold};
+    ctl.pending.current = a;
+    let acquired = false;
+    try { acquired = acquireHold(); } catch { /* roll back the private reservation */ }
+    if (!acquired || !liveAttempt(a)) {
+      finishAutomatic(a,"not_dispatched");
+      if (ctl.pending.current === a) ctl.pending.current = null;
+      return false;
+    }
+    a.dispatched = true;
+    ctl.setFailure(null);
+    ctl.change(a);
+    void dispatchPullBack(a);
+    return true;
+  };
+  useLayoutEffect(() => {
+    const groups = controller.current.groups;
+    const start: ToolbarPullBackPort["start"] = (...args) => startToolbar.current(...args);
+    const entry = {start,hasChapter:(chapterId:string)=>admitted.current?.items.some(row=>row.id===chapterId)??false};
+    groups.set(book.id,entry);
+    return () => { if (groups.get(book.id) === entry) groups.delete(book.id); };
+  },[book.id]);
+
   async function endRevisionItem(item:RevisionChapterListItem) {
     const ctl=controller.current, live=actions.current, list=current.current.list;
     const actual=list.state==="ready"?list.items.find(x=>x.id===item.id):undefined;
-    if(!mounted.current||!current.current.expanded||live.locked||live.status==="released"||!actual||
+    if(!mounted.current||!current.current.expanded||liveLocked()||live.status==="released"||!actual||
       !canEndRevision(actual)||actual.active_version_id===null||actual.revision_token===null||
       actual.active_version_id!==item.active_version_id||actual.revision_token!==item.revision_token||
       ctl.menu.current?.bookId!==book.id||ctl.menu.current.chapterId!==actual.id)return;

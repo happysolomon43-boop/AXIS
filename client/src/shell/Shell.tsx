@@ -4,6 +4,7 @@ import type { EditorView } from "prosemirror-view";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { SeriesTree } from "../api/types";
 import { Binder } from "../binder/Binder";
+import type { ToolbarPullBackPort } from "../binder/BookGroup";
 import { copy } from "../copy";
 import { Draft } from "../draft/Draft";
 import { AxisMark, BinderGlyph, ChevronGlyph } from "../glyphs";
@@ -60,12 +61,24 @@ function MountedShell({ tree }: { tree: SeriesTree }) {
   const pendingRestores = useRef(new Map<string, RestoreAttempt>());
   const [syncRefreshToken, setSyncRefreshToken] = useState(0);
   const [pullBackMetadataToken,setPullBackMetadataToken]=useState(0);
+  const [pullBackMetadataToolbarOrigin,setPullBackMetadataToolbarOrigin]=useState(false);
+  const toolbarOrigin = useRef<string|null>(null);
   const mounted = useRef(false);
   useLayoutEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
   const lockedRef = useRef(false);
+  const binderPort = useRef<ToolbarPullBackPort | null>(null);
+  const [, wakeToolbar] = useState(0);
+  const toolbarWake = useCallback(() => { if (mounted.current) wakeToolbar(n => n+1); }, []);
+  useLayoutEffect(() => {
+    const port = binderPort.current;
+    if (!port) return;
+    const unsubscribe = port.subscribe(() => { if (!port.isBusy()) toolbarOrigin.current=null; toolbarWake(); });
+    toolbarWake();
+    return unsubscribe;
+  }, [toolbarWake]);
   const openChapterIdRef = useRef<string | null>(null);
 
   const textRegion = useRef<HTMLElement>(null);
@@ -150,6 +163,25 @@ function MountedShell({ tree }: { tree: SeriesTree }) {
   }, [session]);
 
   const pageOwnsText = useCallback(() => sessionRef.current !== null, []);
+  const bookAvailable = (bookId:string) => tree.books.some(book => book.id === bookId && ["planned","drafting","complete"].includes(book.status));
+  const startToolbarPullBack: ToolbarPullBackPort["start"] = (request, acquireHold, finishHold) => {
+    const live = editorRef.current;
+    const port = binderPort.current;
+    if (!mounted.current || !port || sessionRef.current || lockedRef.current ||
+        openChapterIdRef.current !== request.chapterId || live?.chapterId !== request.chapterId ||
+        live.view.isDestroyed || !live.view.dom.isConnected || live.composing || live.view.composing ||
+        pendingRestores.current.has(request.chapterId) || !bookAvailable(request.bookId)) return false;
+    const priorOrigin = toolbarOrigin.current;
+    toolbarOrigin.current=request.chapterId;
+    const accepted = port.start(request, () => {
+      if (!mounted.current || binderPort.current !== port || sessionRef.current || lockedRef.current ||
+          editorRef.current !== live || openChapterIdRef.current !== request.chapterId ||
+          pendingRestores.current.has(request.chapterId) || !bookAvailable(request.bookId)) return false;
+      return acquireHold();
+    }, finishHold);
+    if (!accepted) toolbarOrigin.current=priorOrigin;
+    return accepted;
+  };
   const compareEditorAvailable = editor !== null && editor.chapterId === openChapterId
     && !editor.view.isDestroyed && editor.view.dom.isConnected && !locked && !editor.composing && !session;
 
@@ -170,6 +202,7 @@ function MountedShell({ tree }: { tree: SeriesTree }) {
   const onChapterPullBackLanded = useCallback((chapterId: string) => {
     if (mounted.current && openChapterIdRef.current === chapterId) {
       setSyncRefreshToken((token) => token + 1);
+      setPullBackMetadataToolbarOrigin(toolbarOrigin.current===chapterId);
       setPullBackMetadataToken(token=>token+1);
     }
   }, []);
@@ -258,12 +291,15 @@ function MountedShell({ tree }: { tree: SeriesTree }) {
       </header>
       <aside className="ax-binder-region" data-region="binder" aria-label={copy["shell.binderRegion"]}
         id={binderId} ref={binder} hidden={!shown}>
-        <Binder tree={tree} openChapterId={openChapterId} locked={locked} visible={shown} onOpenChapter={onOpenChapter} onChapterPullBackLanded={onChapterPullBackLanded} onChapterRevisionEnded={onChapterRevisionEnded} refreshToken={refreshToken} />
+        <Binder portRef={binderPort} tree={tree} openChapterId={openChapterId} locked={locked} isLocked={() => lockedRef.current} visible={shown} onOpenChapter={onOpenChapter} onChapterPullBackLanded={onChapterPullBackLanded} onChapterRevisionEnded={onChapterRevisionEnded} refreshToken={refreshToken} />
       </aside>
       <main ref={textRegion} className="ax-text-region" data-region="text" aria-label={copy["shell.textRegion"]}>
         {openChapterId !== null && <div data-part="draft-host" hidden={session !== null}>
-          <Draft key={openChapterId} chapterId={openChapterId} reloadToken={reload.token} restoredVersionId={reload.version}
-            onDocumentChange={() => { documentChanges.current++; }} syncRefreshToken={syncRefreshToken} pullBackMetadataToken={pullBackMetadataToken} onLockChange={onLockChange} onWritten={onWritten}
+          <Draft key={openChapterId} chapterId={openChapterId}
+            toolbarPullBackAvailable={binderPort.current !== null && !session} toolbarPullBackBookAvailable={bookAvailable}
+            toolbarPullBackBusy={binderPort.current?.isBusy()} toolbarPullBackAutomatic={binderPort.current?.isToolbarAutomatic(openChapterId)}
+            toolbarPullBackRestoreBusy={pendingRestores.current.has(openChapterId)} onToolbarPullBack={startToolbarPullBack} reloadToken={reload.token} restoredVersionId={reload.version}
+            onDocumentChange={() => { documentChanges.current++; }} syncRefreshToken={syncRefreshToken} pullBackMetadataToken={pullBackMetadataToken} pullBackMetadataToolbarOrigin={pullBackMetadataToolbarOrigin} onLockChange={onLockChange} onWritten={onWritten}
             onEditorReady={view => onEditorReady(openChapterId, view)} onEditorDispose={onEditorDispose} pageOwnsText={pageOwnsText} />
         </div>}
         {session && <div ref={pageHost} className="ax-compare-host ax-leaf" data-region="page"
@@ -287,7 +323,7 @@ function MountedShell({ tree }: { tree: SeriesTree }) {
         <Drawer title={copy["history.title"]} onClose={closeHistory}>
           <History key={openChapterId} seriesId={tree.series.id} chapterId={openChapterId} refreshToken={historyRefreshToken + pullBackMetadataToken} locked={locked}
             onCompare={openCompare} compareEditorAvailable={compareEditorAvailable}
-            pendingRestores={pendingRestores.current} onRestoreStart={() => startRestore(openChapterId)} />
+            pendingRestores={pendingRestores.current} onRestoreActivityChange={toolbarWake} isLocked={() => lockedRef.current} onRestoreStart={() => startRestore(openChapterId)} />
         </Drawer>}
     </div>
   );

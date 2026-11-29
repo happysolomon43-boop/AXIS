@@ -1,5 +1,5 @@
 import { ApiError, request } from "./http";
-import { validRevisionChapters, validEndRevision, exactObject, integer, orderedBlocks, revision, uuidV4, validChapter, validSync, validVersionRow, validWorkingState, validEditorWorkingState, validEditorLineageState, versionId } from "./validation";
+import { validRevisionChapters, validEndRevision, exactObject, integer, orderedBlocks, revision, uuidV4, validChapter, validChapterDetail, validSync, validVersionRow, validWorkingState, validEditorWorkingState, validEditorLineageState, versionId } from "./validation";
 import type { RevisionChapterListItem, EndRevisionRequest, EndRevisionWritten, SnapshotLifecycle, SnapshotLabelAction, SnapshotLabelResult, CaptureRequest, CaptureResult, ChapterCreated, ChapterDetail, ChapterHistory, ChapterListItem, ChapterSync, NamedSnapshot, DraftDetail, DraftWritten, PullBackRequest, PullBackWritten, SeriesRow, SeriesTree, VersionText, EditorDocument, EditorWorkingState, EditorLineageState, ParagraphLineageRecord, WorkingState, WriteOperation, WriteRequest, WriteResult } from "./types";
 
 export function listSeries(): Promise<SeriesRow[]>;
@@ -35,9 +35,11 @@ export function createChapter(bookId: string, content: string): Promise<ChapterC
   return request("POST", `/books/${encodeURIComponent(bookId)}/chapters`, { content });
 }
 
-export function getChapter(id: string, expectedSuccessStatus?: 200): Promise<ChapterDetail> {
+export async function getChapter(id: string, expectedSuccessStatus: 200 = 200): Promise<ChapterDetail> {
   const path = `/chapters/${encodeURIComponent(id)}`;
-  return expectedSuccessStatus === 200 ? request("GET", path, undefined, 200) : request("GET", path);
+  const result = await request<unknown>("GET", path, undefined, expectedSuccessStatus);
+  if (!validChapterDetail(result, id)) throw new ApiError(200, "unreadable");
+  return result;
 }
 
 export function writeChapter(chapter: string, book: string, operation: Exclude<WriteOperation, "restore">, body: WriteRequest): Promise<WriteResult> {

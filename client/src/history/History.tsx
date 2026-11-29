@@ -19,7 +19,7 @@ export type OnRestored = (outcome: RestoreOutcome) => "applied" | "kept";
 type Props = {
   onCompare?: (chapterId: string, versions: readonly CompareChoice[], a: string, b: string | null) => boolean;
   compareEditorAvailable?: boolean;
-  chapterId: string; seriesId?: string; refreshToken?: number; timeZone?: string; locked?: boolean; onRestored?: OnRestored; onRestoreStart?: () => OnRestored; pendingRestores?: Map<string, RestoreAttempt>;
+  chapterId: string; seriesId?: string; refreshToken?: number; timeZone?: string; locked?: boolean; onRestored?: OnRestored; onRestoreStart?: () => OnRestored; pendingRestores?: Map<string, RestoreAttempt>; onRestoreActivityChange?: () => void; isLocked?: () => boolean;
 };
 function validUtc(at: unknown): at is string {
   if (typeof at !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z$/.test(at)) return false;
@@ -193,7 +193,7 @@ function VersionEntry({ item, timeZone, inBook, selection, onOpen, onRetry, acti
 export function History(props:Props) {
   return <MountedHistory key={props.chapterId} {...props}/>;
 }
-function MountedHistory({ chapterId, seriesId, refreshToken = 0, timeZone, locked = false, onRestored = keepDraft, onRestoreStart, pendingRestores, onCompare, compareEditorAvailable = false }: Props) {
+function MountedHistory({ chapterId, seriesId, refreshToken = 0, timeZone, locked = false, onRestored = keepDraft, onRestoreStart, pendingRestores, onRestoreActivityChange, isLocked, onCompare, compareEditorAvailable = false }: Props) {
   const initialChapter = useRef(chapterId).current;
   const root = useRef<HTMLElement>(null);
   const [list, setList] = useState<List>({ state: "loading" });
@@ -454,7 +454,7 @@ function MountedHistory({ chapterId, seriesId, refreshToken = 0, timeZone, locke
   }
 
   function confirmRestore(attempt: RestoreAttempt, written: WriteResult) {
-    if (pendingRestores?.get(initialChapter) === attempt) pendingRestores.delete(initialChapter);
+    if (pendingRestores?.get(initialChapter) === attempt) { pendingRestores.delete(initialChapter); onRestoreActivityChange?.(); }
     const checkpoint = written.checkpoint_version_id;
     const current = written.current.version_id === written.version.id && written.current.revision === 0;
     attempt.disposition ??= attempt.notify({
@@ -485,7 +485,7 @@ function MountedHistory({ chapterId, seriesId, refreshToken = 0, timeZone, locke
   }
 
   async function pressRestore(item: HistoryItem) {
-    if (locked || operation.current !== null || labelPending() || namingRef.current?.phase === "pending" || list.state !== "ready") return;
+    if (locked || isLocked?.() || operation.current !== null || labelPending() || namingRef.current?.phase === "pending" || list.state !== "ready") return;
     let requestId: string;
     try { requestId = globalThis.crypto.randomUUID(); }
     catch {
@@ -494,6 +494,7 @@ function MountedHistory({ chapterId, seriesId, refreshToken = 0, timeZone, locke
     }
     const attempt = { id: item.id, book: list.history.chapter.book_id, requestId, notify: onRestoreStart?.() ?? onRestored };
     pendingRestores?.set(initialChapter, attempt);
+    onRestoreActivityChange?.();
     changeRestore({ state: "restoring", attempt });
     setResult(null);
     let written: WriteResult;
@@ -501,7 +502,7 @@ function MountedHistory({ chapterId, seriesId, refreshToken = 0, timeZone, locke
       written = await restoreVersion(initialChapter, attempt.book, item.id, requestId);
     } catch (error) {
       if (isDefiniteWriteFailure(error)) {
-        if (pendingRestores?.get(initialChapter) === attempt) pendingRestores.delete(initialChapter);
+        if (pendingRestores?.get(initialChapter) === attempt) { pendingRestores.delete(initialChapter); onRestoreActivityChange?.(); }
         if (currentRestore(attempt)) {
           changeRestore(null);
           setResult({ part: "restore-failure", message: copy["history.restoreFailed"] });
