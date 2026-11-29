@@ -17,7 +17,8 @@ const p=(text,paragraph_id)=>({kind:"paragraph",text,paragraph_id});
 const P="dp_00000000-0000-4000-8000-000000000001";
 const S="dp_00000000-0000-4000-8000-000000000004";
 const J="dp_00000000-0000-4000-8000-000000000005";
-const raw=doc=>doc.map(x=>x.text).filter(Boolean).join("\n\n");
+const raw=doc=>doc.map(x=>x.kind==="heading"?"# "+x.text:x.kind==="scene_break"?(["---","***","* * *"].includes(x.text)?x.text:"* * *"):x.text).filter(Boolean).join("\n\n");
+const drawnText=doc=>doc.map(x=>x.kind==="scene_break"?"":x.text);
 const equal=(a,b,label)=>assert.ok(isDeepStrictEqual(a,b),label);
 const native=(...args)=>execFileSync("xdotool",args,{encoding:"utf8",timeout:5000});
 const key=async(keys)=>{native("key","--clearmodifiers",...keys.split(" "));await delay(180);};
@@ -42,7 +43,7 @@ async function fixture(browser,texts,withLineage=false){
  const first=await request("seed chapter","POST","/books/"+tree.books[0].id+"/chapters",201,{content:texts.join("\n\n")});
  const chapter=first.chapter.id,version=first.version.id;
  const state=await head(chapter);
- const doc=state.blocks.map((b,i)=>p(b.text,withLineage&&i===2?P:b.block_uid));
+ const doc=state.blocks.map((b,i)=>b.kind==="paragraph"?p(b.text,withLineage&&i===2?P:b.block_uid):{kind:b.kind,text:b.kind==="scene_break"?(["---","***","* * *"].includes(b.text)?b.text:"* * *"):b.text,paragraph_id:null});
  const lineage=withLineage?[{kind:"merge",old_id:J,new_id:doc[1].paragraph_id},{kind:"split",old_id:S,new_id:P}]:[];
  await request("seed head","PUT","/chapters/"+chapter+"/draft",200,{content:raw(doc),base_version:version,base_revision:0,editor_document:doc,paragraph_lineage:lineage});
  const context=await browser.newContext({viewport:null,reducedMotion:"reduce"});
@@ -118,7 +119,7 @@ async function sameMount(f){
  assert.equal(await f.page.evaluate(()=>window.__d24.animate),0);
  assert.equal(await f.editor.locator("[data-block-uid],[data-paragraph-id]").count(),0);
 }
-async function saved(f,doc,lineage,label){await texts(f,doc.map(x=>x.text));return awaitHead(f,doc,lineage,label);}
+async function saved(f,doc,lineage,label){await texts(f,drawnText(doc));return awaitHead(f,doc,lineage,label);}
 async function screenshot(f,label){await f.page.screenshot({path:join(output,label+".png"),animations:"disabled",caret:"hide"});}
 async function menu(f,type,requireTicket){
  const count=await eventCount(f),before=await f.page.evaluate(()=>window.__d24.context);
@@ -173,6 +174,19 @@ try{
    assert.ok(ids.some(id=>id.startsWith("dp_")&&!D2.some(x=>x.paragraph_id===id)));
    equal(replay.paragraph_lineage,L0,"replay retained unrelated lineage");
    await key("ctrl+z");await saved(f,D2,L0,"ordinary replay undo");
+   // Copy must remain the native ordinary path, even with identical text.
+   await select(f,2,3);
+   const copiedEvent=await gesture(f,"copy","ctrl+c");
+   assert.ok(!copiedEvent.types.includes(mime));
+   await caret(f,0,false);await gesture(f,"paste","ctrl+v");
+   await f.page.waitForFunction(()=>document.querySelector('[data-part="editor"]').children.length>4);
+   await f.page.waitForFunction(()=>document.querySelector('[data-surface="draft"]').dataset.autosave==="saved");
+   const copiedHead=await head(f.chapter),copyIds=copiedHead.editor_document.map(x=>x.paragraph_id);
+   assert.equal(new Set(copyIds).size,copyIds.length);
+   for(const item of D2)assert.ok(copyIds.includes(item.paragraph_id));
+   assert.ok(copyIds.some(id=>id.startsWith("dp_")&&!D2.some(x=>x.paragraph_id===id)));
+   equal(copiedHead.paragraph_lineage,L0,"ordinary copy preserves unrelated lineage");
+   await key("ctrl+z");await saved(f,D2,L0,"keyboard copy ordinary undo");
    await f.page.reload();await part(f.page,"chapter-open").first().click();await f.editor.waitFor();await texts(f,D2.map(x=>x.text));
    await awaitHead(f,D2,L0,"guarded head reopen");
    await f.context.close();f=null;
@@ -228,6 +242,73 @@ try{
    await saved(f,after,[],"320 CSS px and 200 percent root text");
    await screenshot(f,"320px-200percent");
    await f.context.close();f=null;
+
+   // Verify the inherited page convention when a moved paragraph becomes
+   // the first paragraph after a heading or scene break, not just a sibling.
+   f=await fixture(browser,["Alpha.","# North","River.","* * *","Mere.","Brook."]);
+   const mixed=f.doc;
+   equal(mixed.map(x=>x.kind),["paragraph","heading","paragraph","scene_break","paragraph","paragraph"],"mixed fixture shape");
+   for(const profile of profiles){
+    await f.page.evaluate(p=>document.querySelector(".ax-leaf").dataset.profile=p,profile);
+    for(const [source,cutDoc,destination,final,preceding] of [
+     [0,mixed.slice(1),1,[mixed[1],mixed[0],...mixed.slice(2)],"heading"],
+     [5,mixed.slice(0,5),4,[...mixed.slice(0,4),mixed[5],mixed[4]],"scene_break"]
+    ]){
+     await select(f,source);await gesture(f,"cut","ctrl+x",true);await texts(f,drawnText(cutDoc));
+     await select(f,destination,destination,0,0);await gesture(f,"paste","ctrl+v",true);
+     await saved(f,final,[],"moved paragraph after "+preceding+" / "+profile);
+     const convention=await f.editor.evaluate((editor,{destination,preceding})=>{
+      const node=editor.children[destination],previous=node.previousElementSibling,style=getComputedStyle(node);
+      return {previous:previous?.getAttribute("data-block"),indent:style.textIndent,gap:style.marginBlockStart,expected:preceding};
+     },{destination,preceding});
+     record("DV24 mixed page convention",{profile,...convention});
+     assert.equal(convention.previous,preceding);assert.equal(convention.indent,"0px");assert.equal(convention.gap,"0px");
+     await sameMount(f);await key("ctrl+z");await texts(f,drawnText(cutDoc));await key("ctrl+z");await texts(f,drawnText(mixed));
+    }
+   }
+   await awaitHead(f,mixed,[],"mixed document restored");await f.context.close();f=null;
+
+   // Separate responsive refusal boundary (not the one-shot replay proof).
+   f=await fixture(browser,["River.","Brook."]);
+   await f.page.setViewportSize({width:320,height:900});
+   const untouched=f.doc;
+   for(const size of [16,32]){
+    await f.page.evaluate(size=>document.documentElement.style.fontSize=size+"px",size);
+    await select(f,0);
+    const selection=await f.page.evaluate(()=>getSelection().toString());
+    await f.page.evaluate(()=>{
+     window.__d24.uuidDescriptor=Object.getOwnPropertyDescriptor(crypto,"randomUUID");
+     Object.defineProperty(crypto,"randomUUID",{value:()=>"invalid-test-nonce",configurable:true});
+    });
+    try{
+     await gesture(f,"cut","ctrl+x");
+     const failure=part(f.page,"editor-identity-failure");await failure.waitFor();
+     assert.equal(await failure.count(),1);assert.equal(await failure.textContent(),"The edit could not be applied. Your draft is unchanged.");
+     assert.equal(await failure.getAttribute("role"),"alert");assert.equal(await failure.getAttribute("aria-live"),"polite");assert.equal(await failure.getAttribute("aria-atomic"),"true");
+     const geometry=await failure.evaluate(e=>{
+      const s=getComputedStyle(e),n=v=>parseFloat(v)||0;
+      const width=e.clientWidth-n(s.paddingLeft)-n(s.paddingRight);
+      const height=e.clientHeight-n(s.paddingTop)-n(s.paddingBottom);
+      return {width,lines:height/n(s.lineHeight),fits:e.scrollWidth<=e.clientWidth+1,last:e.parentElement.lastElementChild===e};
+     });
+     record("DV24 320px refusal",{rootFont:size,...geometry});
+     assert.ok(geometry.last&&geometry.fits);
+     if(size===16){assert.ok(Math.abs(geometry.width-272)<=1);assert.ok(geometry.lines<=3.1);}
+     assert.equal(await f.page.evaluate(()=>getSelection().toString()),selection);
+     await texts(f,drawnText(untouched));await sameMount(f);
+     await screenshot(f,"320px-refusal-"+size);
+    }finally{
+     await f.page.evaluate(()=>{
+      const descriptor=window.__d24.uuidDescriptor;
+      if(descriptor)Object.defineProperty(crypto,"randomUUID",descriptor);else delete crypto.randomUUID;
+      delete window.__d24.uuidDescriptor;
+     });
+    }
+    await select(f,0);await gesture(f,"cut","ctrl+x",true);await texts(f,["Brook."]);
+    await part(f.page,"editor-identity-failure").waitFor({state:"hidden"});
+    await caret(f,0,false);await gesture(f,"paste","ctrl+v",true);await texts(f,drawnText(untouched));
+   }
+   await awaitHead(f,untouched,[],"responsive refusal and recovery");await f.context.close();f=null;
 
    // Distinct native context-menu gestures with real OS clipboard.
    f=await fixture(browser,["Alpha.","River.","Mere.","Brook."],true);
