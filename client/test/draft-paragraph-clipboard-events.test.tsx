@@ -2,18 +2,18 @@ import {act,render,fireEvent} from "@testing-library/react";
 import {expect,test,vi} from "vitest";
 import {undo,redo,undoDepth} from "prosemirror-history";
 import type {EditorView} from "prosemirror-view";
-import type {ParagraphLineageRecord} from "../src/api/types";
+import type {EditorDocument,ParagraphLineageRecord} from "../src/api/types";
 import {Editor} from "../src/editor/Editor";
 import {docToEditorDocument} from "../src/editor/model";
 import {CUT_MIME} from "../src/editor/paragraphClipboard";
 import {mount,restoreClock} from "./lineageFixtures";
 import {ClipboardDouble,gesture,cutRun,select,start,end,D0,D1,D2,L0,O,P,Q,R,T,T2,head} from "./clipboardFixtures";
-function direct(){
+function direct(document:EditorDocument=D0,lineage:ParagraphLineageRecord[]=L0){
   let view!:EditorView,read!:()=>ParagraphLineageRecord[];
   const changed=vi.fn(),failed=vi.fn();
   const allocate=vi.fn().mockReturnValueOnce(Q.slice(3)).mockReturnValueOnce(R.slice(3));
-  const options={mode:"draft" as const,allocateUuid:allocate,restoredParagraphIds:D0.map(n=>n.paragraph_id)};
-  const ui=render(<Editor blocks={[]} restoredDocument={D0} restoredLineage={L0} draftIdentity={options} editable
+  const options={mode:"draft" as const,allocateUuid:allocate,restoredParagraphIds:document.map(n=>n.paragraph_id)};
+  const ui=render(<Editor blocks={[]} restoredDocument={document} restoredLineage={lineage} draftIdentity={options} editable
     onReady={v=>{view=v;}} onLineageReader={r=>{read=r;}} onDocChange={changed} onIdentityFailure={failed}/>);
   act(()=>view.focus());
   return {...ui,view,read,changed,failed,allocate};
@@ -85,4 +85,85 @@ test("selection and focus travel retain the episode",()=>{
   try{const data=cutRun(v);act(()=>v.dom.blur());select(v,end(v,1));act(()=>v.focus());
     gesture(v,"paste",data);expect(docToEditorDocument(v.state.doc)).toEqual(D2);expect(ui.read()).toEqual(L0);
   }finally{ui.unmount();mint.mockRestore();}
+});
+
+
+test("invalid nonce and partial ordinary cut do not publish authority",()=>{
+  const mint=vi.spyOn(crypto,"randomUUID").mockReturnValue("invalid" as ReturnType<Crypto["randomUUID"]>);
+  const ui=direct(),v=ui.view;
+  try{
+    select(v,start(v,1),end(v,2));const prior=v.state,data=new ClipboardDouble();
+    expect(gesture(v,"cut",data).defaultPrevented).toBe(true);
+    expect(data.types).toEqual([]);expect(v.state).toBe(prior);
+    expect(ui.failed).toHaveBeenCalledTimes(1);expect(ui.changed).not.toHaveBeenCalled();
+    expect(v.dom).toHaveFocus();expect(ui.read()).toEqual(L0);
+    mint.mockReturnValue(T);
+    select(v,start(v,1)+1,end(v,1));
+    const ordinary=new ClipboardDouble();gesture(v,"cut",ordinary);
+    expect(ordinary.types).not.toContain(CUT_MIME);
+    expect(docToEditorDocument(v.state.doc)[1]).toEqual({kind:"paragraph",text:"R",paragraph_id:O});
+    expect(ui.changed).toHaveBeenCalledTimes(1);
+  }finally{ui.unmount();mint.mockRestore();}
+});
+
+test.each(["wrong case","malformed","missing MIME","missing plain","hostile HTML","interior","range"] as const)
+("mounted fallback for %s cannot restore the cut identities",reason=>{
+  const mint=vi.spyOn(crypto,"randomUUID").mockReturnValue(T);
+  const ui=direct(),v=ui.view;
+  try{
+    const actual=cutRun(v),data=new ClipboardDouble();
+    if(reason!=="missing plain")data.setData("text/plain",actual.getData("text/plain"));
+    data.setData("text/html",reason==="hostile HTML"
+      ? '<p data-block-uid="'+O+'" block_uid="'+O+'">River.</p><p data-block-uid="'+P+'">Mere.</p>'
+      : actual.getData("text/html"));
+    if(reason!=="missing MIME")data.setData(CUT_MIME,reason==="wrong case"
+      ? actual.getData(CUT_MIME).toUpperCase()
+      : reason==="malformed"?"axis-cut-v1:bad"
+      : reason==="hostile HTML"?"axis-cut-v1:"+T2:actual.getData(CUT_MIME));
+    if(reason==="interior")select(v,start(v,0)+1);
+    else if(reason==="range")select(v,start(v,0),start(v,0)+1);
+    else select(v,start(v,0));
+    gesture(v,"paste",data);
+    const document=docToEditorDocument(v.state.doc),ids=document.map(n=>n.paragraph_id);
+    expect(ids).not.toContain(O);expect(ids).not.toContain(P);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ui.allocate).toHaveBeenCalled();expect(ui.failed).not.toHaveBeenCalled();
+    expect(ui.read()).toEqual([]);expect(ui.changed).toHaveBeenCalledTimes(2);
+  }finally{ui.unmount();mint.mockRestore();}
+});
+
+test("foreign and destroyed mounted authority never transfers with a clipboard",()=>{
+  const mint=vi.spyOn(crypto,"randomUUID").mockReturnValue(T);
+  const source=direct();const data=cutRun(source.view),old=source.view.state;
+  source.unmount();
+  try{
+    gesture(source.view,"paste",data);
+    expect(source.view.state).toBe(old);expect(source.changed).toHaveBeenCalledTimes(1);
+    const reopened=direct(D1,[]);
+    try{
+      select(reopened.view,start(reopened.view,0));gesture(reopened.view,"paste",data);
+      const ids=docToEditorDocument(reopened.view.state.doc).map(n=>n.paragraph_id);
+      expect(ids).not.toContain(O);expect(ids).not.toContain(P);
+      expect(reopened.allocate).toHaveBeenCalled();expect(reopened.changed).toHaveBeenCalledTimes(1);
+    }finally{reopened.unmount();}
+  }finally{mint.mockRestore();}
+});
+
+test("a plain shortcut canceled by keyup, unrelated key or blur does not consume valid evidence",()=>{
+  const mint=vi.spyOn(crypto,"randomUUID").mockReturnValue(T);
+  try{
+    for(const endOverride of ["keyup","unrelated","blur"]){
+      const ui=direct(),v=ui.view;
+      try{
+        const data=cutRun(v);select(v,end(v,1));
+        fireEvent.keyDown(v.dom,{key:"V",code:"KeyV",ctrlKey:true,shiftKey:true});
+        if(endOverride==="keyup")fireEvent.keyUp(v.dom,{key:"V",code:"KeyV"});
+        if(endOverride==="unrelated")fireEvent.keyDown(v.dom,{key:"ArrowRight",code:"ArrowRight"});
+        if(endOverride==="blur"){act(()=>v.dom.blur());act(()=>v.focus());}
+        select(v,end(v,1));gesture(v,"paste",data);
+        expect(docToEditorDocument(v.state.doc)).toEqual(D2);expect(ui.read()).toEqual(L0);
+        expect(ui.allocate).not.toHaveBeenCalled();
+      }finally{ui.unmount();}
+    }
+  }finally{mint.mockRestore();}
 });
