@@ -111,7 +111,7 @@ jobs:
       - name: Install native desktop verification tools (CI only)
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends xvfb xauth xdotool xclip openbox dbus-x11 python3-pyatspi scrot
+          sudo apt-get install -y --no-install-recommends xvfb xauth xdotool xclip openbox dbus-x11 python3-pyatspi python3-pil x11-utils scrot
       - name: D24 physical system clipboard and computed browser acceptance
         env:
           AXIS_BROWSER_MODULE: ${{ runner.temp }}/axis-browser/node_modules/playwright/index.mjs
