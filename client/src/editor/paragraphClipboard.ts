@@ -198,3 +198,19 @@ export function prepareParagraphMove(state:EditorState,identity:Identity,episode
   if(!sameLineage(identity.lineage(result),expectedLineage))throw new ParagraphAllocationError();
   return closeAfter(result);
 }
+
+
+// Native parsing keeps its slice shape and content; only untrusted paragraph
+// identity attributes are neutralized. History and private moves never enter here.
+export function neutralizePastedParagraphs(slice:Slice):Slice{
+  function clean(fragment:Fragment):Fragment{
+    const nodes:Node[]=[];
+    fragment.forEach(node=>{
+      if(node.type.name==="paragraph")nodes.push(node.type.create({...node.attrs,block_uid:null},node.content,node.marks));
+      else if(node.isLeaf)nodes.push(node);
+      else nodes.push(node.copy(clean(node.content)));
+    });
+    return Fragment.fromArray(nodes);
+  }
+  return new Slice(clean(slice.content),slice.openStart,slice.openEnd);
+}
