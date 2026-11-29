@@ -97,7 +97,14 @@ function hasDetail(error: ApiError, path: string, message?: string) {
   });
 }
 
+function textDirty(s: Ready) { return !sameContentDoc(s.doc,s.baselineDoc); }
 function dirty(s: Ready) { return !s.doc.eq(s.baselineDoc) || !sameLineage(s.lineage,s.baselineLineage); }
+// The inherited D18 read may verify an unchanged, hydrated equal-text head.
+// Locally edited pairs and revoked proofs may never adopt metadata.
+function metadataDirty(s: Ready) {
+  return dirty(s) && (textDirty(s) || s.headProofRevoked || s.lastChangeAt !== 0 || s.lastPutStartAt !== null ||
+    !s.doc.eq(s.preparedDocument) || !sameLineage(s.lineage,s.restoredLineage));
+}
 function kept(s: Ready) { return !s.headProofRevoked && s.persistedDoc !== null && s.doc.eq(s.persistedDoc) && sameLineage(s.lineage,s.confirmedLineage); }
 function due(s: Ready) { return s.headProofRevoked || !sameEditorDocument(docToEditorDocument(s.doc), s.confirmedEditorDocument) || !sameLineage(s.lineage,s.confirmedLineage); }
 function rawForDoc(s: Ready, doc: Node) {
@@ -124,14 +131,14 @@ function keepMineActive(s: Ready) {
   return s.stopped && (s.phase === null || s.phase === "write-failed") && !s.capturing && !s.competingDraft && dirty(s);
 }
 function active(s: Ready, kind: Write["kind"]) {
-  return !s.stopped && !busy(s) && s.phase !== "check-failed" && (dirty(s) || (kind === "send" && s.activeVersionId !== s.loadedVersionId));
+  return !s.stopped && !busy(s) && s.phase !== "check-failed" && (textDirty(s) || (kind === "send" && s.activeVersionId !== s.loadedVersionId));
 }
 
 function autosaveStatus(s: Ready) {
   if (s.stopped) return "stopped";
   if (s.autosaveInFlight) return "saving";
   if (due(s)) return s.failedAt === null ? "pending" : "failed";
-  return dirty(s) && kept(s) ? "saved" : "idle";
+  return textDirty(s) && kept(s) ? "saved" : "idle";
 }
 
 function fromRead(detail: EditorLineageState): Ready {
@@ -185,7 +192,7 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
   const reloadButton = useRef<HTMLButtonElement>(null);
   const writeCheckButton = useRef<HTMLButtonElement>(null);
   const saveButton = useRef<HTMLButtonElement>(null);
-  const pullBackButton = useRef<HTMLButtonElement>(null);
+  const pullBackButton = useRef<HTMLButtonElement | null>(null);
   const pullBackFocusLost = useRef(false);
   const hold = useRef<object | null>(null);
   const pullBackProps = useRef({toolbarPullBackAvailable,toolbarPullBackBusy,toolbarPullBackBookAvailable,toolbarPullBackRestoreBusy,onToolbarPullBack,pageOwnsText});
@@ -244,6 +251,9 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
   const checkingWriteAgain = useRef(false);
   const pendingAutosave = useRef<Promise<boolean> | null>(null);
 
+  const unloadGuard = useCallback((event: BeforeUnloadEvent) => {
+    if (locked(current.current)) { event.preventDefault(); event.returnValue = ""; }
+  }, []);
   const update = useCallback((next: Snapshot) => {
     if (!mounted.current) return;
     const oldLock = locked(current.current);
@@ -251,8 +261,12 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
     ordinarySnapshot.current = next;
     setSnapshot(next);
     const newLock = locked(next);
-    if (oldLock !== newLock) callbacks.current.onLockChange(newLock);
-  }, []);
+    if (oldLock !== newLock) {
+      if (newLock) window.addEventListener("beforeunload",unloadGuard);
+      else window.removeEventListener("beforeunload",unloadGuard);
+      callbacks.current.onLockChange(newLock);
+    }
+  }, [unloadGuard]);
 
   const isCurrent = useCallback((number: number) => mounted.current && number === generation.current, []);
 
@@ -293,6 +307,7 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
     void read();
     return () => {
       mounted.current = false;
+      window.removeEventListener("beforeunload",unloadGuard);
       generation.current++;
       baseGeneration.current++;
       ordinary.current = { generation: 0, active: 0 };
@@ -307,7 +322,7 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
       refocus.current = false;
       focusOnReady.current = true;
     };
-  }, [read]);
+  }, [read,unloadGuard]);
 
   useEffect(() => {
     const snapshot = autosaveBasis;
@@ -611,7 +626,7 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
     handledBaseToken.current = token;
     const s = current.current;
     const view = editor.current;
-    if (!mounted.current || !view || s.state !== "ready" || dirty(s) || s.toolbarHold || s.phase !== null ||
+    if (!mounted.current || !view || s.state !== "ready" || metadataDirty(s) || s.toolbarHold || s.phase !== null ||
         s.stopped || s.capturing || s.autosaveInFlight || ordinary.current.active !== 0) return;
     const doc = view.state.doc;
     const raw = s.persistedDoc && sameContentDoc(s.doc, s.persistedDoc) && s.persistedRaw !== null ? s.persistedRaw : s.baselineRaw;
@@ -622,7 +637,7 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
       return mounted.current && generation.current === number && editor.current === view &&
         view.state.doc === doc && baseGeneration.current === checkGeneration &&
         latestBaseToken.current === token && ordinary.current === activity && activity.active === 0 &&
-        live.state === "ready" && live.doc === original && !dirty(live) && live.phase === null &&
+        live.state === "ready" && live.doc === original && !metadataDirty(live) && live.phase === null &&
         !live.stopped && !live.toolbarHold && !live.capturing && !live.autosaveInFlight &&
         (live.persistedDoc && sameContentDoc(live.doc, live.persistedDoc) && live.persistedRaw !== null ? live.persistedRaw : live.baselineRaw) === raw;
     };
@@ -633,7 +648,7 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
         if (!currentAttempt() || detail.version === null || detail.version.content !== raw ||
             (detail.draft !== null && detail.draft.content !== raw)) return;
         const live = current.current;
-        if (live.state !== "ready" || (detail.draft !== null && (detail.editor_document === null || !sameEditorDocument(detail.editor_document, live.confirmedEditorDocument) ||
+        if (live.state !== "ready" || (dirty(live) && detail.draft === null) || (detail.draft !== null && (detail.editor_document === null || !sameEditorDocument(detail.editor_document, live.confirmedEditorDocument) ||
             !sameLineage(detail.paragraph_lineage,live.confirmedLineage)))) return;
         const next = { ...live, loadedVersionId: detail.version.id, activeVersionId: detail.active_version_id,
           headRevision: detail.draft?.revision ?? 0, baselineRaw: raw,
@@ -812,14 +827,14 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
     const identity = {};
     const number = generation.current;
     let capturedDirtyKept = false;
+    let endHold: (() => void) | undefined;
     function acquireHold() {
       const live = current.current;
       if (!isCurrent(number) || hold.current || live.state !== "ready" || live.bookId !== request.bookId ||
           live.activeVersionId !== request.activeId || !pullBackVisible(live) || !ordinaryPullBackGuard(live)) return false;
       capturedDirtyKept = dirty(live) && kept(live);
       hold.current = identity;
-      ordinary.current.generation++;
-      baseGeneration.current++;
+      endHold = beginOrdinary();
       editor.current?.setProps({editable:() => false});
       update({...live,toolbarHold:true});
       return true;
@@ -831,6 +846,7 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
       if (live.state !== "ready") return;
       editor.current?.setProps({editable:() => !busy({...live,toolbarHold:false})});
       update({...live,toolbarHold:false,headProofRevoked:live.headProofRevoked || (capturedDirtyKept && outcome === "possible_commit")});
+      endHold?.();
     }
     props.onToolbarPullBack(request,acquireHold,finishHold);
   }
@@ -871,7 +887,6 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
   }
 
   const isReady = snapshot.state === "ready";
-  const isLocked = locked(snapshot);
   const isBusy = isReady && busy(snapshot);
 
   const actions = useRef({ start, startSnapshot });
@@ -889,13 +904,6 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
     window.addEventListener("keydown", chord);
     return () => window.removeEventListener("keydown", chord);
   }, []);
-
-  useEffect(() => {
-    if (!isLocked) return;
-    function guard(event: BeforeUnloadEvent) { event.preventDefault(); event.returnValue = ""; }
-    window.addEventListener("beforeunload", guard);
-    return () => window.removeEventListener("beforeunload", guard);
-  }, [isLocked]);
 
   if (snapshot.state === "loading") return (
     <section className="ax-draft" data-surface="draft" data-state="loading" data-autosave="idle">
@@ -926,7 +934,7 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
     : ui.phase === "unknown" ? copy["draft.snapshotReason.unconfirmed"] : "";
   const launchReason = captureReason || (ui.form ? copy["draft.snapshotReason.formOpen"] : "");
   const reasonId = (part: string, inactive: boolean) => inactive ? tooltipId + "-" + part : undefined;
-  const state = s.phase ?? (s.stopped ? "conflict" : dirty(s) ? "unsaved" : "clean");
+  const state = s.phase ?? (s.stopped ? "conflict" : (textDirty(s) || s.headProofRevoked) ? "unsaved" : "clean");
   const showConflict = s.stopped && (s.phase === null || s.phase === "reloading" || s.phase === "write-failed");
   const autosave = autosaveStatus(s);
   const saveActive = active(s, "save");

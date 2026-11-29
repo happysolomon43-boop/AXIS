@@ -8,9 +8,9 @@ import { useEffect, useLayoutEffect, useRef, type MutableRefObject } from "react
 import type { SeriesTree } from "../api/types";
 import { BookGroup, PullBackContext, usePullBackController, type ToolbarPullBackPort } from "./BookGroup";
 
-export function Binder({ tree, openChapterId = null, locked = false, visible = true, onOpenChapter, onChapterPullBackLanded = () => {}, onChapterRevisionEnded = () => {}, refreshToken = 0, portRef }: {
+export function Binder({ tree, openChapterId = null, locked = false, isLocked, visible = true, onOpenChapter, onChapterPullBackLanded = () => {}, onChapterRevisionEnded = () => {}, refreshToken = 0, portRef }: {
   portRef?: MutableRefObject<ToolbarPullBackPort | null>;
-  tree: SeriesTree; openChapterId?: string | null; locked?: boolean; visible?: boolean;
+  tree: SeriesTree; openChapterId?: string | null; locked?: boolean; isLocked?: () => boolean; visible?: boolean;
   onOpenChapter?: (chapterId: string) => void; onChapterPullBackLanded?: (chapterId: string) => void; onChapterRevisionEnded?: (chapterId:string)=>void; refreshToken?: number;
 }) {
   const refreshers = useRef(new Set<() => void>()).current;
@@ -38,7 +38,7 @@ export function Binder({ tree, openChapterId = null, locked = false, visible = t
         <PullBackContext.Provider value={pullBack}>
           {tree.books.map((book, index) => (
             <BookGroup key={book.id} book={book} initiallyExpanded={index === 0} refreshers={refreshers}
-              openChapterId={openChapterId} locked={locked} onOpenChapter={onOpenChapter} onChapterPullBackLanded={onChapterPullBackLanded} onChapterRevisionEnded={onChapterRevisionEnded} refreshToken={refreshToken} />
+              openChapterId={openChapterId} locked={locked} isLocked={isLocked} onOpenChapter={onOpenChapter} onChapterPullBackLanded={onChapterPullBackLanded} onChapterRevisionEnded={onChapterRevisionEnded} refreshToken={refreshToken} />
           ))}
         </PullBackContext.Provider>
       </ul>

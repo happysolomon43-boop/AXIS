@@ -284,7 +284,7 @@ function MountedShell({ tree }: { tree: SeriesTree }) {
       </header>
       <aside className="ax-binder-region" data-region="binder" aria-label={copy["shell.binderRegion"]}
         id={binderId} ref={binder} hidden={!shown}>
-        <Binder portRef={binderPort} tree={tree} openChapterId={openChapterId} locked={locked} visible={shown} onOpenChapter={onOpenChapter} onChapterPullBackLanded={onChapterPullBackLanded} onChapterRevisionEnded={onChapterRevisionEnded} refreshToken={refreshToken} />
+        <Binder portRef={binderPort} tree={tree} openChapterId={openChapterId} locked={locked} isLocked={() => lockedRef.current} visible={shown} onOpenChapter={onOpenChapter} onChapterPullBackLanded={onChapterPullBackLanded} onChapterRevisionEnded={onChapterRevisionEnded} refreshToken={refreshToken} />
       </aside>
       <main ref={textRegion} className="ax-text-region" data-region="text" aria-label={copy["shell.textRegion"]}>
         {openChapterId !== null && <div data-part="draft-host" hidden={session !== null}>
