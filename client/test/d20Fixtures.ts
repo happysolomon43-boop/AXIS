@@ -1,4 +1,4 @@
-import type { ChapterHistory, ChapterListItem, HistoryItem, VersionText, EditorLineageState } from "../src/api/types";
+import type { ChapterHistory, RevisionChapterListItem, HistoryItem, VersionText, EditorLineageState } from "../src/api/types";
 import type { VersionSource } from "../src/api/validation";
 import { chapterA, chaptersPath, createdChapter } from "./helpers";
 import { histA, histB, histC } from "./historyFixtures";
@@ -28,8 +28,8 @@ export const working: EditorLineageState = {
     blocks: [{ ordinal: 1, kind: "paragraph", text: head, block_uid: null }] },
   sync: { state: "edited", same: false }, editor_document: null,paragraph_lineage:null,
 };
-export const binderChapter: ChapterListItem = {
-  ...chapterA, ...chapter, title: "Ashfall", version_id: v3, active_version_id: v2, sync: working.sync,
+export const binderChapter: RevisionChapterListItem = {
+  ...chapterA, ...chapter, title: "Ashfall", version_id: v3, active_version_id: v2, sync: working.sync, revision_token:null,
 };
 
 function versionFields({ at, word_count, snapshot, ...version }: HistoryItem) {
