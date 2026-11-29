@@ -31,7 +31,7 @@ test.each([raw,changed,""])("AXB-0138 coherent head projection and unchanged leg
     const legacy=(await get("/draft")).json(), sync=(await get("/draft?view=sync")).json(), detail=(await get("")).json();
     expect(legacy).toEqual({chapter:work.chapter,sync:work.sync,draft:{...work.draft,blocks:work.draft!.blocks.map(({ordinal,kind,text})=>({ordinal,kind,text}))}});
     expect(sync).toEqual({sync:work.sync});
-    const {draft:_draft,sync:_sync,...old}=work;expect(detail).toEqual(old);
+    const {draft:_draft,...chapterDetail}=work;expect(detail).toEqual(chapterDetail);
     expect((await f.app.inject({method:"GET",url:url+"/working-state"})).statusCode).toBe(401);
     const foreign=await get("/working-state",bob);
     const unknown=await f.app.inject({method:"GET",url:"/chapters/ch_000000000000/working-state",headers:alice});

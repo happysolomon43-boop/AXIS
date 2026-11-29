@@ -84,7 +84,8 @@ function validChapterFields(value: unknown, expectedChapter: string): value is O
 export function validChapterDetail(value: unknown, expectedChapter: string): value is ChapterDetail {
   if (!exactObject(value, ["chapter", "version", "active_version_id", "blocks", "scenes", "sync"])
     || !validSync(value.sync) || !validChapterFields(value, expectedChapter)) return false;
-  const { version, active_version_id, blocks, scenes, sync } = value;
+  const { version, active_version_id, blocks, scenes } = value;
+  const sync = (value as ChapterDetail).sync;
   if (active_version_id === null ? sync.state !== "draft_only" : sync.state === "draft_only") return false;
   if (version === null) return active_version_id === null && blocks.length === 0 && scenes.length === 0;
   if (!exactObject(version, ["id", "chapter_id", "version_no", "source", "text_hash", "hints_hash", "parent_version", "l_seq", "content"])) return false;
