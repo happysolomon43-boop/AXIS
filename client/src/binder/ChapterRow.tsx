@@ -28,7 +28,7 @@ export function ChapterRow({ item, position, current = false, locked = false, on
   const row = useRef<HTMLLIElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const opener = useRef<HTMLButtonElement>(null);
-  const menu = useRef<HTMLDivElement>(null);
+  const menu = useRef<HTMLDivElement|null>(null);
   const [roving, setRoving] = useState(0);
   const shown = menuOpen || menuInstance !== undefined;
   const exiting = shown && !menuOpen;
