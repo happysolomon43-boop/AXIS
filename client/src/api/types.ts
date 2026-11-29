@@ -81,6 +81,7 @@ export type ChapterDetail = {
   active_version_id: string | null;
   blocks: BlockRow[];
   scenes: SceneRow[];
+  sync: ChapterSync;
 };
 export type VersionWritten = { chapter: ChapterRow; version: VersionRow; active_version_id: string | null; sync?: ChapterSync };
 export type WriteOperation = "save" | "send" | "restore" | "keep_mine";

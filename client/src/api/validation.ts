@@ -73,13 +73,27 @@ function scene(value: unknown): boolean {
     && nullableString(value.time_hint) && typeof value.time_mode === "string"
     && ["linear", "flashback", "skip", "loop"].includes(value.time_mode);
 }
-function validChapterDetail(value: unknown, expectedChapter: string): value is ChapterDetail {
+function validChapterFields(value: unknown, expectedChapter: string): value is Omit<ChapterDetail, "sync"> {
   return object(value) && validChapter(value.chapter, expectedChapter)
     && (value.version === null || (object(value.version) && typeof value.version.content === "string"
       && validVersion(value.version, expectedChapter)))
     && (value.active_version_id === null || versionId(value.active_version_id))
     && orderedBlocks(value.blocks) && value.blocks.every((b) => "block_uid" in b && matches(b.block_uid, /^b_[0-9a-f]{12}$/, 14) && "hash" in b && hash(b.hash))
     && Array.isArray(value.scenes) && value.scenes.every(scene);
+}
+export function validChapterDetail(value: unknown, expectedChapter: string): value is ChapterDetail {
+  if (!exactObject(value, ["chapter", "version", "active_version_id", "blocks", "scenes", "sync"])
+    || !validSync(value.sync) || !validChapterFields(value, expectedChapter)) return false;
+  const { version, active_version_id, blocks, scenes, sync } = value;
+  if (active_version_id === null ? sync.state !== "draft_only" : sync.state === "draft_only") return false;
+  if (version === null) return active_version_id === null && blocks.length === 0 && scenes.length === 0;
+  if (!exactObject(version, ["id", "chapter_id", "version_no", "source", "text_hash", "hints_hash", "parent_version", "l_seq", "content"])) return false;
+  const seen = new Set<string>();
+  for (const block of blocks) {
+    if (!exactObject(block, ["ordinal", "kind", "text", "block_uid", "hash"]) || seen.has(block.block_uid)) return false;
+    seen.add(block.block_uid);
+  }
+  return scenes.every(s => exactObject(s, ["ordinal", "fingerprint", "first_block", "last_block", "pov_hint", "location_hint", "time_hint", "time_mode"]));
 }
 function validHead(value: unknown): value is WorkingDraftHead {
   return exactObject(value, ["base_version", "revision", "content", "blocks"])
@@ -96,7 +110,7 @@ function paragraphCounts(blocks: readonly VersionBlock[]) {
 export function validWorkingState(value: unknown, expectedChapter: string): value is WorkingState {
   if (!exactObject(value, ["chapter", "version", "active_version_id", "blocks", "scenes", "draft", "sync"])) return false;
   const { draft, sync } = value;
-  if (!validSync(sync) || (draft !== null && !validHead(draft)) || !validChapterDetail(value, expectedChapter)) return false;
+  if (!validSync(sync) || (draft !== null && !validHead(draft)) || !validChapterFields(value, expectedChapter)) return false;
   const { version, blocks, active_version_id, scenes } = value;
   if (active_version_id === null ? sync.state !== "draft_only" : sync.state === "draft_only") return false;
   if (version === null) return draft === null && active_version_id === null && blocks.length === 0 && scenes.length === 0;

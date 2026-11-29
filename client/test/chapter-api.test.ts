@@ -16,7 +16,8 @@ test("sends guarded Save and Send once, and encodes path parameters", async () =
     { method: "POST", path: "/api/chapters/a%2Fb/versions", reply: { status: 400, body: { error: { code: "validation_failed", message: "Invalid" } } } },
   ]);
   expect(await getChapter(chapterA.id)).toEqual(detailText);
-  expect(await getChapter("a/b")).toEqual(detailText);
+  await expect(getChapter("a/b")).rejects.toMatchObject({ status: 200, code: "unreadable", details: null });
+  expect(calls.filter(call => call.method === "GET").map(call => call.path)).toEqual([chapterPath, "/api/chapters/a%2Fb"]);
   await expect(writeChapter(chapterA.id, chapterA.book_id, "save", body)).resolves.toMatchObject({ active_version_id: null, request_id: body.request_id });
   await expect(writeChapter(chapterA.id, chapterA.book_id, "send", body)).resolves.toMatchObject({ active_version_id: c, request_id: body.request_id });
   await expect(writeChapter("a/b", chapterA.book_id, "save", { ...body, parent_version: a })).rejects.toMatchObject({ code: "validation_failed" });
