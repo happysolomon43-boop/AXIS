@@ -7,7 +7,7 @@ import {Draft} from "../src/draft/Draft";
 import {Shell} from "../src/shell/Shell";
 import {A,V,V2,rowA,detail,nextDetail,head,nextHead,chapterPath,draftPath,meta,revised,part,tree,list,landed,listPath,pullPath,success,row} from "./d18Fixtures";
 import {advance,edit,fakeClock} from "./draftFixtures";
-import {deferred,internalError,mockApi} from "./helpers";
+import {deferred,internalError,mockBinderApi as mockApi} from "./helpers";
 import {reply} from "./d06.fixtures";
 type Handler=Parameters<typeof mockApi>[0][number];
 async function mount(chapter:Handler["reply"],draft:Handler["reply"],put:Handler["reply"]=reply({chapter:rowA,base_version:V2,revision:1,sync:revised})){
