@@ -4,16 +4,17 @@ import "./sync-layout.css";
 import "../styles/binder-menu.css";
 import "../styles/binder-menu-motion.css";
 import "../styles/binder-pullback-check.css";
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import type { SeriesTree } from "../api/types";
 import { BookGroup, PullBackContext, usePullBackController } from "./BookGroup";
 
-export function Binder({ tree, openChapterId = null, locked = false, onOpenChapter, onChapterPullBackLanded = () => {}, onChapterRevisionEnded = () => {}, refreshToken = 0 }: {
-  tree: SeriesTree; openChapterId?: string | null; locked?: boolean;
+export function Binder({ tree, openChapterId = null, locked = false, visible = true, onOpenChapter, onChapterPullBackLanded = () => {}, onChapterRevisionEnded = () => {}, refreshToken = 0 }: {
+  tree: SeriesTree; openChapterId?: string | null; locked?: boolean; visible?: boolean;
   onOpenChapter?: (chapterId: string) => void; onChapterPullBackLanded?: (chapterId: string) => void; onChapterRevisionEnded?: (chapterId:string)=>void; refreshToken?: number;
 }) {
   const refreshers = useRef(new Set<() => void>()).current;
   const pullBack = usePullBackController();
+  useLayoutEffect(() => { if (!visible) pullBack.disposeMenu(); }, [visible, pullBack.disposeMenu]);
 
   useEffect(() => {
     function onVisibilityChange() {
