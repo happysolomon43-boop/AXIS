@@ -1,9 +1,10 @@
 import type {RevisionChapterListItem} from "../src/api/types";
 import {treeA} from "./helpers";
-export const B=treeA.books[0].id,C="ch_00000000000a",Y="ch_00000000000b",V="ver_00000000000a",Z="ver_00000000000b";
+export const B="bk_000000000001",C="ch_00000000000a",Y="ch_00000000000b",V="ver_00000000000a",Z="ver_00000000000b";
 export const T1="00000000-0000-4000-8000-000000000001",T2="00000000-0000-4000-8000-000000000002";
 export const rowC:RevisionChapterListItem={id:C,book_id:B,order_key:"0000001000",title:null,word_count:1,version_id:V,active_version_id:V,sync:{state:"being_revised",same:false},revision_token:T1};
 export const rowY:RevisionChapterListItem={id:Y,book_id:B,order_key:"0000002000",title:null,word_count:1,version_id:Z,active_version_id:Z,sync:{state:"in_book",same:true},revision_token:null};
+export const tree={series:{...treeA.series,owner_id:"usr_aa"},books:[{...treeA.books[0],id:B,author_id:"usr_aa"}]};
 export const list={chapters:[rowC,rowY]};
 export const clear={chapters:[{...rowC,sync:{state:"edited",same:false} as const,revision_token:null},rowY]};
 export const guards={expected_active_version_id:V,expected_revision_token:T1};
