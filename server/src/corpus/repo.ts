@@ -5,6 +5,7 @@ import type { NamedSnapshot } from "../named-cuts/repository.js";
 import { readOnlyTransaction, transaction as corpusTransaction } from "../db/transaction.js";
 import { AppError } from "../errors.js";
 import { computeSync, type ChapterSync } from "../sync/state.js";
+import { readChapterSync } from "../sync/read.js";
 import { invalidHints, invalidParentVersion } from "./validate.js";
 
 export type ChapterRow = {
@@ -53,6 +54,7 @@ export type ChapterDetail = {
   active_version_id: string | null;
   blocks: BlockRow[];
   scenes: SceneRow[];
+  sync: ChapterSync;
 };
 
 type OwnedBook = { id: string; series_id: string };
@@ -165,7 +167,7 @@ export async function readActiveVersionId(client: PoolClient, chapterId: string)
   return active?.version_id ?? null;
 }
 
-export async function readChapterDetail(client: PoolClient, chapterId: string): Promise<ChapterDetail> {
+export async function readChapterDetail(client: PoolClient, chapterId: string): Promise<Omit<ChapterDetail, "sync">> {
   const chapter = await readChapterRow(client, chapterId);
   const { rows: [latest] } = await client.query<Omit<VersionDetail, "l_seq"> & { l_seq: string }>(
     `SELECT id, chapter_id, version_no, source, text_hash, hints_hash, parent_version, l_seq, content
@@ -205,7 +207,9 @@ export async function getChapterDetail(
   return corpusTransaction(pool, readOnlyTransaction, async (client) => {
     // Keep ownership and all response data in the same snapshot.
     const allowed = ownerId === undefined || await findOwnedChapter(client, ownerId, chapterId);
-    return allowed ? readChapterDetail(client, chapterId) : null;
+    if (!allowed) return null;
+    const detail = await readChapterDetail(client, chapterId);
+    return { ...detail, sync: await readChapterSync(client, chapterId) };
   });
 }
 

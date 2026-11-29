@@ -66,6 +66,7 @@ test("AC1 reads the latest version and ordered intake independently of activatio
     chapter: created.chapter,
     version: { ...created.version, content: story, version_no: 1, hints_hash: emptyHash },
     active_version_id: null,
+    sync: { state: "draft_only", same: false },
     blocks: storyBlocks.map(({ ordinal, kind, text }) => ({
       ordinal, kind, text, hash: expect.stringMatching(hash), block_uid: expect.stringMatching(uid),
     })),
@@ -106,7 +107,7 @@ test("AC1 reads the latest version and ordered intake independently of activatio
   const chapterOnly = await commit([{ kind: "chapter", book_id: bookId }], "chapter.create");
   expect(await read(chapterOnly.ids[0]!)).toEqual({
     chapter: { id: chapterOnly.ids[0], book_id: bookId, order_key: "0000003000" },
-    version: null, active_version_id: null, blocks: [], scenes: [],
+    version: null, active_version_id: null, blocks: [], scenes: [], sync: { state: "draft_only", same: false },
   });
 
   const empty = await create("");
