@@ -61,6 +61,8 @@ function MountedShell({ tree }: { tree: SeriesTree }) {
   const pendingRestores = useRef(new Map<string, RestoreAttempt>());
   const [syncRefreshToken, setSyncRefreshToken] = useState(0);
   const [pullBackMetadataToken,setPullBackMetadataToken]=useState(0);
+  const [pullBackMetadataToolbarOrigin,setPullBackMetadataToolbarOrigin]=useState(false);
+  const toolbarOrigin = useRef<string|null>(null);
   const mounted = useRef(false);
   useLayoutEffect(() => {
     mounted.current = true;
@@ -73,7 +75,7 @@ function MountedShell({ tree }: { tree: SeriesTree }) {
   useLayoutEffect(() => {
     const port = binderPort.current;
     if (!port) return;
-    const unsubscribe = port.subscribe(toolbarWake);
+    const unsubscribe = port.subscribe(() => { if (!port.isBusy()) toolbarOrigin.current=null; toolbarWake(); });
     toolbarWake();
     return unsubscribe;
   }, [toolbarWake]);
@@ -169,12 +171,16 @@ function MountedShell({ tree }: { tree: SeriesTree }) {
         openChapterIdRef.current !== request.chapterId || live?.chapterId !== request.chapterId ||
         live.view.isDestroyed || !live.view.dom.isConnected || live.composing || live.view.composing ||
         pendingRestores.current.has(request.chapterId) || !bookAvailable(request.bookId)) return false;
-    return port.start(request, () => {
+    const priorOrigin = toolbarOrigin.current;
+    toolbarOrigin.current=request.chapterId;
+    const accepted = port.start(request, () => {
       if (!mounted.current || binderPort.current !== port || sessionRef.current || lockedRef.current ||
           editorRef.current !== live || openChapterIdRef.current !== request.chapterId ||
           pendingRestores.current.has(request.chapterId) || !bookAvailable(request.bookId)) return false;
       return acquireHold();
     }, finishHold);
+    if (!accepted) toolbarOrigin.current=priorOrigin;
+    return accepted;
   };
   const compareEditorAvailable = editor !== null && editor.chapterId === openChapterId
     && !editor.view.isDestroyed && editor.view.dom.isConnected && !locked && !editor.composing && !session;
@@ -196,6 +202,7 @@ function MountedShell({ tree }: { tree: SeriesTree }) {
   const onChapterPullBackLanded = useCallback((chapterId: string) => {
     if (mounted.current && openChapterIdRef.current === chapterId) {
       setSyncRefreshToken((token) => token + 1);
+      setPullBackMetadataToolbarOrigin(toolbarOrigin.current===chapterId);
       setPullBackMetadataToken(token=>token+1);
     }
   }, []);
@@ -292,7 +299,7 @@ function MountedShell({ tree }: { tree: SeriesTree }) {
             toolbarPullBackAvailable={binderPort.current !== null && !session} toolbarPullBackBookAvailable={bookAvailable}
             toolbarPullBackBusy={binderPort.current?.isBusy()} toolbarPullBackAutomatic={binderPort.current?.isToolbarAutomatic(openChapterId)}
             toolbarPullBackRestoreBusy={pendingRestores.current.has(openChapterId)} onToolbarPullBack={startToolbarPullBack} reloadToken={reload.token} restoredVersionId={reload.version}
-            onDocumentChange={() => { documentChanges.current++; }} syncRefreshToken={syncRefreshToken} pullBackMetadataToken={pullBackMetadataToken} onLockChange={onLockChange} onWritten={onWritten}
+            onDocumentChange={() => { documentChanges.current++; }} syncRefreshToken={syncRefreshToken} pullBackMetadataToken={pullBackMetadataToken} pullBackMetadataToolbarOrigin={pullBackMetadataToolbarOrigin} onLockChange={onLockChange} onWritten={onWritten}
             onEditorReady={view => onEditorReady(openChapterId, view)} onEditorDispose={onEditorDispose} pageOwnsText={pageOwnsText} />
         </div>}
         {session && <div ref={pageHost} className="ax-compare-host ax-leaf" data-region="page"

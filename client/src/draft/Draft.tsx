@@ -35,6 +35,7 @@ type Props = {
   onDocumentChange?: () => void;
   syncRefreshToken?: number;
   pullBackMetadataToken?:number;
+  pullBackMetadataToolbarOrigin?:boolean;
   onLockChange: (locked: boolean) => void;
   onWritten: () => void;
   onEditorReady?: (view: EditorView) => void;
@@ -99,11 +100,10 @@ function hasDetail(error: ApiError, path: string, message?: string) {
 
 function textDirty(s: Ready) { return !sameContentDoc(s.doc,s.baselineDoc); }
 function dirty(s: Ready) { return !s.doc.eq(s.baselineDoc) || !sameLineage(s.lineage,s.baselineLineage); }
-// The inherited D18 read may verify an unchanged, hydrated equal-text head.
-// Locally edited pairs and revoked proofs may never adopt metadata.
-function metadataDirty(s: Ready) {
-  return dirty(s) && (textDirty(s) || s.headProofRevoked || s.lastChangeAt !== 0 || s.lastPutStartAt !== null ||
-    !s.doc.eq(s.preparedDocument) || !sameLineage(s.lineage,s.restoredLineage));
+// D25 strengthens the toolbar-origin metadata boundary to exact pairs.
+ // The existing Binder-origin D18/D19 text-clean metadata admission is retained.
+function metadataDirty(s: Ready, toolbarOrigin: boolean) {
+  return s.headProofRevoked || (toolbarOrigin ? dirty(s) : textDirty(s));
 }
 function kept(s: Ready) { return !s.headProofRevoked && s.persistedDoc !== null && s.doc.eq(s.persistedDoc) && sameLineage(s.lineage,s.confirmedLineage); }
 function due(s: Ready) { return s.headProofRevoked || !sameEditorDocument(docToEditorDocument(s.doc), s.confirmedEditorDocument) || !sameLineage(s.lineage,s.confirmedLineage); }
@@ -173,7 +173,7 @@ function fromRead(detail: EditorLineageState): Ready {
   };
 }
 
-export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefreshToken = 0, pullBackMetadataToken = syncRefreshToken, onLockChange, onWritten, onEditorReady, onEditorDispose, onDocumentChange, pageOwnsText, toolbarPullBackAvailable = false, toolbarPullBackBusy = false, toolbarPullBackAutomatic = false, toolbarPullBackBookAvailable, toolbarPullBackRestoreBusy = false, onToolbarPullBack }: Props) {
+export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefreshToken = 0, pullBackMetadataToken = syncRefreshToken, pullBackMetadataToolbarOrigin = false, onLockChange, onWritten, onEditorReady, onEditorDispose, onDocumentChange, pageOwnsText, toolbarPullBackAvailable = false, toolbarPullBackBusy = false, toolbarPullBackAutomatic = false, toolbarPullBackBookAvailable, toolbarPullBackRestoreBusy = false, onToolbarPullBack }: Props) {
   const [snapshot, setSnapshot] = useState<Snapshot>({ state: "loading" });
   const [identityFailed, setIdentityFailed] = useState(false);
   const current = useRef(snapshot);
@@ -622,11 +622,12 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
   // idle editor can adopt new metadata; no writer action waits for these reads.
   useEffect(() => {
     const token = latestBaseToken.current;
+    const toolbarOrigin = pullBackMetadataToolbarOrigin;
     if (token <= handledBaseToken.current) return;
     handledBaseToken.current = token;
     const s = current.current;
     const view = editor.current;
-    if (!mounted.current || !view || s.state !== "ready" || metadataDirty(s) || s.toolbarHold || s.phase !== null ||
+    if (!mounted.current || !view || s.state !== "ready" || metadataDirty(s,toolbarOrigin) || s.toolbarHold || s.phase !== null ||
         s.stopped || s.capturing || s.autosaveInFlight || ordinary.current.active !== 0) return;
     const doc = view.state.doc;
     const raw = s.persistedDoc && sameContentDoc(s.doc, s.persistedDoc) && s.persistedRaw !== null ? s.persistedRaw : s.baselineRaw;
@@ -637,7 +638,7 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
       return mounted.current && generation.current === number && editor.current === view &&
         view.state.doc === doc && baseGeneration.current === checkGeneration &&
         latestBaseToken.current === token && ordinary.current === activity && activity.active === 0 &&
-        live.state === "ready" && live.doc === original && !metadataDirty(live) && live.phase === null &&
+        live.state === "ready" && live.doc === original && !metadataDirty(live,toolbarOrigin) && live.phase === null &&
         !live.stopped && !live.toolbarHold && !live.capturing && !live.autosaveInFlight &&
         (live.persistedDoc && sameContentDoc(live.doc, live.persistedDoc) && live.persistedRaw !== null ? live.persistedRaw : live.baselineRaw) === raw;
     };
@@ -648,7 +649,7 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
         if (!currentAttempt() || detail.version === null || detail.version.content !== raw ||
             (detail.draft !== null && detail.draft.content !== raw)) return;
         const live = current.current;
-        if (live.state !== "ready" || (dirty(live) && detail.draft === null) || (detail.draft !== null && (detail.editor_document === null || !sameEditorDocument(detail.editor_document, live.confirmedEditorDocument) ||
+        if (live.state !== "ready" || (detail.draft !== null && (detail.editor_document === null || !sameEditorDocument(detail.editor_document, live.confirmedEditorDocument) ||
             !sameLineage(detail.paragraph_lineage,live.confirmedLineage)))) return;
         const next = { ...live, loadedVersionId: detail.version.id, activeVersionId: detail.active_version_id,
           headRevision: detail.draft?.revision ?? 0, baselineRaw: raw,
@@ -660,7 +661,7 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
       } catch { /* Background verification leaves the previous guards intact. */ }
     }
     void verifyBase();
-  }, [chapterId, pullBackMetadataToken]);
+  }, [chapterId, pullBackMetadataToken, pullBackMetadataToolbarOrigin]);
 
   // A stopped ordinary autosave dismisses an idle capture form.
   useLayoutEffect(() => {

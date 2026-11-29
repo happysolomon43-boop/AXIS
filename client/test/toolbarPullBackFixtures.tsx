@@ -7,7 +7,8 @@ import {editorWorkingState,workingPath} from "./writeFixtures";
 import {mockApi,revisionFixture} from "./helpers";
 import {reply} from "./d06.fixtures";
 
-export const observed=vi.hoisted(()=>({view:null as EditorView|null,ready:0}));
+const observed=vi.hoisted(()=>({view:null as EditorView|null,ready:0}));
+export {observed};
 vi.mock("../src/editor/Editor",async(importOriginal)=>{
   const {Editor}=await importOriginal<typeof import("../src/editor/Editor")>();
   return {Editor:(props:Parameters<typeof Editor>[0])=><Editor {...props} onReady={view=>{observed.view=view;observed.ready++;props.onReady?.(view);}}/>};
