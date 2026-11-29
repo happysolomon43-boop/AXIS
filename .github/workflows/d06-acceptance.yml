@@ -178,3 +178,15 @@ jobs:
           name: d19-browser-evidence
           path: ${{ runner.temp }}/axis-d19-browser
           if-no-files-found: ignore
+
+      - name: D25 toolbar physical browser acceptance and actual endpoint response-loss probe
+        env:
+          AXIS_BROWSER_MODULE: ${{ runner.temp }}/axis-browser/node_modules/playwright/index.mjs
+        run: node .github/scripts/d25-browser.mjs
+      - name: Retain D25 physical browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: d25-browser-evidence
+          path: ${{ runner.temp }}/axis-d25-browser
+          if-no-files-found: ignore
