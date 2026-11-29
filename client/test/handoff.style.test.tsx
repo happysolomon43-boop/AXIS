@@ -138,7 +138,7 @@ test("AXB-0089 AC4 stylesheet inventory, exact chip rule, import order, contrast
   const declarations=css.match(/\.ax-binder__sync\s*\{([^}]+)\}/)![1].split(";").map(s=>s.trim()).filter(Boolean);
   expect(declarations).toEqual(["box-sizing: border-box","max-inline-size: 100%","block-size: auto","min-block-size: 20px","white-space: normal","overflow-wrap: anywhere","text-align: start","color: var(--ax-color-text-secondary)"]);
   const imports=[...draftSource.matchAll(/import\s+["']([^"']+\.css)["']/g)].map(m=>m[1]);
-  expect(imports.slice(-3)).toEqual(["../styles/binder-sync.css","../styles/draft-snapshot.css","../styles/draft-identity.css"]);
+  expect(imports.slice(-4)).toEqual(["../styles/binder-sync.css","../styles/draft-snapshot.css","../styles/draft-identity.css","../styles/draft-pullback.css"]);
   expect(Object.keys(import.meta.glob("../src/**/*.css")).sort()).toEqual(STYLESHEETS);
   for(const [ink,shellColor,raised,tint,floors] of [
     ["#4A4D52","#ECEBE6","#FCFCFA","#DCE7F2",[7,8,6]],
