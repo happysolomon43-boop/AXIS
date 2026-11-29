@@ -5,7 +5,7 @@ import type {EditorView} from "prosemirror-view";
 import {Shell} from "../src/shell/Shell";
 import {A,V,V2,tree,list,landed,listPath,chapterPath,pullPath,meta,detail,nextDetail,head,nextHead,revised,row,part} from "./d18Fixtures";
 import {reply} from "./d06.fixtures";
-import {mockApi} from "./helpers";
+import {mockBinderApi as mockApi} from "./helpers";
 const watch=vi.hoisted(()=>({view:null as EditorView|null,notice:vi.fn(),opened:vi.fn()}));
 vi.mock("../src/editor/Editor",async original=>{const {Editor}=await original<typeof import("../src/editor/Editor")>();return {Editor:(props:Parameters<typeof Editor>[0])=><Editor {...props} onReady={v=>{watch.view=v;props.onReady?.(v);}}/>};});
 vi.mock("../src/binder/Binder",async original=>{const {Binder}=await original<typeof import("../src/binder/Binder")>();return {Binder:(props:Parameters<typeof Binder>[0])=><Binder {...props} onChapterPullBackLanded={id=>{watch.notice(id);props.onChapterPullBackLanded?.(id);}} onOpenChapter={id=>{watch.opened(id);props.onOpenChapter?.(id);}}/>};});
