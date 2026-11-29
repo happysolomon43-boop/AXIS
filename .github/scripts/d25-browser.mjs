@@ -10,6 +10,10 @@ const output = join(process.env.RUNNER_TEMP, "axis-d25-browser");
 await mkdir(output,{recursive:true});
 const part=(page,name)=>page.locator('[data-part="'+name+'"]');
 const style=(locator,key)=>locator.evaluate((e,k)=>getComputedStyle(e).getPropertyValue(k),key);
+async function keyboardFocus(page,locator){
+  await locator.focus();await page.keyboard.press("Tab");await page.keyboard.press("Shift+Tab");
+  assert.equal(await locator.evaluate(e=>document.activeElement===e&&e.matches(":focus-visible")),true);
+}
 const themes=["light","dark","sepia"],profiles=["literary","modern","warm"],widths=[1360,1024,768,320];
 const ratios=[];
 function channels(color){
@@ -99,7 +103,7 @@ async function visual(browser,touch){
     for(const c of cases){
       await configure(page,c);const g=await geometry(page,action,c,touch,true),prev=rest.get(label(c));
       assert.ok(Math.abs(g.w-prev.w)<1&&Math.abs(g.h-prev.h)<1,JSON.stringify({c,g,prev}));
-      await action.focus();await tip.waitFor({state:"visible"});
+      await keyboardFocus(page,action);await tip.waitFor({state:"visible"});
       assert.equal(await action.getAttribute("aria-describedby"),await tip.getAttribute("id"));
       assert.equal(await style(action,"outline-width"),"2px");assert.equal(await style(action,"outline-offset"),"2px");
       floor(label(c)+" focus",await style(action,"outline-color"),await style(page.locator("body"),"background-color"),3);
@@ -142,7 +146,7 @@ async function settlement(browser,kind,touch){
       assert.equal(await check.evaluate(e=>e.previousElementSibling?.getAttribute("role")),"status");
       assert.equal(await check.evaluate(e=>e.parentElement.lastElementChild===e),true);
       for(const c of cases){await configure(page,c);const door=part(page,"binder-door");if(await door.getAttribute("aria-pressed")==="false")await door.click();assert.equal(await check.isVisible(),true);assert.equal(await style(check,"position"),"sticky");assert.equal(await style(check,"inset-block-end"),"0px");assert.equal(await style(check,"block-size"),touch?"44px":"32px");assert.equal(await style(part(page,"pull-back-failure"),"inset-block-end"),touch?"44px":"32px");floor(label(c)+" retry",await style(check,"color"),await style(check,"background-color"),7);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);}
-      await configure(page,cases[0]);await check.focus();assert.equal(await style(check,"outline-offset"),"-2px");
+      await configure(page,cases[0]);await keyboardFocus(page,check);assert.equal(await style(check,"outline-offset"),"-2px");
       await page.screenshot({path:join(output,"collapsed-unconfirmed.png")});
       await page.keyboard.press("Enter");await check.waitFor({state:"detached"});
       await action.waitFor({state:"detached"});await unchanged(f,true);
