@@ -1,6 +1,11 @@
-import type { Node } from "prosemirror-model";
+import { Fragment, Slice, type Node } from "prosemirror-model";
+import { AllSelection, NodeSelection, Selection, TextSelection, type EditorState } from "prosemirror-state";
+import { closeHistory } from "prosemirror-history";
+import { ParagraphAllocationError, type createParagraphIdentity } from "./paragraphIdentity";
 import type { LineageChange } from "./paragraphLineage";
-import { ParagraphLineageStep } from "./paragraphLineage";
+import { ParagraphLineageStep, canonicalLineage, checkParagraphLineage, lineageChanges, lineageMap, normalizeLineage, paragraphIds, sameLineage, sameRecord, lineageKey } from "./paragraphLineage";
+
+import { docToEditorDocument } from "./model";
 
 export const CUT_MIME = "application/x-axis-draft-cut";
 const prefix = "axis-cut-v1:";
@@ -76,4 +81,120 @@ export function createDraftClipboardAuthority(options?: {newUuid?: () => string}
   function consume(ticket: string): void { if (episode?.ticket === ticket) episode = null; }
   function destroy(): void { invalidate(); destroyed = true; issued.clear(); }
   return {reserveTicket, publish, inspect, consume, invalidate, destroy};
+}
+
+type Identity = ReturnType<typeof createParagraphIdentity>;
+type Child = { node: Node; start: number; end: number };
+function children(doc: Node): Child[] {
+  const result: Child[] = [];
+  doc.forEach((node,start)=>result.push({node,start,end:start+node.nodeSize}));
+  return result;
+}
+export type CutPlan = Readonly<{from:number;to:number;nodes:readonly Node[];plain:string;all:boolean}>;
+export function planParagraphCut(state: EditorState): CutPlan | null {
+  const {selection,doc}=state;
+  if(selection.empty || selection.ranges.length!==1)return null;
+  const list=children(doc);
+  let first=-1,last=-1;
+  if(selection instanceof AllSelection){first=0;last=list.length-1;}
+  else if(selection instanceof NodeSelection){
+    first=list.findIndex(c=>c.start===selection.from&&c.end===selection.to);
+    last=first;
+  }else if(selection instanceof TextSelection){
+    first=list.findIndex(c=>c.node.type.name==="paragraph"&&c.start+1===selection.from);
+    if(first<0)return null;
+    last=list.findIndex((c,i)=>i>=first&&c.node.type.name==="paragraph"&&c.end-1===selection.to);
+    if(last<0){
+      const next=list.findIndex((c,i)=>i>first&&c.node.type.name==="paragraph"&&c.start+1===selection.to);
+      if(next>=0)last=next-1;
+    }
+  }
+  if(first<0||last<first)return null;
+  const run=list.slice(first,last+1);
+  if(run.some(c=>c.node.type.name!=="paragraph"))return null;
+  const nodes=run.map(c=>c.node),plain=nodes.map(n=>n.textContent).join("\n\n");
+  return {from:run[0]!.start,to:run[run.length-1]!.end,nodes,plain,all:run.length===list.length};
+}
+export function planParagraphPaste(state:EditorState,episode:CutEpisode): {from:number;to:number}|null {
+  const {selection,doc}=state;
+  if(!(selection instanceof TextSelection)||!selection.empty||selection.ranges.length!==1)return null;
+  const at=selection.$from;
+  if(at.depth!==1||at.parent.type.name!=="paragraph")return null;
+  const start=at.before(1),end=at.after(1);
+  if(at.parentOffset!==0&&at.parentOffset!==at.parent.content.size)return null;
+  if(doc.childCount===1&&at.parent.content.size===0&&episode.placeholderId!==null&&at.parent.attrs.block_uid===episode.placeholderId)
+    return {from:start,to:end};
+  const gap=at.parentOffset===0?start:end;
+  return {from:gap,to:gap};
+}
+function checkedPair(state:EditorState,identity:Identity): void {
+  const doc=docToEditorDocument(state.doc);
+  if(doc.length<1||doc.length>1_000_000)throw new ParagraphAllocationError();
+  const ids=new Set<string>();
+  let scalars=0;
+  for(const item of doc){
+    if(item.kind==="paragraph"){
+      if(!validId(item.paragraph_id)||ids.has(item.paragraph_id))throw new ParagraphAllocationError();
+      ids.add(item.paragraph_id);
+    }
+    for(const char of item.text){
+      const point=char.codePointAt(0)!;
+      if(++scalars>1_000_000||point===0||(point>=0xd800&&point<=0xdfff))throw new ParagraphAllocationError();
+    }
+  }
+  const lineage=identity.lineage(state);
+  if(lineage.length&&!checkParagraphLineage(lineage,doc))throw new ParagraphAllocationError();
+}
+function expectNodes(doc:Node,expected:readonly Node[]):void{
+  if(doc.childCount!==expected.length||expected.some((n,i)=>!n.eq(doc.child(i))))throw new ParagraphAllocationError();
+}
+function closeAfter(state:EditorState):EditorState{
+  return state.apply(closeHistory(state.tr).setMeta("addToHistory",false));
+}
+export function prepareParagraphCut(state:EditorState,identity:Identity,plan:CutPlan){
+  if(!boundedPlain(plan.plain))throw new ParagraphAllocationError();
+  const expected=children(state.doc).filter(c=>c.start<plan.from||c.end>plan.to).map(c=>c.node);
+  const replacement=plan.all?Fragment.from(state.schema.nodes.paragraph.create()):Fragment.empty;
+  const tr=closeHistory(state.tr.replace(plan.from,plan.to,new Slice(replacement,0,0)));
+  tr.setSelection(Selection.near(tr.doc.resolve(Math.min(plan.from,tr.doc.content.size)))).scrollIntoView();
+  const before=lineageMap(identity.lineage(state));
+  const applied=identity.prepareClipboard(state,tr,[]);
+  const result=applied.state;
+  checkedPair(result,identity);
+  let placeholderId:string|null=null;
+  if(plan.all){
+    const placeholder=result.doc.firstChild;
+    if(result.doc.childCount!==1||!placeholder||placeholder.type.name!=="paragraph"||placeholder.content.size!==0||
+      paragraphIds(state.doc).has(placeholder.attrs.block_uid))throw new ParagraphAllocationError();
+    placeholderId=placeholder.attrs.block_uid;
+  }else expectNodes(result.doc,expected);
+  const after=lineageMap(identity.lineage(result));
+  if(!sameLineage(canonicalLineage(normalizeLineage(before,paragraphIds(result.doc))),identity.lineage(result)))throw new ParagraphAllocationError();
+  return {state:closeAfter(result),placeholderId,lineageDelta:lineageChanges(before,after)};
+}
+export function prepareParagraphMove(state:EditorState,identity:Identity,episode:CutEpisode,plan:{from:number;to:number}){
+  const beforeIds=paragraphIds(state.doc);
+  if(episode.ids.some(id=>beforeIds.has(id)))throw new ParagraphAllocationError();
+  const list=children(state.doc),expected=[
+    ...list.filter(c=>c.end<=plan.from).map(c=>c.node),
+    ...episode.nodes,
+    ...list.filter(c=>c.start>=plan.to).map(c=>c.node),
+  ];
+  const fragment=Fragment.fromArray([...episode.nodes]);
+  const tr=closeHistory(state.tr.replace(plan.from,plan.to,new Slice(fragment,0,0)));
+  tr.setSelection(TextSelection.create(tr.doc,plan.from+fragment.size-1)).scrollIntoView();
+  const working=new Map(lineageMap(identity.lineage(state))),live=paragraphIds(tr.doc);
+  for(const change of episode.lineageDelta){
+    const key=lineageKey(change.kind,change.key_id);
+    if(!sameRecord(working.get(key)??null,change.after))continue;
+    if(change.before===null)working.delete(key);
+    else if(live.has(change.before.new_id)&&(change.before.kind==="split"||!live.has(change.before.old_id)))working.set(key,change.before);
+  }
+  const expectedLineage=canonicalLineage(normalizeLineage(working,live));
+  if(expectedLineage.length>1_000_000)throw new ParagraphAllocationError();
+  const result=identity.prepareClipboard(state,tr,episode.lineageDelta).state;
+  checkedPair(result,identity);
+  expectNodes(result.doc,expected);
+  if(!sameLineage(identity.lineage(result),expectedLineage))throw new ParagraphAllocationError();
+  return closeAfter(result);
 }

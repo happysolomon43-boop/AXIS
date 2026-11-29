@@ -2,7 +2,7 @@ import { Fragment, type Node } from "prosemirror-model";
 import { Plugin, type EditorState, type Transaction } from "prosemirror-state";
 import { ReplaceStep } from "prosemirror-transform";
 import type { ParagraphLineageRecord } from "../api/types";
-import { ParagraphLineageStep, canonicalLineage, lineageChanges, lineageKey, lineageMap, normalizeLineage, paragraphIds, reduceLineage, type LineageMap } from "./paragraphLineage";
+import { ParagraphLineageStep, canonicalLineage, lineageChanges, lineageKey, lineageMap, normalizeLineage, paragraphIds, reduceLineage, sameRecord, type LineageChange, type LineageMap } from "./paragraphLineage";
 import { canonicalParagraphUid } from "./model";
 
 export type DraftIdentityOptions = { mode: "draft"; allocateUuid: () => string; restoredParagraphIds: readonly (string | null)[]; restoredLineage?:readonly ParagraphLineageRecord[]; isHistoryReplay?:(tr:Transaction)=>boolean };
@@ -58,12 +58,13 @@ function mapStart(pos:number,event:Event,transactions:readonly Transaction[],rep
   return repair.mapping.map(pos,1);
 }
 
-export function createParagraphIdentity(options?: DraftIdentityOptions): { initialize(doc: Node): Node; plugin: Plugin<LineageMap>; lineage(state:EditorState):ParagraphLineageRecord[] } {
+export function createParagraphIdentity(options?: DraftIdentityOptions): { initialize(doc: Node): Node; plugin: Plugin<LineageMap>; lineage(state:EditorState):ParagraphLineageRecord[]; prepareClipboard(state:EditorState,tr:Transaction,delta:readonly LineageChange[]):ReturnType<EditorState["applyTransaction"]> } {
   const stored = new Set<string>(), issued = new Set<string>();
   const restoredIds = new Set(options?.restoredParagraphIds ?? []);
   const reservedIds = new Set((options?.restoredLineage??[]).flatMap(r=>[r.old_id,r.new_id]));
   let counter = 0, initialized = false;
-  function allocate(count: number, admit=true): string[] {
+  const clipboard = new WeakMap<Transaction,{state:EditorState;delta:readonly LineageChange[]}>();
+  function allocate(count: number): string[] {
     if (options) {
       const fresh = new Set<string>();
       for (let i=0; i<count; i++) {
@@ -73,8 +74,8 @@ export function createParagraphIdentity(options?: DraftIdentityOptions): { initi
         const uid = "dp_" + value;
         if (stored.has(uid) || issued.has(uid) || fresh.has(uid) || restoredIds.has(uid) || reservedIds.has(uid)) throw new ParagraphAllocationError();
         fresh.add(uid);
+        issued.add(uid);
       }
-      if(admit)for (const uid of fresh) issued.add(uid);
       return [...fresh];
     }
     if (count > Number.MAX_SAFE_INTEGER - counter) throw new Error("Paragraph identity exhausted");
@@ -114,6 +115,8 @@ export function createParagraphIdentity(options?: DraftIdentityOptions): { initi
       if (!transactions.some(t => t.docChanged && !t.getMeta(repairMeta))) return null;
       const origin=transactions[0]!;
       const replay=options?.isHistoryReplay?.(origin)??false;
+      const authorized=clipboard.get(origin);
+      if(authorized && (authorized.state!==oldState || replay))throw new ParagraphAllocationError();
       const candidates = new Map<string, number[]>(), repair = new Set<number>(), oldStarts = new Map<string, number>();
       oldState.doc.forEach((node, pos) => {
         if (node.type.name === "paragraph") oldStarts.set(node.attrs.block_uid, pos);
@@ -133,7 +136,7 @@ export function createParagraphIdentity(options?: DraftIdentityOptions): { initi
         for (const pos of positions) if (pos !== keep) repair.add(pos);
       }
       if (repair.size === 0 && !options) return null;
-      const ids = allocate(repair.size, !options), tr = newState.tr;
+      const ids = allocate(repair.size), tr = newState.tr;
       let i = 0;
       newState.doc.forEach((node, pos) => {
         if (repair.has(pos)) tr.setNodeMarkup(pos, undefined, { ...node.attrs, block_uid: ids[i++] });
@@ -144,7 +147,15 @@ export function createParagraphIdentity(options?: DraftIdentityOptions): { initi
         const current=plugin.getState(newState)!;
         const live=paragraphIds(tr.doc);
         const working=new Map(current);
-        if(!replay){
+        if(authorized){
+          for(const change of authorized.delta){
+            const key=lineageKey(change.kind,change.key_id);
+            if(!sameRecord(working.get(key)??null,change.after))continue;
+            const prior=change.before;
+            if(prior===null)working.delete(key);
+            else if(live.has(prior.new_id) && (prior.kind==="split" || !live.has(prior.old_id)))working.set(key,prior);
+          }
+        }else if(!replay){
           const fresh=new Set(ids);
           const starts=new Map<number,string>();
           tr.doc.forEach((node,pos)=>{if(node.type.name==="paragraph")starts.set(pos,node.attrs.block_uid);});
@@ -176,5 +187,12 @@ export function createParagraphIdentity(options?: DraftIdentityOptions): { initi
       return tr;
     },
   });
-  return { initialize, plugin, lineage:state=>options?canonicalLineage(plugin.getState(state)!):[] };
+  return { initialize, plugin, lineage:state=>options?canonicalLineage(plugin.getState(state)!):[],
+    prepareClipboard(state,tr,delta){
+      if(!options || !tr.before.eq(state.doc) || !tr.docChanged || clipboard.has(tr))throw new ParagraphAllocationError();
+      clipboard.set(tr,{state,delta});
+      try{return state.applyTransaction(tr);}
+      finally{clipboard.delete(tr);}
+    },
+  };
 }
