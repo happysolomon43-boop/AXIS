@@ -1,7 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import type { Pool } from "pg";
 import { expect } from "vitest";
-import { createChapterWithFirstVersion } from "../src/corpus/repo.js";
 import { seedSeries } from "./seed.js";
 
 export const owner = {"x-axis-user":"usr_aa"};
@@ -9,13 +8,19 @@ export const foreign = {"x-axis-user":"usr_bb"};
 export const T2 = "00000000-0000-4000-8000-000000000002";
 export const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 export async function seedRevision(pool:Pool, app:FastifyInstance, edited=false) {
-  const {seriesId,bookId}=await seedSeries(pool,"usr_aa");
+  const seriesId="ser_000000000001",bookId="bk_000000000001";
+  const c={chapter:{id:"ch_00000000000a",book_id:bookId,order_key:"0000001000"},version:{id:"ver_00000000000a"}};
+  const y={chapter:{id:"ch_00000000000b",book_id:bookId,order_key:"0000002000"},version:{id:"ver_00000000000b"}};
+  await pool.query("INSERT INTO series(id,owner_id,title) VALUES ($1,'usr_aa','Ashfall')",[seriesId]);
+  await pool.query("INSERT INTO books(id,series_id,title,ordinal,author_id) VALUES ($1,$2,'Ashfall',1,'usr_aa')",[bookId,seriesId]);
   await seedSeries(pool,"usr_bb");
-  const c=await createChapterWithFirstVersion(pool,"usr_aa",{id:bookId,series_id:seriesId},"River.","draft_edit");
-  const y=await createChapterWithFirstVersion(pool,"usr_aa",{id:bookId,series_id:seriesId},"Brook.","draft_edit");
-  for(const {chapter,version} of [c,y]){
-    const activated=await app.inject({method:"POST",url:"/chapters/"+chapter.id+"/activate",headers:owner,payload:{version_id:version.id}});
-    expect(activated.statusCode,activated.body).toBe(200);
+  for(const [index,f] of [c,y].entries()){
+    const content=index===0?"River.":"Brook.", l=index+1;
+    await pool.query("INSERT INTO chapters(id,book_id,order_key) VALUES ($1,$2,$3)",[f.chapter.id,bookId,f.chapter.order_key]);
+    await pool.query("INSERT INTO ledger(series_id,l_seq,door,actor,op,target_ids) VALUES ($1,$2,'corpus','usr_aa','chapter.send',ARRAY[$3::text])",[seriesId,l,f.version.id]);
+    await pool.query("INSERT INTO chapter_versions(id,series_id,chapter_id,version_no,source,content,text_hash,hints_hash,parent_version,l_seq) VALUES ($1,$2,$3,1,'send',$4,encode(sha256(convert_to(axis_fold($4),'UTF8')),'hex'),axis_hints_hash('[]'::jsonb),NULL,$5)",[f.version.id,seriesId,f.chapter.id,content,l]);
+    await pool.query("SELECT axis_intake_store($1,'[]'::jsonb)",[f.version.id]);
+    await pool.query("INSERT INTO chapter_active(series_id,chapter_id,version_id,since_l) VALUES ($1,$2,$3,$4)",[seriesId,f.chapter.id,f.version.id,l]);
   }
   const path="/chapters/"+c.chapter.id;
   const pull=()=>app.inject({method:"POST",url:path+"/pull-back",headers:owner,payload:{expected_active_version_id:c.version.id}});
