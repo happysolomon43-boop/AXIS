@@ -22,7 +22,7 @@ test("equal visible text but reordered IDs keeps the exact pair pending",async()
     await advance(2000);
     expect(ui.calls.map(c=>c.method)).toEqual(["GET","PUT"]);
     expect(ui.calls[1].body).toEqual({content:raw(same),base_version:V,base_revision:1,editor_document:moved,paragraph_lineage:[]});
-    expect(ui.root).toHaveAttribute("data-autosave","idle");
+    expect(ui.root).toHaveAttribute("data-autosave","saved");
   }finally{ui.unmount();restoreClock();}
 });
 test("cut in flight confirms only the frozen pair; subsequent paste persists exact lineage",async()=>{
@@ -41,7 +41,7 @@ test("cut in flight confirms only the frozen pair; subsequent paste persists exa
     expect(v.state.doc).toBe(doc);expect(v.state.selection.eq(selection)).toBe(true);
     await advance(5000);
     expect(ui.calls[2].body).toEqual({content:raw(D2),base_version:V,base_revision:2,editor_document:D2,paragraph_lineage:L0});
-    expect(ui.ready).toHaveBeenCalledTimes(1);expect(ui.root).toHaveAttribute("data-autosave","idle");
+    expect(ui.ready).toHaveBeenCalledTimes(1);expect(ui.root).toHaveAttribute("data-autosave","saved");
     expect(ui.calls.map(c=>c.method)).toEqual(["GET","PUT","PUT"]);
   }finally{ui.unmount();restoreClock();}
 });
@@ -51,7 +51,7 @@ test.each([true,false])("409 settlement requires exact document and lineage (%s)
   try{
     await ui.loaded();fakeClock();const v=ui.view();moveRun(v);const doc=v.state.doc,sel=v.state.selection;
     await advance(2000);
-    expect(ui.root).toHaveAttribute("data-autosave",matches?"idle":"stopped");
+    expect(ui.root).toHaveAttribute("data-autosave",matches?"saved":"stopped");
     expect(v.state.doc).toBe(doc);expect(v.state.selection.eq(sel)).toBe(true);expect(v.dom).toHaveFocus();
     expect(readLineage(v)).toEqual(L0);expect(ui.ready).toHaveBeenCalledTimes(1);
     expect(ui.calls.map(c=>c.method)).toEqual(["GET","PUT","GET"]);
@@ -70,7 +70,7 @@ test("all-cut placeholder with equal raw returns to the confirmed pair without P
     expect(ui.root).toHaveAttribute("data-autosave","pending");
     expect(data.getData("text/plain")).toBe("");
     select(v,1);gesture(v,"paste",data);
-    expect(docToEditorDocument(v.state.doc)).toEqual(empty);expect(ui.root).toHaveAttribute("data-autosave","idle");
+    expect(docToEditorDocument(v.state.doc)).toEqual(empty);expect(ui.root).toHaveAttribute("data-autosave","saved");
     await advance(10000);expect(ui.calls).toHaveLength(1);
   }finally{ui.unmount();restoreClock();}
 });

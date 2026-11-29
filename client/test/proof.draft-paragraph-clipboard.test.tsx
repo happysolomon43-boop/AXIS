@@ -41,6 +41,6 @@ test("BC8 consumed genuine ticket, one allocator fault, explicit ordinary recove
     await advance(2000);
     expect(ui.calls.map(c=>c.method)).toEqual(["GET","PUT"]);
     expect(ui.calls[1].body).toEqual({content:raw(D2),base_version:V,base_revision:1,editor_document:D2,paragraph_lineage:L0});
-    expect(ui.root).toHaveAttribute("data-autosave","idle");expect(ui.written).not.toHaveBeenCalled();
+    expect(ui.root).toHaveAttribute("data-autosave","saved");expect(ui.written).not.toHaveBeenCalled();
   }finally{ui.unmount();restoreClock();}
 });
