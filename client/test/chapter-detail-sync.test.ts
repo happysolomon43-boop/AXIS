@@ -43,9 +43,8 @@ test.each(bad.map((value,i)=>({value,i})))("AXB-0189 AC2: rejects malformed deta
 });
 test("admission is 200 only; HTTP/network failures and encoding remain unchanged",async()=>{
   const {calls}=mockApi([
-    {method:"GET",path:chapterPath,reply:reply(good,201)},
+    {method:"GET",path:chapterPath,reply:(_call,n)=>n===0?reply(good,201):"network"},
     {method:"GET",path:"/api/chapters/a%2Fb",reply:reply({error:{code:"not_found",message:"Chapter not found",details:null}},404)},
-    {method:"GET",path:chapterPath,reply:"network"},
   ]);
   await expect(getChapter(chapterA.id)).rejects.toMatchObject({status:201,code:"unreadable"});
   await expect(getChapter("a/b")).rejects.toMatchObject({status:404,code:"not_found",details:null});

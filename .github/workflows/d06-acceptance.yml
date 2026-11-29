@@ -42,6 +42,12 @@ jobs:
       - name: Client typecheck
         working-directory: client
         run: npm run typecheck
+      - name: D25 chapter-detail client acceptance
+        working-directory: client
+        run: npm test -- chapter-detail-sync.test.ts chapter-api.test.ts
+      - name: D25 chapter-detail server acceptance
+        working-directory: server
+        run: npm test -- chapter-detail-sync.api.test.ts chapter_read.test.ts chapter-sync.api.test.ts pullback.api.test.ts revision-chapter-list.api.test.ts end-revision.api.test.ts draft-paragraph-lineage.api.test.ts draft-editor-document.api.test.ts
       - name: D24 six targeted suites
         working-directory: client
         run: npm test -- editor-paragraph-clipboard-authority.test.ts editor-paragraph-clipboard-move.test.ts draft-paragraph-clipboard-events.test.tsx draft-paragraph-clipboard-autosave.test.tsx proof.draft-paragraph-clipboard.test.tsx draft-clipboard-design-values.test.ts
