@@ -31,7 +31,7 @@ test("DV24-1 all 27 unrounded colour ratios meet their floors",()=>{
   }
 });
 test("DV24 clipboard core contains no new presentation",()=>{
-  const source=readFileSync(new URL("../src/editor/paragraphClipboard.ts",import.meta.url),"utf8");
+  const source=readFileSync("src/editor/paragraphClipboard.ts","utf8");
   const stripped=source.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g,comment=>comment.replace(/[^\n]/g," "));
   const patterns=[/import\s+(?:[^;]*?from\s+)?['"][^'"]+\.css['"]/,/\bclassName\b/,/\bclassList\b/,/\.style\b/,/\bsetAttribute\s*\(/,/\bdataset\b/,/\baria-[a-z]/,/\brole\s*[=:]/,/\bcopy\s*[\[.]/,/\.animate\s*\(/,/keyframes/,/\btransition\b/,/scroll-?behavior/];
   for(const pattern of patterns){
