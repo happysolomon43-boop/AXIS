@@ -151,3 +151,32 @@ test.each(["versions","send","snapshots","restore","keep-mine"] as const)("D22 h
   expect(stale.statusCode).toBe(409);expect(stale.json().error.details.reason).toBe("version");
   expect(await state(pool)).toEqual(after);
 });
+
+test("D24 BC7 moved pair persists through existing guarded API without corpus or receipt effects",async()=>{
+  const chapter=(await pool.query("SELECT c.book_id,b.series_id FROM chapters c JOIN books b ON b.id=c.book_id WHERE c.id=$1",[id])).rows[0];
+  const created=await createChapterWithFirstVersion(pool,"usr_aa",{id:chapter.book_id,series_id:chapter.series_id},"Alpha.\n\nRiver.\n\nMere.\n\nBrook.","draft_edit");
+  id=created.chapter.id;base=created.version.id;
+  const rows=(await pool.query("SELECT block_uid,text FROM blocks WHERE version_id=$1 ORDER BY ordinal",[base])).rows;
+  const [X,O,U]=[rows[0].block_uid,rows[1].block_uid,rows[3].block_uid];
+  const S="dp_00000000-0000-4000-8000-000000000004",J="dp_00000000-0000-4000-8000-000000000005";
+  const p=(text:string,paragraph_id:string)=>({kind:"paragraph",text,paragraph_id});
+  const document=[p("Alpha.",X),p("Brook.",U),p("River.",O),p("Mere.",P)];
+  const lineage=[{kind:"merge",old_id:J,new_id:O},{kind:"split",old_id:S,new_id:P}];
+  const content="Alpha.\n\nBrook.\n\nRiver.\n\nMere.";
+  const immutable=async()=>({
+    ...(await state(pool)),heads:[],
+    marks:(await pool.query("SELECT * FROM chapter_pullbacks ORDER BY chapter_id")).rows,
+    receipts:(await pool.query("SELECT * FROM chapter_write_receipts ORDER BY chapter_id,request_id")).rows,
+    captures:(await pool.query("SELECT * FROM snapshot_capture_requests ORDER BY chapter_id,request_id")).rows,
+  });
+  const before=await immutable();
+  const payload={content,base_version:base,base_revision:0,editor_document:document,paragraph_lineage:lineage};
+  const result=await put(payload);
+  expect(result.statusCode,result.body).toBe(200);expect(Object.keys(result.json()).sort()).toEqual(["base_version","chapter","revision","sync"]);
+  expect(await row()).toEqual({chapter_id:id,base_version:base,revision:1,content,editor_document:document,paragraph_lineage:lineage});
+  const selected=await get();expect(selected.statusCode,selected.body).toBe(200);
+  expect(Object.keys(selected.json()).sort()).toEqual([...keys,"editor_document","paragraph_lineage"].sort());
+  expect(selected.json()).toMatchObject({editor_document:document,paragraph_lineage:lineage,draft:{content,base_version:base,revision:1},sync:result.json().sync});
+  expect((await get(undefined,foreign)).statusCode).toBe(404);expect((await put({...payload,base_revision:1},foreign)).statusCode).toBe(404);
+  expect(await immutable()).toEqual(before);
+});

@@ -42,7 +42,7 @@ export function createDraftClipboardAuthority(options?: {newUuid?: () => string}
   let destroyed = false, epoch=0;
   function invalidate(): void { episode = null; reserved = null; epoch++; }
   function reserveTicket(): string {
-    reserved = null;
+    reserved = null;epoch++;
     if (destroyed) throw new Error("Clipboard authority unavailable");
     let value: unknown;
     try { value = (options?.newUuid ?? (() => globalThis.crypto.randomUUID()))(); }

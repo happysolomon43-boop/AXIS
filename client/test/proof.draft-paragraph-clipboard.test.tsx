@@ -1,0 +1,46 @@
+import {act} from "@testing-library/react";
+import {expect,test,vi} from "vitest";
+import {undo,undoDepth,redoDepth} from "prosemirror-history";
+import {docToEditorDocument} from "../src/editor/model";
+import {advance,fakeClock} from "./draftFixtures";
+import {ack,mount,restoreClock} from "./lineageFixtures";
+import {D1,D2,L0,O,P,T,head,raw,start,select,gesture,moveRun,readLineage} from "./clipboardFixtures";
+import {V} from "./d18Fixtures";
+test("BC8 consumed genuine ticket, one allocator fault, explicit ordinary recovery and Undo",async()=>{
+  const allocator=vi.spyOn(crypto,"randomUUID").mockReturnValueOnce(T);
+  const ui=mount({status:200,body:head()},ack(2));
+  try{
+    await ui.loaded();fakeClock();const v=ui.view(),payload=moveRun(v);
+    expect(docToEditorDocument(v.state.doc)).toEqual(D2);expect(readLineage(v)).toEqual(L0);
+    expect(ui.changed).toHaveBeenCalledTimes(2);expect(ui.root).toHaveAttribute("data-autosave","pending");
+    select(v,start(v,0));
+    const prior=v.state,history=[undoDepth(prior),redoDepth(prior)],calls=ui.calls.length,changes=ui.changed.mock.calls.length;
+    let hits=0;
+    allocator.mockImplementationOnce(()=>{hits++;throw Error("one allocator fault");});
+    gesture(v,"paste",payload);
+    expect(hits).toBe(1);expect(v.state).toBe(prior);expect(readLineage(v)).toEqual(L0);
+    expect(v.state.selection.eq(prior.selection)).toBe(true);expect([undoDepth(v.state),redoDepth(v.state)]).toEqual(history);
+    expect(ui.changed).toHaveBeenCalledTimes(changes);expect(ui.calls).toHaveLength(calls);
+    expect(ui.root).toHaveAttribute("data-autosave","pending");
+    expect(ui.part("editor-identity-failure")).toHaveTextContent("The edit could not be applied. Your draft is unchanged.");
+    let unpublished=prior;
+    expect(undo(prior,tr=>{unpublished=prior.apply(tr);})).toBe(true);
+    expect(docToEditorDocument(unpublished.doc)).toEqual(D1);expect(v.state).toBe(prior);
+    allocator.mockRestore();
+    gesture(v,"paste",payload);
+    const copied=docToEditorDocument(v.state.doc),oldIds=new Set(D2.map(n=>n.paragraph_id));
+    expect(copied.filter(n=>n.paragraph_id===O||n.paragraph_id===P)).toEqual(D2.filter(n=>n.paragraph_id===O||n.paragraph_id===P));
+    const fresh=copied.filter(n=>!oldIds.has(n.paragraph_id));
+    expect(fresh.length).toBeGreaterThan(0);
+    expect(fresh.every(n=>/^dp_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(n.paragraph_id??""))).toBe(true);
+    expect(ui.part("editor-identity-failure")).toBeNull();
+    expect(ui.changed).toHaveBeenCalledTimes(changes+1);
+    act(()=>{undo(v.state,v.dispatch);});
+    expect(docToEditorDocument(v.state.doc)).toEqual(D2);expect(readLineage(v)).toEqual(L0);
+    expect(ui.calls).toHaveLength(calls);
+    await advance(2000);
+    expect(ui.calls.map(c=>c.method)).toEqual(["GET","PUT"]);
+    expect(ui.calls[1].body).toEqual({content:raw(D2),base_version:V,base_revision:1,editor_document:D2,paragraph_lineage:L0});
+    expect(ui.root).toHaveAttribute("data-autosave","idle");expect(ui.written).not.toHaveBeenCalled();
+  }finally{ui.unmount();restoreClock();}
+});

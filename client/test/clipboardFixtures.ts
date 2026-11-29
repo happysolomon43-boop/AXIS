@@ -3,6 +3,7 @@ import {TextSelection} from "prosemirror-state";
 import type {EditorView} from "prosemirror-view";
 import type {EditorDocument,ParagraphLineageRecord} from "../src/api/types";
 import {CUT_MIME} from "../src/editor/paragraphClipboard";
+import {canonicalLineage,type LineageMap} from "../src/editor/paragraphLineage";
 import {stored} from "./lineageFixtures";
 export const O="b_000000000002",U="b_000000000003",X="b_000000000004";
 export const P="dp_00000000-0000-4000-8000-000000000001",Q="dp_00000000-0000-4000-8000-000000000002",R="dp_00000000-0000-4000-8000-000000000003";
@@ -44,4 +45,10 @@ export function cutRun(view:EditorView,data=new ClipboardDouble()){
 }
 export function moveRun(view:EditorView){
   const data=cutRun(view);select(view,end(view,1));gesture(view,"paste",data);return data;
+}
+
+export function readLineage(view:EditorView):ParagraphLineageRecord[]{
+  const maps=view.state.plugins.map(p=>p.getState(view.state)).filter(v=>v instanceof Map);
+  if(maps.length!==1)throw Error("Expected the mounted identity plugin state");
+  return canonicalLineage(maps[0] as LineageMap);
 }
