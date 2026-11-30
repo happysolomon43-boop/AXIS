@@ -29,17 +29,22 @@ function mount(read:Handler["reply"],label:Handler["reply"]=reply(removal),name:
   const edit=()=>{fireEvent.click(action());fireEvent.change(p("snapshot-name-input"),{target:{value:"Revised checkpoint"}});};
   return {...ui,...api,p,row,action,ready,open,remove,edit,notify,refresh:(token:number,key="old")=>ui.rerender(element(token,key))};
 }
-import {createHash} from "node:crypto";
-import {readFileSync} from "node:fs";
+import snapshotsCss from "../src/history/snapshots.css?raw";
+import lifecycleCss from "../src/history/snapshot-lifecycle.css?raw";
+import historyCss from "../src/history/history.css?raw";
 import {historyColors} from "./historyFixtures";
-function blob(s:string){return createHash("sha1").update("blob "+Buffer.byteLength(s)+"\0").update(s).digest("hex");}
-test("AXB-0220 AC1: pinned drawing bytes and exact append only",()=>{
-  const css=(file:string)=>readFileSync(new URL("../src/history/"+file,import.meta.url),"utf8");
-  expect(blob(css("snapshots.css"))).toBe("43f1dd63e538941e3383404a845a1e5a1774d555");
-  expect(blob(css("snapshot-lifecycle.css"))).toBe("dfdb11af3dd123dc449167576118c87a6eb4d7ed");
+type Hash = {update(value:string):Hash;digest(encoding:"hex"):string};
+async function blob(s:string){
+  const moduleName: string = "node:crypto";
+  const {createHash} = await import(/* @vite-ignore */ moduleName) as {createHash(algorithm:string):Hash};
+  return createHash("sha1").update("blob "+new TextEncoder().encode(s).length+"\0").update(s).digest("hex");
+}
+test("AXB-0220 AC1: pinned drawing bytes and exact append only",async()=>{
+  expect(await blob(snapshotsCss)).toBe("43f1dd63e538941e3383404a845a1e5a1774d555");
+  expect(await blob(lifecycleCss)).toBe("dfdb11af3dd123dc449167576118c87a6eb4d7ed");
   const suffix='\n[data-surface="history"] .ax-history__open:not([aria-expanded="true"]):is(:hover,:active) :is(.ax-history__date,.ax-history__words,.ax-history__in-book) {\n  color: var(--ax-color-text-primary);\n}\n';
-  const current=css("history.css");expect(current.endsWith(suffix)).toBe(true);
-  expect(blob(current.slice(0,-suffix.length))).toBe("1f7dcd66d9d14633a50c52f02b5736116819808b");
+  const current=historyCss;expect(current.endsWith(suffix)).toBe(true);
+  expect(await blob(current.slice(0,-suffix.length))).toBe("1f7dcd66d9d14633a50c52f02b5736116819808b");
 });
 test("AXB-0220 AC1: same native row, automatic origin, local form and pending/settled feedback",async()=>{
   const held=deferred<ReturnType<typeof reply>>();
