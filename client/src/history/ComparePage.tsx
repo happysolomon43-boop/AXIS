@@ -121,7 +121,8 @@ export function ComparePage({ chapterId, versions, a, b, timeZone, headEnabled =
     }
   }, [view, currentChange]);
 
-  useEffect(() => {
+  // Bind the single listener at the ready commit, before a newly visible region can receive a key.
+  useLayoutEffect(() => {
     if (view?.state !== "changes") return;
     function admitsTarget(target: EventTarget | null): boolean {
       if (target === document.body || target === document.documentElement) return true;
