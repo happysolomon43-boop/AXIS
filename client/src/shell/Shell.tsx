@@ -9,6 +9,8 @@ import { copy } from "../copy";
 import { Draft } from "../draft/Draft";
 import { AxisMark, BinderGlyph, ChevronGlyph } from "../glyphs";
 import { ComparePage, type CompareChoice } from "../history/ComparePage";
+import { chooseCompareHeadPair } from "../history/comparePair";
+import { versionId } from "../api/validation";
 import { History, type OnRestored, type RestoreAttempt } from "../history/History";
 import { Drawer } from "./Drawer";
 
@@ -19,6 +21,7 @@ type CompareSession = {
   versions: readonly CompareChoice[];
   a: string;
   b: string | null;
+  headEnabled: boolean;
   backLabel: string;
   scrollTop: number;
 };
@@ -121,19 +124,28 @@ function MountedShell({ tree }: { tree: SeriesTree }) {
     if (mounted.current) setEditor(null);
   }
 
-  function openCompare(chapterId: string, versions: readonly CompareChoice[], a: string, b: string | null) {
+  function openCompare(chapterId: string, versions: readonly CompareChoice[], a: string, b: string | null, headEnabled = false) {
     const live = editorRef.current;
     if (!mounted.current || openChapterIdRef.current !== chapterId || live?.chapterId !== chapterId
       || live.view.isDestroyed || !live.view.dom.isConnected || !textRegion.current?.contains(live.view.dom)
-      || sessionRef.current || lockedRef.current || live.composing || live.view.composing) return false;
+      || sessionRef.current || lockedRef.current || live.composing || live.view.composing
+      || (headEnabled && pendingRestores.current.has(chapterId))) return false;
 
-    const next = { launch: ++launch.current, chapterId, versions, a, b,
+    const next = { launch: ++launch.current, chapterId, versions, a, b, headEnabled,
       backLabel: `Back to text · Chapter ${chapterId} · block ${currentBlock(live.view)}`,
       scrollTop: textRegion.current.scrollTop };
     sessionRef.current = next;
     setSession(next);
     setHistoryOpen(false);
     return true;
+  }
+
+  function openCompareHead(chapterId: string, versions: readonly CompareChoice[], selected: string) {
+    if (openChapterIdRef.current !== chapterId || pendingRestores.current.has(chapterId) ||
+        !versionId(selected) || !versions.some(choice => choice.id === selected && choice.chapter_id === chapterId)) return false;
+    const pair = chooseCompareHeadPair(versions.map(choice => choice.id), selected);
+    if (!pair) return false;
+    return openCompare(chapterId, versions, pair.a, pair.b, true);
   }
 
   function closeCompare(focusEditor: boolean) {
@@ -316,13 +328,13 @@ function MountedShell({ tree }: { tree: SeriesTree }) {
               {session.backLabel}
             </button>
           </div>
-          <ComparePage key={session.launch} chapterId={session.chapterId} versions={session.versions} a={session.a} b={session.b} />
+          <ComparePage key={session.launch} chapterId={session.chapterId} versions={session.versions} a={session.a} b={session.b} headEnabled={session.headEnabled} />
         </div>}
       </main>
       {historyOpen && openChapterId !== null &&
         <Drawer title={copy["history.title"]} onClose={closeHistory}>
           <History key={openChapterId} seriesId={tree.series.id} chapterId={openChapterId} refreshToken={historyRefreshToken + pullBackMetadataToken} locked={locked}
-            onCompare={openCompare} compareEditorAvailable={compareEditorAvailable}
+            onCompare={openCompare} onCompareHead={openCompareHead} compareEditorAvailable={compareEditorAvailable}
             pendingRestores={pendingRestores.current} onRestoreActivityChange={toolbarWake} isLocked={() => lockedRef.current} onRestoreStart={() => startRestore(openChapterId)} />
         </Drawer>}
     </div>
