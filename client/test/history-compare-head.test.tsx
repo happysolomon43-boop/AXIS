@@ -91,3 +91,39 @@ test("AXB-0209 AC3/AC4 omitted port, nonready preview, and synchronous lock guar
   expect(button).toHaveAccessibleDescription("Comparison is unavailable right now.");
   expect(onCompareHead).not.toHaveBeenCalled();
 });
+
+test("AXB-0209 AC3 pending naming and label mutations retain the selected preview but block head launch", async () => {
+  const onCompareHead = vi.fn(() => true);
+  const seriesId = "ser_000000000001";
+  const naming = deferred<typeof failure>();
+  const namedRows = rows.map(row => row.id === v3 ? { ...row, can_name_snapshot: true, snapshot: null } : row);
+  const api = mockApi([
+    { method: "GET", path, reply: ok({ ...history, versions: namedRows }) }, routes[1],
+    { method: "POST", path: "/api/series/" + seriesId + "/named-cuts", reply: () => naming.promise },
+  ]);
+  const first = render(<History chapterId={chapter.id} seriesId={seriesId} onCompareHead={onCompareHead} compareEditorAvailable />);
+  await open(); const action = await head();
+  fireEvent.click(screen.getByRole("button", { name: "Name this version, version 3" }));
+  fireEvent.submit(document.querySelector('[data-part="snapshot-name-form"]')!);
+  expect(action).toHaveAttribute("aria-disabled", "true");
+  fireEvent.click(action);
+  expect(onCompareHead).not.toHaveBeenCalled();
+  expect(api.calls.filter(c => c.method === "POST")).toHaveLength(1);
+  first.unmount(); await act(async () => naming.resolve(failure));
+
+  const label = deferred<typeof failure>();
+  const marker = { snapshot_id: "00000000-0000-4000-8000-000000000001", state_token: "00000000-0000-4000-8000-000000000002", previous_token: null };
+  const labelRows = rows.map(row => row.id === v1 ? { ...row, snapshot_lifecycle: marker, can_name_snapshot: false } : { ...row, snapshot_lifecycle: null });
+  const api2 = mockApi([
+    { method: "GET", path, reply: ok({ ...history, versions: labelRows }) }, routes[1],
+    { method: "POST", path: chapterPath + "/versions/" + v1 + "/snapshot-label", reply: () => label.promise },
+  ]);
+  const second = render(<History chapterId={chapter.id} seriesId={seriesId} onCompareHead={onCompareHead} compareEditorAvailable />);
+  await open(); const action2 = await head();
+  fireEvent.click(document.querySelector('[data-part="snapshot-remove"]')!);
+  expect(action2).toHaveAttribute("aria-disabled", "true");
+  fireEvent.click(action2);
+  expect(onCompareHead).not.toHaveBeenCalled();
+  expect(api2.calls.filter(c => c.method === "POST")).toHaveLength(1);
+  second.unmount(); await act(async () => label.resolve(failure));
+});

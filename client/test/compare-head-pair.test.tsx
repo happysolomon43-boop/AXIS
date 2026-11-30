@@ -74,3 +74,26 @@ test("head pair waits for both sources, obsolete rejection cannot affect current
   expect(chip("B")).toHaveAttribute("data-head-revision", "2");
   expect(screen.queryByRole("alert")).toBeNull();
 });
+
+test("BC4 non-ready Swap and retry create ordered fresh attempts; same, opposite and unknown selections are inert", async () => {
+  const obsolete = deferred<ReturnType<typeof ok>>(), pending = deferred<ReturnType<typeof ok>>();
+  const { calls } = mockApi([
+    { method: "GET", path: textPath(v1), reply: (_, n) => n === 1 ? pending.promise : ok(text(v1)) },
+    { method: "GET", path: headPath, reply: (_, n) => n === 0 ? obsolete.promise : n === 1 ? { status: 500, body: null } : ok(h2) },
+  ]);
+  mount(true, true);
+  await waitFor(() => expect(calls).toHaveLength(2));
+  const a = screen.getByLabelText("Version A"), b = screen.getByLabelText("Version B");
+  fireEvent.change(a, { target: { value: v1 } });
+  expect(calls).toHaveLength(2);
+  fireEvent.click(button("Swap"));
+  await screen.findByRole("alert");
+  expect(screen.queryAllByRole("region")).toHaveLength(0);
+  expect(calls.map(c => c.path)).toEqual([textPath(v1), headPath, headPath, textPath(v1)]);
+  fireEvent.click(button("Swap"));
+  await screen.findByRole("region", { name: "Text A" });
+  expect([body("A"), body("B")]).toEqual([rawV1, "Keep my second line."]);
+  await act(async () => { obsolete.resolve(ok(working)); pending.resolve(ok(text(v1))); });
+  expect([body("A"), body("B")]).toEqual([rawV1, "Keep my second line."]);
+  expect(calls.map(c => c.path)).toEqual([textPath(v1), headPath, headPath, textPath(v1), textPath(v1), headPath]);
+});
