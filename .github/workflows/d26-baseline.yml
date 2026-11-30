@@ -11,14 +11,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 6c7be21f7931b36dd41d67a6d9e3158ad365eedf
+          ref: 783035d72df96062fb9328d18816e86120ec7cf7
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
       - name: Verify exact revision
         run: |
           git rev-parse HEAD
-          test "$(git rev-parse HEAD)" = 6c7be21f7931b36dd41d67a6d9e3158ad365eedf
+          test "$(git rev-parse HEAD)" = 783035d72df96062fb9328d18816e86120ec7cf7
           test -z "$(git status --porcelain)"
       - name: Install client from lockfile
         working-directory: client
