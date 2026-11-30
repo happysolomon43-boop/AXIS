@@ -11,14 +11,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: b661f92b83d03afcf42f5683e85a8aff58ccfcbe
+          ref: b57235e253dbb31d01240ffd1f67fdc1f8dabc87
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
       - name: Exact revision
         run: |
           git rev-parse HEAD
-          test "$(git rev-parse HEAD)" = b661f92b83d03afcf42f5683e85a8aff58ccfcbe
+          test "$(git rev-parse HEAD)" = b57235e253dbb31d01240ffd1f67fdc1f8dabc87
           test -z "$(git status --porcelain)"
       - name: Install client
         working-directory: client
