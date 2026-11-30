@@ -1,0 +1,33 @@
+name: D26 BC1 baseline
+on:
+  push:
+    branches: [d26-baseline-verification]
+permissions:
+  contents: read
+jobs:
+  baseline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: d01083c74ec4c1211bfff12d30597b196e3344a8
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Verify pristine checkout
+        run: |
+          git rev-parse HEAD
+          test "$(git rev-parse HEAD)" = d01083c74ec4c1211bfff12d30597b196e3344a8
+          test -z "$(git status --porcelain)"
+      - name: Install locked client dependencies
+        working-directory: client
+        run: npm ci --no-audit --no-fund
+      - name: BC10 list 2
+        working-directory: client
+        run: npm test -- stored-text-endpoint.test.ts compare-pair.test.ts compare-styles.test.ts compare-page.test.tsx shell-compare-page.test.tsx history-compare-entry.test.tsx proof.compare-page.test.tsx
+      - name: BC10 list 4
+        working-directory: client
+        run: npm test -- handoff.style.test.tsx
+      - name: Verify checkout unchanged
+        run: test -z "$(git status --porcelain)"
