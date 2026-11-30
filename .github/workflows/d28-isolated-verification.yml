@@ -1,0 +1,140 @@
+name: D28 isolated verification only
+on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/d28-isolated-verification.yml', '.github/scripts/d28-isolated-browser.mjs']
+permissions:
+  contents: read
+jobs:
+  targeted:
+    strategy:
+      fail-fast: false
+      matrix:
+        revision: [21ee28509aae9451b63a5d64527fa704c8ef0734, e5768afc13ce736241625e12c3e310d428501d72]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: axis
+          POSTGRES_PASSWORD: axis_test_only
+          POSTGRES_DB: axis_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U axis -d axis_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 15
+    env:
+      AXIS_TEST_DATABASE_URL: postgresql://axis:axis_test_only@localhost:5432/axis_test
+      DATABASE_URL: postgresql://axis:axis_test_only@localhost:5432/axis_test
+      VITE_AXIS_USER: usr_alice
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.revision }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Pin revision and install committed dependencies
+        run: |
+          test "$(git rev-parse HEAD)" = "${{ matrix.revision }}"
+          npm --prefix server ci --no-audit --no-fund
+          npm --prefix client ci --no-audit --no-fund
+      - name: BC7 server targeted and build
+        working-directory: server
+        run: |
+          npm run build
+          npm test -- named-cuts.schema.test.ts named-cuts.api.test.ts history-named-cuts.api.test.ts snapshot-label-lifecycles.schema.test.ts snapshot-label-lifecycle.api.test.ts snapshot-capture.api.test.ts snapshot-capture-read.api.test.ts restore-checkpoint-labels.schema.test.ts checkpoint-operations.test.ts checkpoint-label.db.test.ts restore-checkpoint-label.api.test.ts restore.api.test.ts proof.snapshot-label-rollback.test.ts proof.restore-checkpoint-rollback.test.ts
+      - name: BC7 client targeted and build
+        working-directory: client
+        run: |
+          npm run build
+          npm run typecheck
+          npm test -- named-cuts-endpoint.test.ts history.named-cuts.test.tsx snapshot-label-endpoint.test.ts history.snapshot-lifecycle.test.tsx history.restore-checkpoint.test.tsx history-compare-entry.test.tsx history-compare-head.test.tsx shell-compare-head.test.tsx proof.compare-head.test.tsx
+          npm test -- compare-head-choices.test.ts compare-source.test.ts compare-head-pair.test.tsx compare-head-surface.test.tsx history-compare-head.test.tsx shell-compare-head.test.tsx proof.compare-head.test.tsx compare-head-drawing.test.tsx compare-head-keys.test.tsx history-compare-head-drawing.test.tsx compare-page.test.tsx compare-pair.test.ts compare-styles.test.ts shell-compare-page.test.tsx proof.compare-page.test.tsx word-diff.test.ts diff-view.test.ts compare-word-marks.test.tsx compare-change-navigation.test.tsx compare-diff-drawing.test.tsx compare-diff-styles.test.ts proof.compare-word-marks.test.tsx
+      - name: New D28 targeted suites
+        if: matrix.revision == 'e5768afc13ce736241625e12c3e310d428501d72'
+        run: |
+          npm --prefix server test -- snapshot-naming-eligibility.test.ts checkpoint-renaming.api.test.ts history-checkpoint-eligibility.api.test.ts checkpoint-label-eligibility.api.test.ts proof.checkpoint-renaming.test.ts
+          npm --prefix client test -- history.checkpoint-renaming.test.tsx history.checkpoint-renaming.design.test.tsx
+      - name: Full regression at exact revision
+        run: |
+          npm --prefix server test
+          npm --prefix client test
+          git diff --exit-code
+      - name: Migration inventory and isolated rollback/reapply
+        working-directory: server
+        run: |
+          npm run migrate
+          psql "$DATABASE_URL" -Atc 'SELECT filename FROM schema_migrations ORDER BY filename'
+          test "$(psql "$DATABASE_URL" -Atc 'SELECT count(*) FROM schema_migrations')" = 19
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c 'TRUNCATE series CASCADE'
+          for f in $(find db/rollback -name '*.down.sql' | sort -r); do psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1 -f "$f"; done
+          npm run migrate
+          test "$(psql "$DATABASE_URL" -Atc 'SELECT count(*) FROM schema_migrations')" = 19
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: axis
+          POSTGRES_PASSWORD: axis_test_only
+          POSTGRES_DB: axis_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U axis -d axis_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 15
+    env:
+      AXIS_TEST_DATABASE_URL: postgresql://axis:axis_test_only@localhost:5432/axis_test
+      DATABASE_URL: postgresql://axis:axis_test_only@localhost:5432/axis_test
+      VITE_AXIS_USER: usr_alice
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: harness
+      - uses: actions/checkout@v4
+        with:
+          ref: e5768afc13ce736241625e12c3e310d428501d72
+          path: axis
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Exact candidate build and migration
+        working-directory: axis
+        run: |
+          test "$(git rev-parse HEAD)" = "e5768afc13ce736241625e12c3e310d428501d72"
+          npm --prefix client ci --no-audit --no-fund
+          npm --prefix server ci --no-audit --no-fund
+          npm --prefix client run build
+          npm --prefix server run build
+          npm --prefix server run migrate
+          test "$(psql "$DATABASE_URL" -Atc 'SELECT count(*) FROM schema_migrations')" = 19
+          cp ../harness/.github/scripts/d28-isolated-browser.mjs .github/scripts/d28-isolated-browser.mjs
+      - name: Isolated browser tooling
+        run: |
+          npm install --prefix "$RUNNER_TEMP/axis-browser" --no-audit --no-fund playwright@1.51.1
+          "$RUNNER_TEMP/axis-browser/node_modules/.bin/playwright" install --with-deps chromium
+          sudo apt-get install -y --no-install-recommends xvfb xauth
+      - name: DV28 live preview browser acceptance
+        working-directory: axis
+        env:
+          AXIS_BROWSER_MODULE: ${{ runner.temp }}/axis-browser/node_modules/playwright/index.mjs
+          AXIS_D28_EVIDENCE: ${{ runner.temp }}/axis-d28-evidence
+          AXIS_D28_REVISION: e5768afc13ce736241625e12c3e310d428501d72
+        run: |
+          mkdir -p "$AXIS_D28_EVIDENCE"
+          xvfb-run -a -s '-screen 0 3200x2100x24' node .github/scripts/d28-isolated-browser.mjs
+          git diff --exit-code
+      - name: Retain actual DV28 evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: d28-browser-evidence
+          path: ${{ runner.temp }}/axis-d28-evidence
+          if-no-files-found: error
