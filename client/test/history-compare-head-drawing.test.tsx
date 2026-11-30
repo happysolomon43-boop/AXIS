@@ -1,0 +1,68 @@
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { expect, test, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { History } from "../src/history/History";
+import { chapter, chapterPath, choices, history, ok, preview, previewPath, rows, v1 } from "./d20Fixtures";
+import { deferred, mockApi } from "./helpers";
+const path = chapterPath + "/history";
+const routes = [{ method: "GET", path, reply: ok(history) }, { method: "GET", path: previewPath(v1), reply: ok(preview(v1)) }];
+const head = () => screen.findByRole("button", { name: "Compare with Draft head" });
+const open = async () => {
+  await screen.findByRole("button", { name: /Saved/ });
+  fireEvent.click(document.querySelector('[data-version-id="' + v1 + '"] [data-part="version-open"]')!);
+};
+test.each([true, false])("AXB-0213 AC1 new quiet native action slot; ordinary port %s", async ordinary => {
+  const onCompareHead = vi.fn(() => true);
+  const { calls } = mockApi(routes);
+  render(<History chapterId={chapter.id} onCompare={ordinary ? vi.fn(() => true) : undefined} onCompareHead={onCompareHead} compareEditorAvailable />);
+  await open(); const button = await head();
+  expect(button.tagName).toBe("BUTTON"); expect(button).toHaveAttribute("type", "button");
+  expect(button).toHaveAttribute("data-part", "compare-head");
+  expect(button).toHaveClass("ax-button", "ax-button--quiet", "ax-history__compare", "ax-history__compare-head");
+  expect(button.parentElement).toHaveClass("ax-history__actions");
+  expect(button.previousElementSibling).toHaveAttribute("data-part", ordinary ? "compare" : "version-restore");
+  expect(button).not.toHaveAttribute("aria-disabled"); expect(button).not.toHaveAttribute("aria-describedby");
+  button.focus(); fireEvent.click(button);
+  expect(onCompareHead.mock.calls).toEqual([[chapter.id, choices, v1]]);
+  expect(calls.map(c => [c.method, c.path])).toEqual([["GET", path], ["GET", previewPath(v1)]]);
+});
+test("AXB-0213 AC2 independent native refusal, reason association and explicit activation", async () => {
+  const onCompareHead = vi.fn<(...args: unknown[]) => boolean>().mockReturnValueOnce(false).mockReturnValueOnce(true);
+  const ordinary = vi.fn(() => false);
+  mockApi(routes);
+  const ui = render(<History chapterId={chapter.id} onCompare={ordinary} onCompareHead={onCompareHead} compareEditorAvailable />);
+  await open(); const button = await head(), compare = screen.getByRole("button", { name: "Compare" });
+  fireEvent.click(compare); fireEvent.click(button);
+  expect(button).toHaveFocus(); expect(button).toHaveAttribute("aria-disabled", "true");
+  const reason = button.nextElementSibling!;
+  expect(reason).toHaveAttribute("data-part", "compare-head-reason");
+  expect(reason).toHaveClass("ax-history__note", "ax-history__compare-reason");
+  expect(reason).not.toHaveAttribute("role"); expect(reason).not.toHaveAttribute("aria-live");
+  expect(button).toHaveAttribute("aria-describedby", reason.id);
+  expect(reason.id).not.toBe(compare.getAttribute("aria-describedby"));
+  expect(button.previousElementSibling).toHaveAttribute("data-part", "compare-reason");
+  expect(button).toHaveAccessibleDescription("Comparison is unavailable right now.");
+  fireEvent.click(button); expect(onCompareHead).toHaveBeenCalledTimes(2);
+  ui.rerender(<History chapterId={chapter.id} onCompare={ordinary} onCompareHead={onCompareHead} compareEditorAvailable locked />);
+  fireEvent.click(button); expect(onCompareHead).toHaveBeenCalledTimes(2);
+  expect(button).toHaveAccessibleDescription("Comparison is unavailable right now.");
+});
+test("AXB-0213 AC1 absent/nonready head port draws no new nodes", async () => {
+  const held = deferred<ReturnType<typeof ok>>();
+  mockApi([routes[0], { ...routes[1], reply: () => held.promise }]);
+  const ui = render(<History chapterId={chapter.id} onCompareHead={vi.fn(() => true)} compareEditorAvailable />);
+  await open();
+  expect(ui.container.querySelector('[data-part="compare-head"], [data-part="compare-head-reason"]')).toBeNull();
+  await act(async () => held.resolve(ok(preview(v1))));
+  await head();
+  ui.rerender(<History chapterId={chapter.id} onCompare={vi.fn(() => true)} compareEditorAvailable />);
+  expect(ui.container.querySelector('[data-part="compare-head"], [data-part="compare-head-reason"]')).toBeNull();
+});
+test("DV27-5 exact scoped wrap, coarse pointer, disabled ink and system focus; unchanged legacy styles", () => {
+  const css = readFileSync("src/history/compare-head-action.css", "utf8");
+  const old = readFileSync("src/history/compare-action.css", "utf8");
+  const source = readFileSync("src/history/History.tsx", "utf8");
+  expect(source).toContain('import "./compare-action.css";\nimport "./compare-head-action.css";');
+  expect(old).toBe('.ax-history__compare { min-inline-size: 22ch; }\n.ax-history__compare[aria-disabled="true"] {\n  color: color-mix(in srgb, var(--ax-color-text-primary) 40%, transparent);\n  /* The inherited opacity would also fade the focus ring. */\n  opacity: 1;\n  cursor: default;\n}\n.ax-history__compare-reason { margin: 0; }\n\n@media (pointer: coarse) {\n  .ax-history__compare { min-block-size: var(--ax-size-hit-touch); }\n}\n');
+  for (const value of ["block-size: auto", "min-inline-size: min(22ch, 100%)", "max-inline-size: 100%", "white-space: normal", "overflow-wrap: anywhere", "min-block-size: var(--ax-size-hit-touch)", "40%, transparent", "opacity: 1", "color: GrayText", "outline: 2px solid CanvasText", "outline-offset: 2px"]) expect(css).toContain(value);
+});

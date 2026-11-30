@@ -1,0 +1,23 @@
+.ax-history__compare.ax-history__compare-head {
+  block-size: auto; min-block-size: var(--ax-size-row); min-inline-size: min(22ch, 100%);
+  max-inline-size: 100%; white-space: normal; overflow-wrap: anywhere; text-align: center;
+}
+.ax-history__compare.ax-history__compare-head[aria-disabled="true"] {
+  color: color-mix(in srgb, var(--ax-color-text-primary) 40%, transparent);
+  opacity: 1; cursor: default; background-color: transparent;
+}
+.ax-history__compare.ax-history__compare-head + [data-part="compare-head-reason"] {
+  margin: 0; color: var(--ax-color-text-primary); opacity: 1;
+  font-size: 0.8125rem; line-height: 1.125rem; font-weight: 400;
+}
+@media (pointer: coarse) {
+  .ax-history__compare.ax-history__compare-head { min-block-size: var(--ax-size-hit-touch); }
+}
+@media (forced-colors: active) {
+  .ax-history__compare.ax-history__compare-head { color: ButtonText; }
+  .ax-history__compare.ax-history__compare-head[aria-disabled="true"] { color: GrayText; }
+  .ax-history__compare.ax-history__compare-head + [data-part="compare-head-reason"] { color: CanvasText; }
+  .ax-history__compare.ax-history__compare-head:hover:not([aria-disabled="true"]):not(:focus-visible),
+  .ax-history__compare.ax-history__compare-head:active:not([aria-disabled="true"]):not(:focus-visible) { outline: 1px solid CanvasText; }
+  .ax-history__compare.ax-history__compare-head:focus-visible { outline: 2px solid CanvasText; outline-offset: 2px; }
+}
