@@ -274,6 +274,10 @@ test("AC2 declares the History rules, uses allowed tokens and passes the six con
     min-block-size: 44px;
   }
 }
+
+[data-surface="history"] .ax-history__open:not([aria-expanded="true"]):is(:hover,:active) :is(.ax-history__date,.ax-history__words,.ax-history__in-book) {
+  color: var(--ax-color-text-primary);
+}
 `;
   const literaryStack = pageCss.match(/\.ax-leaf\[data-profile="literary"\]\s*\{[^}]*--ax-page-family:\s*([^;]+);/)?.[1];
   expect(literaryStack).toBe('"Newsreader", Georgia, serif');
