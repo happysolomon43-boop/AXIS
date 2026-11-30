@@ -29,14 +29,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 3182c8a267a1ae2fee9ed66b64e5a51701944fae
+          ref: d03170e7e1293ba949c5efc00defc1f6f26a9330
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
       - name: Exact revision and isolated setup
         run: |
           git rev-parse HEAD
-          test "$(git rev-parse HEAD)" = 3182c8a267a1ae2fee9ed66b64e5a51701944fae
+          test "$(git rev-parse HEAD)" = d03170e7e1293ba949c5efc00defc1f6f26a9330
           test -z "$(git status --porcelain)"
           npm ci --prefix client --no-audit --no-fund
           npm ci --prefix server --no-audit --no-fund
@@ -145,14 +145,14 @@ jobs:
            }
            assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
            assert.equal(await bar.evaluate(e=>e.scrollWidth<=e.clientWidth+1),true);
-           if(width===320&&scale===1){
+           if(width===320){
             const sameRow=Math.abs(pr.y-nr.y)<1,positionBelow=rr.y>=Math.max(pr.bottom,nr.bottom),summaryAbove=sr.bottom<=pr.y;
             if(!sameRow||!positionBelow||!summaryAbove||(dir==="rtl"&&sameRow&&pr.x<=nr.x)){
               const failure={requirement:"DV26-7",touch,width,scale,dir,available:br.w,required:pr.w+nr.w+8,sameRow,positionBelow,summaryAbove,pr,nr,rr};
               layoutFailures.push(failure);console.error("D26 layout failure",JSON.stringify(failure));
             }
            }
-           if(width<768){assert.equal(await style(summary,"flex-basis"),"100%");assert.ok(sr.bottom<=Math.min(pr.y,nr.y)+1);}
+           if(width<768){assert.equal(await style(summary,"flex-basis"),"100%");assert.ok(sr.bottom<=Math.min(pr.y,nr.y)+1);assert.equal(await style(prev,"flex-grow"),"1");assert.equal(await style(next,"flex-grow"),"1");assert.equal(await style(position,"flex-basis"),"100%");assert.ok(Math.abs(rr.w-br.w)<1);assert.ok(rr.y>=Math.max(pr.bottom,nr.bottom));assert.ok(Math.abs(pr.w-nr.w)<1);assert.ok(Math.abs(pr.y-nr.y)<1);}
            
            const marks=compare(p).locator('[data-part="change-run"]');
            for(const mark of await marks.all()){
