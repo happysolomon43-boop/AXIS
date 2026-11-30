@@ -10,7 +10,7 @@ import { ApiError } from "../api/http";
 import { integer, object, validVersionSource, versionId } from "../api/validation";
 import { copy } from "../copy";
 import type { CompareChoice } from "./ComparePage";
-import { chooseComparePair } from "./comparePair";
+import { chooseComparePair, chooseCompareHeadPair } from "./comparePair";
 import { formatVersionDate, previewBlocks, sourceWord, wordsLabel } from "./historyFormat";
 
 export type RestoreOutcome = { version_id: string; checkpoint_version_id: string | null; draft_current: boolean };
@@ -18,6 +18,7 @@ export type OnRestored = (outcome: RestoreOutcome) => "applied" | "kept";
 
 type Props = {
   onCompare?: (chapterId: string, versions: readonly CompareChoice[], a: string, b: string | null) => boolean;
+  onCompareHead?: (chapterId: string, versions: readonly CompareChoice[], selected: string) => boolean;
   compareEditorAvailable?: boolean;
   chapterId: string; seriesId?: string; refreshToken?: number; timeZone?: string; locked?: boolean; onRestored?: OnRestored; onRestoreStart?: () => OnRestored; pendingRestores?: Map<string, RestoreAttempt>; onRestoreActivityChange?: () => void; isLocked?: () => boolean;
 };
@@ -43,22 +44,22 @@ function freezeCompareCatalogue(chapterId: string, versions: readonly HistoryIte
   return Object.freeze(choices);
 }
 
-function CompareAction({ enabled, launch }: { enabled: boolean; launch: () => boolean }) {
+function CompareAction({ enabled, launch, head = false }: { enabled: boolean; launch: () => boolean; head?: boolean }) {
   const reason = useId();
   const [refused, setRefused] = useState(false);
   useLayoutEffect(() => { setRefused(false); }, [enabled]);
 
   const unavailable = !enabled || refused;
   return <>
-    <button type="button" data-part="compare" className="ax-button ax-button--quiet ax-history__compare"
+    <button type="button" data-part={head ? "compare-head" : "compare"} className={head ? "ax-button ax-button--quiet ax-history__compare ax-history__compare-head" : "ax-button ax-button--quiet ax-history__compare"}
       aria-disabled={unavailable || undefined} aria-describedby={unavailable ? reason : undefined}
       onClick={event => {
         if (!enabled) return;
         if (launch()) return;
         setRefused(true);
         event.currentTarget.focus();
-      }}>Compare</button>
-    {unavailable && <p id={reason} data-part="compare-reason" className="ax-history__note ax-history__compare-reason">
+      }}>{head ? copy["history.compareHead"] : "Compare"}</button>
+    {unavailable && <p id={reason} data-part={head ? "compare-head-reason" : "compare-reason"} className="ax-history__note ax-history__compare-reason">
       Comparison is unavailable right now.
     </p>}
   </>;
@@ -193,7 +194,7 @@ function VersionEntry({ item, timeZone, inBook, selection, onOpen, onRetry, acti
 export function History(props:Props) {
   return <MountedHistory key={props.chapterId} {...props}/>;
 }
-function MountedHistory({ chapterId, seriesId, refreshToken = 0, timeZone, locked = false, onRestored = keepDraft, onRestoreStart, pendingRestores, onRestoreActivityChange, isLocked, onCompare, compareEditorAvailable = false }: Props) {
+function MountedHistory({ chapterId, seriesId, refreshToken = 0, timeZone, locked = false, onRestored = keepDraft, onRestoreStart, pendingRestores, onRestoreActivityChange, isLocked, onCompare, onCompareHead, compareEditorAvailable = false }: Props) {
   const initialChapter = useRef(chapterId).current;
   const root = useRef<HTMLElement>(null);
   const [list, setList] = useState<List>({ state: "loading" });
@@ -595,7 +596,7 @@ function MountedHistory({ chapterId, seriesId, refreshToken = 0, timeZone, locke
     return <button type="button" className="ax-button ax-button--quiet ax-history__snapshot-action ax-history__lifecycle-action" data-part={part} aria-disabled={inert||undefined} onClick={()=>{if(!inert)onClick();}}><span className="ax-history__snapshot-action-label">{label}</span></button>;
   }
   const catalogueRows = list.state === "ready" ? list.history.versions : null;
-  const hasCompare = !!onCompare;
+  const hasCompare = !!(onCompare || onCompareHead);
   const compareChoices = useMemo(() => hasCompare && catalogueRows
     ? freezeCompareCatalogue(initialChapter, catalogueRows) : null, [initialChapter, hasCompare, catalogueRows]);
   const visible = catalogueRows?.map((item, index) => ({ item, index }))
@@ -605,11 +606,21 @@ function MountedHistory({ chapterId, seriesId, refreshToken = 0, timeZone, locke
     ? chooseComparePair(compareChoices.map(choice => choice.id), selection.id) : null;
   const compareEnabled = compareEditorAvailable && !locked && !!comparePair
     && restore === null && labelUI.phase === "idle" && !busyNaming;
+  const headPair = selection?.state === "ready" && compareChoices
+    ? chooseCompareHeadPair(compareChoices.map(choice => choice.id), selection.id) : null;
+  const compareHeadEnabled = compareEnabled && !!headPair && !pendingRestores?.has(initialChapter);
 
   function launchCompare(id: string) {
     if (!live.current || operation.current !== null || labelBlocked() || namingRef.current?.phase === "pending"
       || !compareChoices || !comparePair || comparePair.a !== id || !onCompare) return false;
     return onCompare(initialChapter, compareChoices, comparePair.a, comparePair.b);
+  }
+
+  function launchCompareHead(id: string) {
+    if (!live.current || !compareHeadEnabled || isLocked?.() || operation.current !== null
+      || pendingRestores?.has(initialChapter) || labelBlocked() || namingRef.current?.phase === "pending"
+      || !compareChoices || !headPair || headPair.a !== id || !onCompareHead) return false;
+    return onCompareHead(initialChapter, compareChoices, headPair.a);
   }
 
   const newest = list.state === "ready" ? list.history.versions[0] : undefined;
@@ -700,7 +711,7 @@ function MountedHistory({ chapterId, seriesId, refreshToken = 0, timeZone, locke
               return <VersionEntry key={item.id} item={item}
                 timeZone={timeZone} inBook={item.id === list.history.active_version_id}
                 selection={selected} namingAction={eligible(item) ? nameAction(item) : undefined} onOpen={toggleVersion} onRetry={(id) => { void readVersion(id); }}
-                actions={(onCompare || index !== 0 || (savedSnapshot(item)&&usableMarker(item))) && selected?.state === "ready" &&
+                actions={(onCompare || onCompareHead || index !== 0 || (savedSnapshot(item)&&usableMarker(item))) && selected?.state === "ready" &&
                   <div className="ax-history__actions" data-part="version-actions" data-state={restoring ? "restoring" : "idle"}>
                     {index!==0&&<button type="button" className="ax-button ax-button--quiet ax-history__restore" data-part="version-restore"
                       aria-disabled={locked || restore !== null || busyLabel || busyNaming ? true : undefined}
@@ -708,6 +719,7 @@ function MountedHistory({ chapterId, seriesId, refreshToken = 0, timeZone, locke
                       {copy[restoring ? "history.restoring" : "history.restore"]}
                     </button>}
                     {onCompare && <CompareAction enabled={compareEnabled} launch={() => launchCompare(item.id)} />}
+                    {onCompareHead && <CompareAction head enabled={compareHeadEnabled} launch={() => launchCompareHead(item.id)} />}
                     {index !== 0 && locked && <p className="ax-history__note" data-part="restore-blocked" role="status">{copy["history.restoreBlocked"]}</p>}
                     {savedSnapshot(item)&&usableMarker(item)&&labelButton("snapshot-remove",copy["history.snapshotLifecycle.remove"],lifecycleInert,()=>removeLabel(item))}
                   </div>} />;
