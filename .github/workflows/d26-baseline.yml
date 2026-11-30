@@ -1,4 +1,4 @@
-name: D26 intermediate AXB-0197–0200
+name: D26 final acceptance
 on:
   push:
     branches: [d26-baseline-verification]
@@ -7,33 +7,54 @@ permissions:
 jobs:
   acceptance:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: b57235e253dbb31d01240ffd1f67fdc1f8dabc87
+          ref: 6c7be21f7931b36dd41d67a6d9e3158ad365eedf
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
-      - name: Exact revision
+      - name: Verify exact revision
         run: |
           git rev-parse HEAD
-          test "$(git rev-parse HEAD)" = b57235e253dbb31d01240ffd1f67fdc1f8dabc87
+          test "$(git rev-parse HEAD)" = 6c7be21f7931b36dd41d67a6d9e3158ad365eedf
           test -z "$(git status --porcelain)"
-      - name: Install client
+      - name: Install client from lockfile
         working-directory: client
         run: npm ci --no-audit --no-fund
-      - name: Core and AXB-0200 acceptance
+      - name: AXB-0203 targeted drawing and navigation
         working-directory: client
-        run: npm test -- word-tokens.test.ts word-diff.test.ts diff-view.test.ts compare-word-marks.test.tsx
-      - name: BC10 list 2 after AXB-0200
-        working-directory: client
-        run: npm test -- stored-text-endpoint.test.ts compare-pair.test.ts compare-styles.test.ts compare-page.test.tsx shell-compare-page.test.tsx history-compare-entry.test.tsx proof.compare-page.test.tsx
-      - name: BC10 list 4 after AXB-0200
-        working-directory: client
-        run: npm test -- handoff.style.test.tsx
-      - name: Verify typecheck
+        run: npm test -- compare-word-marks.test.tsx compare-change-navigation.test.tsx compare-diff-drawing.test.tsx
+      - name: AXB-0204 typecheck
         working-directory: client
         run: npm run typecheck
-      - name: Verify checkout unchanged
-        run: test -z "$(git status --porcelain)"
+      - name: AXB-0204 isolated styles
+        working-directory: client
+        run: npm test -- compare-diff-styles.test.ts
+      - name: BC10 list 1 build
+        working-directory: client
+        run: npm run build
+      - name: BC10 list 1 typecheck
+        working-directory: client
+        run: npm run typecheck
+      - name: BC10 list 1 eight targeted suites
+        working-directory: client
+        run: npm test -- word-tokens.test.ts word-diff.test.ts diff-view.test.ts compare-word-marks.test.tsx compare-change-navigation.test.tsx compare-diff-drawing.test.tsx compare-diff-styles.test.ts proof.compare-word-marks.test.tsx
+      - name: BC10 list 2 D20 regression
+        working-directory: client
+        run: npm test -- stored-text-endpoint.test.ts compare-pair.test.ts compare-styles.test.ts compare-page.test.tsx shell-compare-page.test.tsx history-compare-entry.test.tsx proof.compare-page.test.tsx
+      - name: BC10 list 4 stylesheet inventory
+        working-directory: client
+        run: npm test -- handoff.style.test.tsx
+      - name: BC10 list 3 full client regression
+        working-directory: client
+        run: npm test
+      - name: Verify checkout unchanged and BC1 file scope
+        run: |
+          test -z "$(git status --porcelain)"
+          git fetch --no-tags --depth=1 origin d01083c74ec4c1211bfff12d30597b196e3344a8
+          git diff --name-only d01083c74ec4c1211bfff12d30597b196e3344a8 HEAD | sort > /tmp/d26-actual
+          printf '%s\n' client/src/history/wordTokens.ts client/src/history/wordDiff.ts client/src/history/diffView.ts client/test/diffFixtures.ts client/test/word-tokens.test.ts client/test/word-diff.test.ts client/test/diff-view.test.ts client/test/compare-word-marks.test.tsx client/test/compare-change-navigation.test.tsx client/test/compare-diff-drawing.test.tsx client/test/compare-diff-styles.test.ts client/test/proof.compare-word-marks.test.tsx client/src/styles/compare-diff.css client/src/history/ComparePage.tsx client/src/copy.ts client/test/compare-page.test.tsx client/test/handoff.style.test.tsx | sort > /tmp/d26-expected
+          diff -u /tmp/d26-expected /tmp/d26-actual
+          cat /tmp/d26-actual
