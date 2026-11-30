@@ -10,3 +10,4 @@
 [data-surface="compare"] [data-part="change-run"][aria-current="true"] { outline: 2px solid var(--ax-color-focus); outline-offset: 2px; }
 @media (pointer: coarse) { [data-surface="compare"] .ax-compare-diff__bar { min-block-size: var(--ax-size-hit-touch); } [data-surface="compare"] .ax-compare-diff__button { min-block-size: var(--ax-size-hit-touch); } }
 @media (forced-colors: active) { [data-surface="compare"] [data-part="change-run"][aria-current="true"] { outline-color: CanvasText; } }
+@media (max-width: 767px) { [data-surface="compare"] .ax-compare-diff__button { flex: 1 1 0; align-self: stretch; } [data-surface="compare"] .ax-compare-diff__position { flex: 0 0 100%; min-inline-size: 0; } }
