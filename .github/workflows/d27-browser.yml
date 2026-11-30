@@ -87,10 +87,11 @@ jobs:
           const notes=["Draft head is a server snapshot; it may differ from the open editor.","Draft text is not read until it is sent; story effects appear after Send","Reading coverage is unavailable; no story effects checked."];
           async function setup(browser,touch,native=false){
            const tree=await request("D27","POST","/series",201,{title:"D27 isolated browser "+touch+" "+native});
-           const first=await request("D27","POST","/books/"+tree.books[0].id+"/chapters",201,{content:A});
-           const path="/chapters/"+first.chapter.id;
+           const created=await request("D27","POST","/books/"+tree.books[0].id+"/chapters",201,{content:"Initial fixture."});
+           const path="/chapters/"+created.chapter.id;
+           const first=await request("D27","POST",path+"/versions",201,{content:A,parent_version:created.version.id,...writeGuard(created.version.id)});
+           await request("D27","POST","/series/"+tree.series.id+"/named-cuts",201,{kind:"snapshot",chapter_id:created.chapter.id,version_id:first.version.id,name:"Before revision"});
            const latest=await request("D27","POST",path+"/versions",201,{content:A,parent_version:first.version.id,...writeGuard(first.version.id)});
-           await request("D27","POST","/series/"+tree.series.id+"/named-cuts",201,{kind:"snapshot",chapter_id:first.chapter.id,version_id:first.version.id,name:"Before revision"});
            await request("D27","PUT",path+"/draft",200,{content:B,base_version:latest.version.id,base_revision:0});
            const ctx=await browser.newContext({viewport:native?null:{width:1440,height:900},hasTouch:touch,reducedMotion:"no-preference"});
            await ctx.addInitScript(id=>localStorage.setItem("axis.lastSeriesId",id),tree.series.id);
