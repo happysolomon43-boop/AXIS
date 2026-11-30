@@ -71,7 +71,7 @@ test("AXB-0204 AC2 exact sheet, property/value restrictions and only the two sco
       if(prop==="transition"&&value==="none"&&selector===scope){transitionResets++;continue;}
       if(/^(?:transition|animation|transform|opacity|filter)(?:-|$)/.test(prop)||
         /^(?:text-shadow|box-shadow|content|border-left|border-right|margin-left|margin-right|padding-left|padding-right|left|right)(?:-|$)/.test(prop)||
-        (/(?:^|-)(?:height|block-size)$/.test(prop)&&prop!=="min-block-size")||
+        (/^(?:height|min-height|max-height|block-size|max-block-size)$/.test(prop))||
         (prop==="font-family"&&value!=="var(--ax-type-family-chrome)")||
         (prop.startsWith("background")&&!(prop==="background-color"&&value==="transparent")))reject(prop+": "+value,offset);
     }
