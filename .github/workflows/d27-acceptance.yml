@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: b6e01236f93f796e240e1552b619db93487c0550
+          ref: 21ee28509aae9451b63a5d64527fa704c8ef0734
           fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
@@ -19,7 +19,7 @@ jobs:
       - name: Verify checkout, scope and unchanged predecessor CSS
         run: |
           git rev-parse HEAD
-          test "$(git rev-parse HEAD)" = b6e01236f93f796e240e1552b619db93487c0550
+          test "$(git rev-parse HEAD)" = 21ee28509aae9451b63a5d64527fa704c8ef0734
           test -z "$(git status --porcelain)"
           git diff --name-only d03170e7e1293ba949c5efc00defc1f6f26a9330 HEAD | sort > /tmp/d27-actual
           printf '%s\n' client/src/api/endpoints.ts client/src/copy.ts client/src/history/ComparePage.tsx client/src/history/History.tsx client/src/history/compare-head-action.css client/src/history/comparePair.ts client/src/history/compareSources.ts client/src/shell/Shell.tsx client/src/styles/compare-head.css client/test/compare-head-choices.test.ts client/test/compare-head-drawing.test.tsx client/test/compare-head-keys.test.tsx client/test/compare-head-pair.test.tsx client/test/compare-head-surface.test.tsx client/test/compare-source.test.ts client/test/handoff.style.test.tsx client/test/history-compare-head-drawing.test.tsx client/test/history-compare-head.test.tsx client/test/proof.compare-head.test.tsx client/test/shell-compare-head.test.tsx | sort > /tmp/d27-expected
@@ -56,14 +56,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: b6e01236f93f796e240e1552b619db93487c0550
+          ref: 21ee28509aae9451b63a5d64527fa704c8ef0734
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
       - name: Verify revision
         run: |
           git rev-parse HEAD
-          test "$(git rev-parse HEAD)" = b6e01236f93f796e240e1552b619db93487c0550
+          test "$(git rev-parse HEAD)" = 21ee28509aae9451b63a5d64527fa704c8ef0734
       - name: Install client
         working-directory: client
         run: npm ci --no-audit --no-fund
