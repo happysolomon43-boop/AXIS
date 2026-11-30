@@ -1,0 +1,35 @@
+[data-surface="compare"][data-head-pair="true"] .ax-compare-head__bar { max-inline-size: var(--ax-compare-measure); }
+[data-surface="compare"][data-head-pair="true"] .ax-compare-head__disclosure {
+  display: grid; flex: 0 0 100%; min-inline-size: 0; row-gap: var(--ax-space-3);
+  justify-items: start; margin: 0; padding: 0;
+}
+[data-surface="compare"][data-head-pair="true"] .ax-compare-head__note {
+  margin: 0; font-family: var(--ax-type-family-chrome); font-size: 0.8125rem;
+  line-height: 1.125rem; font-weight: 400; color: var(--ax-color-text-secondary);
+  overflow-wrap: anywhere; text-align: start;
+}
+[data-surface="compare"][data-head-pair="true"] .ax-compare-head__coverage {
+  font-size: 0.875rem; line-height: 1.25rem; font-weight: 600; color: var(--ax-color-text-primary);
+  inline-size: 100%; border-block-end: 2px dashed var(--ax-color-border-control); padding-block-end: var(--ax-space-3);
+}
+[data-surface="compare"][data-head-pair="true"] .ax-compare-head__refresh,
+[data-surface="compare"][data-head-pair="true"] .ax-compare__swap,
+[data-surface="compare"][data-head-pair="true"] .ax-compare__retry {
+  block-size: auto; min-block-size: var(--ax-size-row); min-inline-size: 0;
+  max-inline-size: 100%; white-space: normal; overflow-wrap: anywhere;
+}
+@media (max-width: 767px) {
+  [data-surface="compare"][data-head-pair="true"] .ax-compare-head__coverage { font-size: 0.9375rem; line-height: 1.375rem; }
+}
+@media (pointer: coarse) {
+  [data-surface="compare"][data-head-pair="true"] .ax-compare-head__refresh,
+[data-surface="compare"][data-head-pair="true"] .ax-compare__swap,
+[data-surface="compare"][data-head-pair="true"] .ax-compare__retry { min-block-size: var(--ax-size-hit-touch); }
+}
+@media (forced-colors: active) {
+  [data-surface="compare"][data-head-pair="true"] .ax-compare-head__coverage { border-block-end-color: CanvasText; }
+  [data-surface="compare"][data-head-pair="true"] .ax-compare-head__refresh { color: ButtonText; border-color: ButtonText; background-color: Canvas; }
+  [data-surface="compare"][data-head-pair="true"] .ax-compare-head__refresh:hover:not(:focus-visible),
+  [data-surface="compare"][data-head-pair="true"] .ax-compare-head__refresh:active:not(:focus-visible) { outline: 1px solid CanvasText; background-color: Canvas; }
+  [data-surface="compare"][data-head-pair="true"] .ax-compare-head__refresh:focus-visible { outline: 2px solid CanvasText; outline-offset: 2px; }
+}
