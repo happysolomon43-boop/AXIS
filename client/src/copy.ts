@@ -195,4 +195,6 @@ export const copy = {
   "compare.diffSpacing": "No word changes. Only spacing differs.",
   "compare.diffTooLarge": "These versions differ too much to mark word by word. The text is shown unmarked.",
   "compare.diffFailed": "The word changes could not be marked. The text is shown unmarked.",
+  "compare.previousChange": "Previous change",
+  "compare.nextChange": "Next change",
 };

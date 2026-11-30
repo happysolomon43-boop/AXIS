@@ -43,3 +43,15 @@ export async function mountPair(a: string, b: string, overrides: Record<string, 
   await screen.findByRole("region", { name: "Text A" });
   return { ...ui, calls, page: root(ui.container) };
 }
+
+export function recordScrolling() {
+  const previous = Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView");
+  const calls: { text: string | null; options: ScrollIntoViewOptions | undefined }[] = [];
+  Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, writable: true,
+    value: function(this: Element, options?: ScrollIntoViewOptions) { calls.push({ text: this.textContent, options }); },
+  });
+  return { calls, restore: () => {
+    if (previous) Object.defineProperty(Element.prototype, "scrollIntoView", previous);
+    else Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+  }};
+}

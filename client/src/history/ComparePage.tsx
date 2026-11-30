@@ -1,13 +1,13 @@
 import "../styles/compare.css";
 import "../styles/compare-diff.css";
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { getStoredText } from "../api/endpoints";
 import type { VersionSource } from "../api/validation";
 import { formatVersionDate, sourceWord } from "./historyFormat";
 import { copy } from "../copy";
 import { tokenizeWords } from "./wordTokens";
 import { diffWordTokens } from "./wordDiff";
-import { changesLabel, segmentsForSide, type DiffSegment } from "./diffView";
+import { changePositionLabel, changesLabel, segmentsForSide, stepChange, type DiffSegment } from "./diffView";
 
 export type CompareChoice = {
   id: string;
@@ -66,7 +66,7 @@ function VersionChip({ side, choice }: { side: Side; choice: LabelledChoice }) {
   </div>;
 }
 
-function TextPanel({ side, choice, content, segments }: { side: Side; choice: LabelledChoice; content: string; segments?: readonly DiffSegment[] }) {
+function TextPanel({ side, choice, content, segments, currentChange }: { side: Side; choice: LabelledChoice; content: string; segments?: readonly DiffSegment[]; currentChange: number | null }) {
   const emptyId = useId();
   return <div className="ax-compare__panel" data-side={side}>
     <VersionChip side={side} choice={choice} />
@@ -76,7 +76,8 @@ function TextPanel({ side, choice, content, segments }: { side: Side; choice: La
         const text = content.slice(segment.start, segment.end);
         if (segment.kind === "plain") return text;
         const Tag = segment.kind === "removed" ? "del" : segment.kind === "added" ? "ins" : "mark";
-        return <Tag key={segment.change} data-part="change-run" data-change={segment.change} data-kind={segment.kind}>{text}</Tag>;
+        return <Tag key={segment.change} data-part="change-run" data-change={segment.change} data-kind={segment.kind}
+          aria-current={segment.change === currentChange ? "true" : undefined}>{text}</Tag>;
       }) : content}</div>
     </div>
     {content === "" && <p id={emptyId} data-part="empty-note" className="ax-compare__empty">Empty version</p>}
@@ -88,6 +89,49 @@ export function ComparePage({ chapterId, versions, a, b, timeZone }: Props) {
   const bodyA = pair.state === "ready" ? pair.textA : undefined;
   const bodyB = pair.state === "ready" ? pair.textB : undefined;
   const view = useMemo(() => bodyA === undefined || bodyB === undefined ? null : deriveWordView(bodyA, bodyB), [bodyA, bodyB]);
+  const root = useRef<HTMLElement>(null);
+  const [navigation, setNavigation] = useState<{ view: DiffView | null; current: number | null }>(() => ({ view, current: null }));
+  // Associate the selection with the derivation so a different view cannot expose an old index,
+  // even during the commit that publishes a new pair.
+  if (navigation.view !== view) setNavigation({ view, current: null });
+  const currentChange = navigation.view === view ? navigation.current : null;
+  const step = useCallback((direction: "next" | "previous") => {
+    if (view?.state !== "changes") return;
+    setNavigation(previous => ({
+      view, current: stepChange(previous.view === view ? previous.current : null, view.count, direction),
+    }));
+  }, [view]);
+
+  useLayoutEffect(() => {
+    if (view?.state !== "changes" || currentChange === null) return;
+    for (const side of ["A", "B"]) {
+      const run = root.current?.querySelector<HTMLElement>(
+        '[data-side="' + side + '"] [data-part="change-run"][data-change="' + currentChange + '"]');
+      if (typeof run?.scrollIntoView === "function") run.scrollIntoView({ block: "center", inline: "nearest" });
+    }
+  }, [view, currentChange]);
+
+  useEffect(() => {
+    if (view?.state !== "changes") return;
+    function admitsTarget(target: EventTarget | null): boolean {
+      if (target === document.body || target === document.documentElement) return true;
+      if (!(target instanceof Node) || !root.current?.contains(target)) return false;
+      const element = target instanceof Element ? target : target.parentElement;
+      return !!element && !element.closest("select, input, textarea");
+    }
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.defaultPrevented || (event.code !== "ArrowDown" && event.code !== "ArrowUp") ||
+          !event.altKey || event.shiftKey || !(event.ctrlKey || event.metaKey) ||
+          event.getModifierState("AltGraph") || !admitsTarget(event.target)) return;
+      const origin = event.composedPath()[0];
+      if (origin && !admitsTarget(origin)) return;
+      event.preventDefault();
+      step(event.code === "ArrowDown" ? "next" : "previous");
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [view, step]);
+
   const heading = useRef<HTMLHeadingElement>(null);
   const retryFocus = useRef(false);
   const selectA = useId();
@@ -171,7 +215,7 @@ export function ComparePage({ chapterId, versions, a, b, timeZone }: Props) {
     </div>;
   }
 
-  return <section className="ax-compare" data-surface="compare" data-state={pair.state} data-diff={view?.state}>
+  return <section ref={root} className="ax-compare" data-surface="compare" data-state={pair.state} data-diff={view?.state}>
     <div className="ax-compare__column">
       <h2 ref={heading} data-part="heading" className="ax-compare__heading" tabIndex={-1}>Compare versions</h2>
       {pair.state !== "one" && <div data-part="controls" className="ax-compare__controls">
@@ -198,10 +242,19 @@ export function ComparePage({ chapterId, versions, a, b, timeZone }: Props) {
     </div>
     {view && <div data-part="diff-bar" className="ax-compare-diff__bar">
       <p data-part="diff-summary" className="ax-compare-diff__summary">{diffSummary(view)}</p>
+      {view.state === "changes" && <>
+        <button type="button" data-part="previous-change" className="ax-button ax-button--secondary ax-compare-diff__button"
+          onClick={() => step("previous")}>{copy["compare.previousChange"]}</button>
+        <button type="button" data-part="next-change" className="ax-button ax-button--secondary ax-compare-diff__button"
+          onClick={() => step("next")}>{copy["compare.nextChange"]}</button>
+        {currentChange !== null && <span data-part="change-position" role="status" className="ax-compare-diff__position">
+          {changePositionLabel(currentChange, view.count)}
+        </span>}
+      </>}
     </div>}
     {pair.state === "ready" && <div data-part="panels" className="ax-compare__panels">
-      <TextPanel side="A" choice={choiceA} content={pair.textA} segments={view?.state === "changes" ? view.a : undefined} />
-      <TextPanel side="B" choice={choiceB!} content={pair.textB} segments={view?.state === "changes" ? view.b : undefined} />
+      <TextPanel side="A" choice={choiceA} content={pair.textA} segments={view?.state === "changes" ? view.a : undefined} currentChange={currentChange} />
+      <TextPanel side="B" choice={choiceB!} content={pair.textB} segments={view?.state === "changes" ? view.b : undefined} currentChange={currentChange} />
     </div>}
   </section>;
 }
