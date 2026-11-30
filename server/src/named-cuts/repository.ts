@@ -2,6 +2,7 @@
 import { reportFailure } from "../logging.js";
 import type { Pool, PoolClient } from "pg";
 import { AppError } from "../errors.js";
+import { snapshotNamingSourceSql, snapshotNamingWordCountSql } from "./eligibility.js";
 
 export type NamedSnapshot = {
   chapter_id: string;
@@ -40,9 +41,11 @@ Promise<{ status: 200 | 201; snapshot: NamedSnapshot }> {
       "SELECT c.id, c.book_id, b.status FROM chapters c JOIN books b ON b.id = c.book_id WHERE c.id = $1 AND b.series_id = $2",
       [input.chapter_id, seriesId]);
     if (!chapter) missing("Chapter");
-    const { rows: [version] } = await client.query<{ id: string; parent_version: string | null; source: string; op: string; l_seq: string; day: string }>(
-      `SELECT v.id, v.parent_version, v.source, v.l_seq, l.op, to_char(l.at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS day
+    const { rows: [version] } = await client.query<{ id: string; parent_version: string | null; source: string; op: string; l_seq: string; day: string; sourceAllowed: boolean }>(
+      `SELECT v.id, v.parent_version, v.source, v.l_seq, l.op, to_char(l.at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS day,
+       ${snapshotNamingSourceSql} AS "sourceAllowed"
        FROM chapter_versions v JOIN ledger l ON l.series_id = v.series_id AND l.l_seq = v.l_seq
+       LEFT JOIN snapshot_label_lifecycles sl ON sl.chapter_id = v.chapter_id AND sl.version_id = v.id
        WHERE v.id = $1 AND v.chapter_id = $2 AND v.series_id = $3`, [input.version_id, chapter.id, seriesId]);
     if (!version) missing("Version");
     let name = "";
@@ -63,9 +66,9 @@ Promise<{ status: 200 | 201; snapshot: NamedSnapshot }> {
     }
     if (chapter.status === "released") throw new AppError(409, "snapshot_conflict", "Released chapters require a locked version", { reason: "released_book" });
     const count = await client.query<{ words: string }>(
-      "SELECT COALESCE(sum(axis_word_count(text)),0) AS words FROM blocks WHERE version_id = $1 AND kind IN ('paragraph','heading')", [version.id]);
+      `SELECT ${snapshotNamingWordCountSql} AS words FROM chapter_versions v WHERE v.id = $1 AND v.chapter_id = $2 AND v.series_id = $3`, [version.id, chapter.id, seriesId]);
     if (Number(count.rows[0]!.words) === 0) throw invalid("/version_id", "nothing to capture");
-    if (version.source !== "draft_edit" || version.op !== "chapter.version.append") throw invalid("/version_id", "select a version created by Save");
+    if (!version.sourceAllowed) throw invalid("/version_id", "select a version created by Save");
     if (!name) {
       name = await defaultSnapshotName(client, chapter, version);
     }

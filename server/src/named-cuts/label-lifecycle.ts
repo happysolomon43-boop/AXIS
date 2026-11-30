@@ -3,6 +3,7 @@ import { reportFailure } from "../logging.js";
 import type { Pool, PoolClient } from "pg";
 import { findOwnedChapter } from "../corpus/repo.js";
 import { AppError } from "../errors.js";
+import { snapshotNamingEligibleSql } from "./eligibility.js";
 import { columns, dto, invalidName, type NamedSnapshot, type StoredSnapshot } from "./repository.js";
 
 export type SnapshotLifecycle = { snapshot_id: string; state_token: string; previous_token: string | null };
@@ -10,7 +11,7 @@ export type SnapshotLabelAction = { action: "remove"; snapshot_id: string; expec
 export type SnapshotLabelResult = { chapter_id: string; version_id: string; snapshot_lifecycle: SnapshotLifecycle; snapshot: NamedSnapshot | null; can_name_snapshot: boolean };
 type Marker = SnapshotLifecycle & { removed_name_hash: string | null; removed_created_at: string | null };
 type Label = StoredSnapshot & { series_id: string };
-type Version = { series_id: string; l_seq: string; eligible: boolean };
+type Version = { series_id: string; l_seq: string };
 const missing = (what: string) => new AppError(404, "not_found", what + " not found");
 const changed = () => new AppError(409, "snapshot_conflict", "Snapshot name changed", { reason: "snapshot_changed" });
 export async function readLabelPair(client: PoolClient, chapterId: string, versionId: string, version: { series_id: string; l_seq: string }) {
@@ -41,8 +42,7 @@ export async function changeChapterSnapshotLabel(pool: Pool, actorId: string, ch
     if (!chapter || chapter.series_id!==initial.series_id || chapter.book_id!==initial.book_id) throw missing("Chapter");
     if (versionId.length > 64 || versionId.includes("\u0000")) throw missing("Version");
     const version=(await client.query<Version>(
-      `SELECT v.series_id,v.l_seq,(book.status<>'released' AND v.source='draft_edit' AND l.op='chapter.version.append'
-        AND COALESCE((SELECT sum(axis_word_count(b.text)) FROM blocks b WHERE b.version_id=v.id AND b.kind IN ('paragraph','heading')),0)>0) AS eligible
+      `SELECT v.series_id,v.l_seq
        FROM chapter_versions v JOIN ledger l ON l.series_id=v.series_id AND l.l_seq=v.l_seq
        JOIN chapters c ON c.id=v.chapter_id JOIN books book ON book.id=c.book_id
        WHERE v.chapter_id=$1 AND v.id=$2 AND v.series_id=$3`,[chapterId,versionId,chapter.series_id])).rows[0];
@@ -79,8 +79,21 @@ export async function changeChapterSnapshotLabel(pool: Pool, actorId: string, ch
     }
     const result=await readLabelPair(client,chapterId,versionId,version);
     if (!result.marker || Boolean(result.label)!==wanted) throw new Error("Missing lifecycle result");
+    let eligible = false;
+    if (body.action === "remove") {
+      const eligibility = await client.query<{ eligible: boolean }>(
+        `SELECT ${snapshotNamingEligibleSql} AS eligible
+         FROM chapter_versions v JOIN ledger l ON l.series_id = v.series_id AND l.l_seq = v.l_seq
+         JOIN chapters c ON c.id = v.chapter_id JOIN books book ON book.id = c.book_id
+         LEFT JOIN named_cuts nc ON nc.chapter_id = v.chapter_id AND nc.version_id = v.id
+         LEFT JOIN snapshot_label_lifecycles sl ON sl.chapter_id = v.chapter_id AND sl.version_id = v.id
+         WHERE v.chapter_id = $1 AND v.id = $2 AND v.series_id = $3`, [chapterId, versionId, chapter.series_id]);
+      const row = eligibility.rows[0];
+      if (eligibility.rowCount !== 1 || typeof row?.eligible !== "boolean") throw new Error("Missing snapshot naming eligibility");
+      eligible = row.eligible;
+    }
     const response:SnapshotLabelResult={chapter_id:chapterId,version_id:versionId,snapshot_lifecycle:publicMarker(result.marker),
-      snapshot:result.label?dto(result.label):null,can_name_snapshot:!result.label&&version.eligible};
+      snapshot:result.label?dto(result.label):null,can_name_snapshot:eligible};
     await client.query("COMMIT");
     return response;
   } catch(error) {

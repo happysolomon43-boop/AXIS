@@ -165,7 +165,7 @@ test("AXB-0116 AC4: History, Remove, Undo and capture reuse share the checkpoint
     return response.json();
   };
   const removed = await change("remove", live.state_token);
-  expect(removed).toMatchObject({ snapshot: null, can_name_snapshot: false });
+  expect(removed).toMatchObject({ snapshot: null, can_name_snapshot: true });
   const undone = await change("undo", removed.snapshot_lifecycle.state_token);
   expect(undone.snapshot).toEqual(snapshot);
   expect(undone.snapshot_lifecycle.snapshot_id).toBe(live.snapshot_id);

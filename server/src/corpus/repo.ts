@@ -2,6 +2,7 @@ import { reportFailure } from "../logging.js";
 import type { Pool, PoolClient } from "pg";
 import type { SnapshotLifecycle } from "../named-cuts/label-lifecycle.js";
 import type { NamedSnapshot } from "../named-cuts/repository.js";
+import { snapshotNamingEligibleSql, snapshotNamingWordCountSql } from "../named-cuts/eligibility.js";
 import { readOnlyTransaction, transaction as corpusTransaction } from "../db/transaction.js";
 import { AppError } from "../errors.js";
 import { computeSync, type ChapterSync } from "../sync/state.js";
@@ -295,10 +296,7 @@ export type ChapterHistory = {
   versions: HistoryItem[];
 };
 
-const versionWordCount = `COALESCE((
-  SELECT sum(axis_word_count(b.text))
-  FROM blocks AS b WHERE b.version_id = v.id AND b.kind IN ('paragraph', 'heading')
-), 0)`;
+const versionWordCount = snapshotNamingWordCountSql;
 
 export function listBookChapters(pool: Pool, bookId: string): Promise<ChapterListItem[]>;
 export function listBookChapters(pool: Pool, bookId: string, ownerId: string): Promise<ChapterListItem[] | null>;
@@ -417,8 +415,7 @@ export function getChapterHistory(
               CASE WHEN sl.version_id IS NULL THEN NULL ELSE jsonb_build_object(
                 'snapshot_id',sl.snapshot_id,'state_token',sl.state_token,'previous_token',sl.previous_token
               ) END AS snapshot_lifecycle,
-              (nc.version_id IS NULL AND book.status <> 'released' AND v.source = 'draft_edit'
-                AND l.op = 'chapter.version.append' AND ${versionWordCount} > 0) AS can_name_snapshot
+              ${snapshotNamingEligibleSql} AS can_name_snapshot
        FROM chapter_versions AS v
        JOIN ledger AS l ON l.series_id = v.series_id AND l.l_seq = v.l_seq
        JOIN chapters c ON c.id = v.chapter_id

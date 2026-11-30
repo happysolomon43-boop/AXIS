@@ -520,7 +520,9 @@ function MountedHistory({ chapterId, seriesId, refreshToken = 0, timeZone, locke
   }
 
   function openNaming(item: HistoryItem, button: HTMLButtonElement) {
-    if (!eligible(item) || labelPending() || operation.current || namingRef.current?.phase === "pending" || namingRef.current?.phase === "settled") return;
+    if (!live.current || labelBlocked() || operation.current || namingRef.current?.phase === "pending" || namingRef.current?.phase === "settled"
+      || item.chapter_id !== initialChapter || list.state !== "ready"
+      || !list.history.versions.some(row => row.id === item.id && row.chapter_id === initialChapter && row.l_seq === item.l_seq && eligible(row))) return;
     opener.current = button;
     focusNext.current = { kind: "input" };
     setNameStatus("");
@@ -541,8 +543,8 @@ function MountedHistory({ chapterId, seriesId, refreshToken = 0, timeZone, locke
   }
   async function submitNaming() {
     const target = namingRef.current;
-    if (labelPending() || operation.current || !seriesId || !target || target.phase !== "editing" || target.noRetry || list.state !== "ready"
-      || !list.history.versions.some(row => row.id === target.id && row.l_seq === target.cut && eligible(row))) return;
+    if (!live.current || labelBlocked() || operation.current || !seriesId || !target || target.chapter !== initialChapter || target.phase !== "editing" || target.noRetry || list.state !== "ready"
+      || !list.history.versions.some(row => row.id === target.id && row.chapter_id === target.chapter && row.l_seq === target.cut && eligible(row))) return;
     ++writeGeneration.current;
     const pendingTarget: Naming = { ...target, phase: "pending", failure: undefined, invalid: false };
     changeNaming(pendingTarget);
@@ -555,6 +557,10 @@ function MountedHistory({ chapterId, seriesId, refreshToken = 0, timeZone, locke
       if (saved && saved.l_seq === target.cut) {
         if (form.current?.contains(document.activeElement)) focusNext.current = { kind: "row", id: target.id };
         mergeSnapshot(saved);
+        if (labelRef.current.undo?.original.version_id === target.id) {
+          rememberFocus("version-open", target.id);
+          changeLabel({...labelRef.current, undo:null});
+        }
         setNameStatus(copy["history.snapshot.success"]);
         changeNaming(null);
         void readHistory();
@@ -570,11 +576,15 @@ function MountedHistory({ chapterId, seriesId, refreshToken = 0, timeZone, locke
       const settled = await getHistory(target.chapter);
       if (!stillLive()||!readGuard(read,generation)) return;
       acceptedRead.current=read;
-      const row = settled.chapter.id === target.chapter ? settled.versions.find(item => item.id === target.id && item.chapter_id === target.chapter && item.l_seq === target.cut) : undefined;
-      snapshot = row ? savedSnapshot(row) : null;
-      settledMetadata=row?.snapshot_lifecycle;
-      if(row&&row.snapshot_lifecycle!==undefined)setHistory(settled);
-      confirmedIneligible = !!row && row.can_name_snapshot === false;
+      if (settled && settled.chapter?.id === target.chapter && Array.isArray(settled.versions) && !settled.versions.some(item=>!object(item)||typeof item.id!=="string")) {
+        const row = settled.versions.find(item => item.id === target.id && item.chapter_id === target.chapter && item.l_seq === target.cut);
+        snapshot = row ? savedSnapshot(row) : null;
+        settledMetadata=row?.snapshot_lifecycle;
+        const undo=currentUndo(settled,labelRef.current.undo);
+        if(undo!==labelRef.current.undo){rememberFocus("version-open",labelRef.current.undo?.original.version_id);changeLabel({...labelRef.current,undo});}
+        if(row&&row.snapshot_lifecycle!==undefined)setHistory(settled);
+        confirmedIneligible = !!row && row.can_name_snapshot === false;
+      }
     } catch { /* Keep the original write failure. */ }
     if (!stillLive()) return;
     if (snapshot) {
@@ -630,7 +640,7 @@ function MountedHistory({ chapterId, seriesId, refreshToken = 0, timeZone, locke
   function nameAction(item: HistoryItem) {
     return <button type="button" data-part="snapshot-name-action" data-target-version={item.id}
       className="ax-button ax-button--quiet ax-history__snapshot-action"
-      aria-label={copy["history.snapshot.actionLabel"](item.version_no)} aria-disabled={busyLabel || restore!==null || busyNaming || naming?.phase === "settled" || undefined}
+      aria-label={copy["history.snapshot.actionLabel"](item.version_no)} aria-disabled={labelUI.phase !== "idle" || restore!==null || busyNaming || naming?.phase === "settled" || undefined}
       onClick={event => openNaming(item, event.currentTarget)}><span>{copy["history.snapshot.action"]}</span></button>;
   }
   return (

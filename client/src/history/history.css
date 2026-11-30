@@ -167,3 +167,7 @@
     min-block-size: 44px;
   }
 }
+
+[data-surface="history"] .ax-history__open:not([aria-expanded="true"]):is(:hover,:active) :is(.ax-history__date,.ax-history__words,.ax-history__in-book) {
+  color: var(--ax-color-text-primary);
+}
