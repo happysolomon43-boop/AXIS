@@ -109,7 +109,7 @@ export async function getVersion(chapter: string, id: string, book?: string): Pr
 
 export type StoredText = { chapter_id: string; version_id: string; content: string };
 
-function validStoredContent(value: unknown): value is string {
+export function validStoredContent(value: unknown): value is string {
   if (typeof value !== "string" || value.length > 2_000_000 || /[\u0000\uD800-\uDFFF]/u.test(value)) return false;
   if (value.length <= 1_000_000) return true;
   let count = 0;
