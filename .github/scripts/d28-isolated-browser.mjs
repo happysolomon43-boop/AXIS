@@ -100,11 +100,13 @@ await withPreview(async()=>{
     await record(name,async()=>{
      await setZoom(zoom);
      await page.setViewportSize({width:width*zoom,height:900*zoom});
-     let size=await page.evaluate(()=>({w:innerWidth,h:innerHeight,dpr:devicePixelRatio}));
-     if(Math.abs(size.w-width)>1){await page.setViewportSize({width:Math.round(width*width*zoom/size.w),height:Math.round(900*900*zoom/size.h)});size=await page.evaluate(()=>({w:innerWidth,h:innerHeight,dpr:devicePixelRatio}));}
+     await page.waitForFunction(({width,zoom})=>innerWidth===width&&Math.abs(devicePixelRatio-zoom)<.05,{width,zoom},{timeout:3000});
      await page.emulateMedia({forcedColors:forced?"active":"none",reducedMotion:reduced?"reduce":"no-preference"});
      await page.evaluate(({theme,profile,scale,rtl})=>{document.documentElement.dataset.theme=theme;document.documentElement.style.fontSize=scale+"px";document.documentElement.dir=rtl?"rtl":"ltr";const leaf=document.querySelector(".ax-leaf");if(!leaf)throw Error("missing active leaf");leaf.dataset.profile=profile;},{theme,profile,scale,rtl});
+     await page.mouse.move(1,1);
      const input=part(page,"snapshot-name-input");await input.focus();await input.scrollIntoViewIfNeeded();
+     // Read the completed resting transition, not an intermediate blend from the previous case.
+     await page.waitForTimeout(150);
      const data=await page.evaluate(()=>{
       const styles=(e)=>{const s=getComputedStyle(e),b=e.getBoundingClientRect();return {x:b.x,y:b.y,width:b.width,height:b.height,color:s.color,background:s.backgroundColor,border:s.borderTopColor,borderWidth:s.borderTopWidth,outline:s.outlineColor,outlineWidth:s.outlineWidth,outlineOffset:s.outlineOffset,shadow:s.boxShadow,font:s.fontSize,line:s.lineHeight,weight:s.fontWeight,transition:s.transitionDuration,caret:s.caretColor,overflow:s.overflowY,scrollWidth:e.scrollWidth,clientWidth:e.clientWidth,forced:s.forcedColorAdjust};};
       const pick=n=>styles(document.querySelector('[data-part="'+n+'"]'));
@@ -130,12 +132,13 @@ await withPreview(async()=>{
       pairs.input=colorContrast(data.input.color,data.input.background,7);pairs.border=colorContrast(data.input.border,data.input.background,3);pairs.borderRoom=colorContrast(data.input.border,th.room,3);pairs.focus=colorContrast(data.input.outline,data.input.background,3);pairs.focusRoom=colorContrast(data.input.outline,th.room,3);pairs.filter=colorContrast(data.filter.color,data.filter.background,7);
      }else{
       equalColor(data.input.background,data.palette.Canvas);equalColor(data.input.color,data.palette.CanvasText);equalColor(data.input.caret,data.palette.CanvasText);equalColor(data.input.outline,data.palette.Highlight);
-      assert.equal(data.input.forced,"auto");
+      assert.equal(data.input.forced,"none");assert.equal(data.undo.forced,"auto");
+      equalColor(data.input.border,data.palette.CanvasText);equalColor(data.filter.background,data.palette.ButtonFace);equalColor(data.filter.color,data.palette.ButtonText);
      }
      save("ratios.jsonl",{name,pairs});
     });
    }
-   await setZoom(1);await page.setViewportSize({width:1262,height:900});await page.emulateMedia({forcedColors:"none",reducedMotion:"no-preference"});
+   await setZoom(1);await page.setViewportSize({width:1262,height:900});await page.waitForFunction(()=>innerWidth===1262&&Math.abs(devicePixelRatio-1)<.05);await page.emulateMedia({forcedColors:"none",reducedMotion:"no-preference"});
    await page.evaluate(()=>{document.documentElement.style.fontSize="16px";document.documentElement.dir="ltr";});
    await activate(part(page,"snapshot-name-cancel"));
    // Verify actual rest/hover/press/expanded metadata across all themes and both source types.
@@ -176,9 +179,11 @@ await withPreview(async()=>{
    const after=dbHash();assert.deepEqual(after,dbBefore);save("database.jsonl",{coarse,before:dbBefore,after});
    const names=net.slice(start).filter(x=>x.method==="POST");assert.deepEqual(names,[{method:"POST",path:nameUrl}]);
    if(await part(cp,"version-open").getAttribute("aria-expanded")!=="true")await part(cp,"version-open").click();
-   await part(page,"compare").waitFor();await activate(part(page,"compare"));await part(page,"compare-back").waitFor();await activate(part(page,"compare-back"));await part(page,"snapshot-filter").waitFor();
-   assert.equal(await part(page,"editor").count(),1);
+   await part(page,"compare").waitFor();await activate(part(page,"compare"));await part(page,"compare-back").waitFor();await activate(part(page,"compare-back"));await part(page,"editor").waitFor();
+   assert.equal(await part(page,"editor").count(),1);assert.equal(await part(page,"snapshot-filter").count(),0);await focus(part(page,"editor"));
+   await part(page,"history-door").click();await part(page,"snapshot-filter").waitFor();await cp.waitFor();assert.equal(await cp.locator("bdi").textContent(),"Revised checkpoint");
    save("requests.jsonl",{coarse,requests:net});
+   await page.screenshot({path:join(out,"restored-history-"+coarse+".png")});
    await page.screenshot({path:join(out,"completed-"+coarse+".png")});
   }finally{await context.close();}
  }
