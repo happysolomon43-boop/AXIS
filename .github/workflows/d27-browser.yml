@@ -1,0 +1,370 @@
+name: D27 DV27-7 real browser acceptance
+on:
+  push:
+    branches: [d27-browser-verification]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: axis
+          POSTGRES_PASSWORD: axis_test_only
+          POSTGRES_DB: axis_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U axis -d axis_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 15
+    env:
+      AXIS_TEST_DATABASE_URL: postgresql://axis:axis_test_only@localhost:5432/axis_test
+      DATABASE_URL: postgresql://axis:axis_test_only@localhost:5432/axis_test
+      VITE_AXIS_USER: usr_alice
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: b6e01236f93f796e240e1552b619db93487c0550
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Exact revision and isolated setup
+        run: |
+          git rev-parse HEAD
+          test "$(git rev-parse HEAD)" = b6e01236f93f796e240e1552b619db93487c0550
+          test -z "$(git status --porcelain)"
+          npm ci --prefix client --no-audit --no-fund
+          npm ci --prefix server --no-audit --no-fund
+          npm run build --prefix client
+          npm run build --prefix server
+          npm run migrate --prefix server
+          test "$(psql "$DATABASE_URL" -Atc 'SELECT count(*) FROM schema_migrations')" = 19
+      - name: Install isolated browser tooling
+        run: |
+          npm install --prefix "$RUNNER_TEMP/axis-browser" --no-audit --no-fund playwright@1.51.1
+          if browser=$(command -v google-chrome || command -v chromium || command -v chromium-browser); then
+            echo "AXIS_BROWSER_EXECUTABLE=$browser" >> "$GITHUB_ENV"
+          else
+            "$RUNNER_TEMP/axis-browser/node_modules/.bin/playwright" install --with-deps chromium
+          fi
+      - name: Native desktop browser zoom tools (CI only)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends xvfb xauth xdotool openbox
+      - name: DV27-7 computed browser, actual zoom, scaling and request proof
+        env:
+          AXIS_BROWSER_MODULE: ${{ runner.temp }}/axis-browser/node_modules/playwright/index.mjs
+        run: |
+          cat > "$RUNNER_TEMP/d27-browser.mjs" <<'D27_BROWSER'
+          import assert from "node:assert/strict";
+          import { pathToFileURL } from "node:url";
+          import { join } from "node:path";
+          import { mkdir, writeFile } from "node:fs/promises";
+          import { execFileSync } from "node:child_process";
+          const {request,withPreview,writeGuard}=await import(pathToFileURL(join(process.cwd(),".github/scripts/preview-smoke.mjs")).href);
+          const {chromium}=await import(pathToFileURL(process.env.AXIS_BROWSER_MODULE).href);
+          const output=join(process.env.RUNNER_TEMP,"axis-d27-browser");
+          await mkdir(output,{recursive:true});
+          const A="The "+"cat".repeat(60)+" sat on the mat.", B="The "+"dog".repeat(60)+" sat on the rug.";
+          const widths=[320,767,768,1024,1261,1262,1440], evidence=[];
+          const part=(p,n)=>p.locator('[data-part="'+n+'"]');
+          const page=p=>p.locator('[data-surface="compare"]');
+          const host=p=>p.locator('[data-region="page"]');
+          const text=(p,s)=>page(p).locator('[data-side="'+s+'"] [data-part="source"]');
+          const region=(p,s)=>p.getByRole("region",{name:"Text "+s});
+          const style=(l,k)=>l.evaluate((e,k)=>getComputedStyle(e).getPropertyValue(k),k);
+          const rect=l=>l.evaluate(e=>{const r=e.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height,right:r.right,bottom:r.bottom};});
+          const rgb=h=>"rgb("+h.slice(1).match(/../g).map(v=>parseInt(v,16)).join(", ")+")";
+          const themeMap={light:["#ECEBE6","#FCFCFA","#1B1C1E","#4A4D52","#62656A","#7E8186"],dark:["#0B0C0E","#0E1012","#D9D6CD","#A9A79F","#94938E","#72757A"],sepia:["#D8CAAD","#F6EEDD","#2B2418","#4F4636","#594F3D","#7A6D55"]};
+          const paperMap={literary:[["#F8F8F6","#1E1F21"],["#17181A","#D4D0C6"],["#EDE3CE","#382F23"]],modern:[["#FCFCFD","#17191C"],["#0F1113","#DDE0E3"],["#F0E6D6","#33291F"]],warm:[["#FBF8F2","#2A2622"],["#1C1916","#E0D6C6"],["#E9DCC1","#2F261B"]]};
+          const luminance=h=>h.slice(1).match(/../g).map(v=>parseInt(v,16)/255).map(c=>c<=.04045?c/12.92:((c+.055)/1.055)**2.4).reduce((v,c,i)=>v+c*[.2126,.7152,.0722][i],0);
+          function contrast(a,b,min){const x=luminance(a),y=luminance(b),r=(Math.max(x,y)+.05)/(Math.min(x,y)+.05);assert.ok(r>=min,JSON.stringify({a,b,r,min}));return r;}
+          const notes=["Draft head is a server snapshot; it may differ from the open editor.","Draft text is not read until it is sent; story effects appear after Send","Reading coverage is unavailable; no story effects checked."];
+          async function setup(browser,touch,native=false){
+           const tree=await request("D27","POST","/series",201,{title:"D27 isolated browser "+touch+" "+native});
+           const first=await request("D27","POST","/books/"+tree.books[0].id+"/chapters",201,{content:A});
+           const path="/chapters/"+first.chapter.id;
+           const latest=await request("D27","POST",path+"/versions",201,{content:A,parent_version:first.version.id,...writeGuard(first.version.id)});
+           await request("D27","POST","/series/"+tree.series.id+"/named-cuts",201,{kind:"snapshot",chapter_id:first.chapter.id,version_id:first.version.id,name:"Before revision"});
+           await request("D27","PUT",path+"/draft",200,{content:B,base_version:latest.version.id,base_revision:0});
+           const ctx=await browser.newContext({viewport:native?null:{width:1440,height:900},hasTouch:touch,reducedMotion:"no-preference"});
+           await ctx.addInitScript(id=>localStorage.setItem("axis.lastSeriesId",id),tree.series.id);
+           const p=await ctx.newPage(),requests=[],errors=[];
+           p.on("pageerror",e=>errors.push(e.message));
+           p.on("request",r=>{const u=new URL(r.url());if(u.pathname.startsWith("/api/"))requests.push({method:r.method(),path:u.pathname+u.search});});
+           await p.goto("http://localhost:4173/");
+           await part(p,"chapter-open").first().press("Enter"); await part(p,"editor").waitFor();
+           await p.waitForFunction(()=>document.querySelector('[data-surface="draft"]')?.dataset.autosave==="saved");
+           await part(p,"editor").evaluate(e=>{window.__d27Editor=e;});
+           async function openHistory(){
+            await part(p,"history-door").click();
+            await p.locator('[data-version-id="'+first.version.id+'"] [data-part="version-open"]').click();
+            await part(p,"compare-head").waitFor();
+           }
+           async function launch(){
+            await part(p,"compare-head").click();
+            await page(p).waitFor();
+            await p.waitForFunction(()=>document.querySelector('[data-surface="compare"]')?.dataset.diff==="changes");
+            assert.equal(await text(p,"A").textContent(),A);assert.equal(await text(p,"B").textContent(),B);
+            assert.equal(await part(p,"diff-summary").textContent(),"2 changes");
+            assert.equal(await page(p).locator('[data-part="version-chip"][data-source-kind="draft-head"]').getAttribute("data-head-revision"),"1");
+            assert.equal(await part(p,"draft-host").getAttribute("hidden"),"");
+           }
+           await openHistory();
+           return {p,ctx,path,first:first.version.id,latest:latest.version.id,requests,errors,openHistory,launch};
+          }
+          async function configure(p,width,scale,theme="light",profile="literary",dir="ltr",motion="no-preference",forced="none",native=false){
+           if(!native)await p.setViewportSize({width,height:900});
+           await p.emulateMedia({reducedMotion:motion,forcedColors:forced});
+           const door=part(p,"binder-door");
+           const shown=(await door.getAttribute("aria-pressed"))==="true";
+           const vw=await p.evaluate(()=>innerWidth);
+           if(shown!==(vw>=1024))await door.click();
+           await p.evaluate(({scale,theme,profile,dir})=>{
+             const root=document.documentElement;
+             root.dataset.theme=theme;root.dir=dir;root.style.fontSize=16*scale+"px";
+             const sizes={label:[14,20],body:[14,20],small:[13,18],caption:[12,16],mono:[12,16],"title-s":[20,26]};
+             for(const [name,[size,lh]] of Object.entries(sizes)){
+              if(scale===1){root.style.removeProperty("--ax-type-"+name+"-size");root.style.removeProperty("--ax-type-"+name+"-lh");}
+              else{root.style.setProperty("--ax-type-"+name+"-size",size*scale+"px");root.style.setProperty("--ax-type-"+name+"-lh",lh*scale+"px");}
+             }
+             for(const leaf of document.querySelectorAll(".ax-leaf")){
+              leaf.dataset.theme=theme;leaf.dataset.profile=profile;
+              if(scale===1)leaf.style.removeProperty("--ax-page-size");
+              else leaf.style.setProperty("--ax-page-size",(profile==="modern"?17:19)*scale+"px");
+             }
+           },{scale,theme,profile,dir});
+           await p.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+          }
+          async function targetGeometry(button,min){
+           const g=await button.evaluate(e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);return {h:r.height,w:r.width,scrollW:e.scrollWidth,clientW:e.clientWidth,scrollH:e.scrollHeight,clientH:e.clientHeight,white:s.whiteSpace,wrap:s.overflowWrap,min:s.minBlockSize};});
+           assert.equal(g.min,min+"px",JSON.stringify(g));
+           assert.ok(g.h>=min&&g.w>0,JSON.stringify(g));
+           assert.equal(g.white,"normal");assert.equal(g.wrap,"anywhere");
+           assert.ok(g.scrollW<=g.clientW+1&&g.scrollH<=g.clientH+1,JSON.stringify(g));
+           return g;
+          }
+          async function historyCheck(p,touch,condition){
+           const b=part(p,"compare-head"),ordinary=part(p,"compare"),drawer=p.locator('[data-region="drawer"]'), min=touch?44:32;
+           assert.equal(await b.textContent(),"Compare with Draft head");
+           assert.equal(await b.evaluate(e=>e.previousElementSibling?.dataset.part),"compare");
+           assert.equal(await b.getAttribute("aria-disabled"),null);
+           assert.equal(await b.evaluate(e=>e.tagName),"BUTTON");
+           const geometry=await targetGeometry(b,min),br=await rect(b),dr=await rect(drawer);
+           assert.ok(br.x>=dr.x&&br.right<=dr.right+1,JSON.stringify({br,dr,condition}));
+           assert.equal(await p.evaluate(()=>matchMedia("(pointer: coarse)").matches),touch);
+           const w=await p.evaluate(()=>innerWidth);
+           if(w>=1262)assert.ok(Math.abs(dr.w-380)<1);else assert.ok(Math.abs(dr.h-(await p.evaluate(()=>innerHeight))*.5)<1);
+           await b.focus();
+           assert.equal(await b.evaluate(e=>document.activeElement===e),true);
+           evidence.push({kind:"history",touch,condition,viewport:w,button:geometry,drawer:dr});
+          }
+          async function systemColor(p,name){
+           return p.evaluate(name=>{const e=document.createElement("span");e.style.color=name;document.body.append(e);const c=getComputedStyle(e).color;e.remove();return c;},name);
+          }
+          async function pageCheck(p,touch,condition){
+           const min=touch?44:32, width=await p.evaluate(()=>innerWidth), scale=condition.scale??1;
+           const d=part(p,"head-disclosure"),bar=part(p,"diff-bar"),coverage=part(p,"head-coverage-note"),refresh=part(p,"refresh-head");
+           assert.equal(await page(p).getAttribute("data-head-pair"),"true");
+           assert.deepEqual(await d.locator("p").allTextContents(),notes);
+           assert.deepEqual(await d.locator(":scope > *").evaluateAll(es=>es.map(e=>e.dataset.part)),["head-snapshot-note","head-read-note","head-coverage-note","refresh-head"]);
+           assert.equal(await d.evaluate(e=>e.parentElement.lastElementChild===e),true);
+           const headRegion=await page(p).locator('[data-source-kind="draft-head"]').getAttribute("data-side");
+           const described=await d.locator("p").evaluateAll(es=>es.map(e=>e.id).join(" "));
+           assert.equal(await region(p,headRegion).getAttribute("aria-describedby"),described);
+           assert.equal(await style(d,"display"),"grid");assert.equal(await style(d,"flex-basis"),"100%");
+           assert.equal(await style(d,"row-gap"),"8px");assert.equal(await style(coverage,"border-block-end-style"),"dashed");
+           assert.equal(await style(coverage,"border-block-end-width"),"2px");
+           assert.equal(await style(coverage,"font-weight"),"600");
+           assert.equal(await style(coverage,"font-size"),(width<=767?15:14)*scale+"px");
+           assert.equal(await style(part(p,"head-read-note"),"font-size"),13*scale+"px");
+           const dr=await rect(d),rr=await rect(bar);
+           assert.ok(Math.abs(dr.w-rr.w)<1,JSON.stringify({dr,rr,condition}));
+           const sizes=[];
+           for(const b of [refresh,part(p,"swap"),part(p,"previous-change"),part(p,"next-change")])sizes.push(await targetGeometry(b,min));
+           assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+           assert.equal(await page(p).evaluate(e=>e.scrollWidth<=e.clientWidth+1),true);
+           assert.equal(await bar.evaluate(e=>e.scrollWidth<=e.clientWidth+1),true);
+           const container=await host(p).evaluate(e=>e.clientWidth), a=await rect(region(p,"A")), b=await rect(region(p,"B"));
+           if(container>=760){assert.ok(Math.abs(a.y-b.y)<1,JSON.stringify({container,a,b}));assert.ok(Math.abs(a.w-b.w)<1);}
+           else assert.ok(b.y>=a.bottom,JSON.stringify({container,a,b}));
+           for(const side of ["A","B"]){
+            const reg=region(p,side);
+            assert.equal(await style(reg,"overflow-wrap"),"anywhere");
+            assert.equal(await reg.evaluate(e=>e.scrollWidth<=e.clientWidth+1),true);
+           }
+           const marks=page(p).locator('[data-part="change-run"]');
+           for(const mark of await marks.all()){
+            assert.equal(await style(mark,"text-decoration-line"),"underline");
+            assert.equal(await style(mark,"text-decoration-thickness"),"2px");
+            assert.equal(await style(mark,"scroll-behavior"),"auto");
+            if(await mark.getAttribute("aria-current")==="true"){assert.equal(await style(mark,"outline-width"),"2px");assert.equal(await style(mark,"outline-offset"),"2px");}
+           }
+           assert.equal(await page(p).evaluate(e=>[e,...e.querySelectorAll("*")].every(x=>getComputedStyle(x).scrollBehavior==="auto")),true);
+           assert.equal(await p.evaluate(()=>matchMedia("(pointer: coarse)").matches),touch);
+           if(width<=767){
+            const prev=await rect(part(p,"previous-change")),next=await rect(part(p,"next-change"));
+            assert.ok(Math.abs(prev.w-next.w)<1&&Math.abs(prev.y-next.y)<1);
+            if(await part(p,"change-position").count()){const r=await rect(part(p,"change-position"));assert.ok(r.y>=Math.max(prev.bottom,next.bottom)&&Math.abs(r.w-rr.w)<1);}
+           }
+           const multiLine=await marks.first().evaluate(e=>e.getClientRects().length);
+           if(width===320)assert.ok(multiLine>1,"long change run must wrap");
+           evidence.push({kind:"page",touch,condition,viewport:width,container,disclosure:dr,controls:sizes,wrappedRects:multiLine});
+          }
+          async function palette(p,touch,theme,profile,width){
+           const index=Object.keys(themeMap).indexOf(theme),[room,raised,primary,secondary,tertiary,border]=themeMap[theme],[paper,ink]=paperMap[profile][index];
+           await configure(p,width,1,theme,profile);
+           await pageCheck(p,touch,{theme,profile,width,scale:1});
+           assert.equal(await style(part(p,"head-coverage-note"),"color"),rgb(primary));
+           assert.equal(await style(part(p,"head-coverage-note"),"border-block-end-color"),rgb(border));
+           assert.equal(await style(part(p,"head-read-note"),"color"),rgb(secondary));
+           assert.equal(await style(part(p,"refresh-head"),"border-top-color"),rgb(border));
+           for(const side of ["A","B"]){assert.equal(await style(region(p,side),"background-color"),rgb(paper));assert.equal(await style(region(p,side),"color"),rgb(ink));}
+           const ratios=[contrast(primary,room,7),contrast(secondary,room,4.5),contrast(secondary,raised,4.5),contrast(tertiary,room,4.5),contrast(tertiary,raised,4.5),contrast(ink,paper,10.3),contrast(border,room,3),contrast(primary,paper,3),contrast(primary,room,3),contrast(primary,paper,7)];
+           evidence.push({kind:"contrast",touch,theme,profile,width,ratios});
+           await p.screenshot({path:join(output,"page-"+touch+"-"+theme+"-"+profile+"-"+width+".png"),fullPage:true});
+          }
+          async function verify(browser,touch){
+           const x=await setup(browser,touch),{p,ctx,path,first,latest,requests,errors}=x;
+           try{
+            for(const width of widths)for(const scale of [1,2]){
+             await configure(p,width,scale);
+             await historyCheck(p,touch,{width,scale,theme:"light"});
+            }
+            for(const theme of Object.keys(themeMap))for(const width of [320,1440]){
+             await configure(p,width,1,theme);
+             await historyCheck(p,touch,{width,theme,scale:1});
+             const b=part(p,"compare-head");
+             await b.hover();
+             await p.waitForTimeout(160);
+             assert.notEqual(await style(b,"background-color"),"rgba(0, 0, 0, 0)");
+             await part(p,"editor").evaluate(e=>e.dispatchEvent(new CompositionEvent("compositionstart",{bubbles:true})));
+             await p.waitForFunction(()=>document.querySelector('[data-part="compare-head"]')?.getAttribute("aria-disabled")==="true");
+             const reason=part(p,"compare-head-reason");
+             assert.equal(await reason.textContent(),"Comparison is unavailable right now.");
+             assert.equal(await b.getAttribute("aria-describedby"),await reason.getAttribute("id"));
+             assert.equal(await style(b,"opacity"),"1");assert.equal(await style(reason,"color"),rgb(themeMap[theme][2]));
+             const count=requests.length;await b.evaluate(e=>e.click());
+             assert.equal(requests.length,count);assert.equal(await page(p).count(),0);
+             await p.screenshot({path:join(output,"history-disabled-"+touch+"-"+theme+"-"+width+".png"),fullPage:true});
+             await part(p,"editor").evaluate(e=>e.dispatchEvent(new CompositionEvent("compositionend",{bubbles:true})));
+             await p.waitForFunction(()=>!document.querySelector('[data-part="compare-head"]')?.hasAttribute("aria-disabled"));
+            }
+            await configure(p,320,1,"light","literary","rtl","reduce","active");
+            await historyCheck(p,touch,{width:320,dir:"rtl",forced:true,motion:"reduce"});
+            const action=part(p,"compare-head");
+            await p.keyboard.press("Tab");await p.keyboard.press("Shift+Tab");
+            await action.focus();await p.keyboard.press("Shift+Tab");await p.keyboard.press("Tab");
+            assert.equal(await action.evaluate(e=>document.activeElement===e&&e.matches(":focus-visible")),true);
+            assert.equal(await style(action,"outline-color"),await systemColor(p,"CanvasText"));
+            assert.equal(await style(action,"outline-width"),"2px");
+            await p.screenshot({path:join(output,"history-forced-"+touch+".png"),fullPage:true});
+            await configure(p,1440,1);
+            const start=requests.length;
+            await x.launch();
+            assert.equal(await part(p,"heading").evaluate(e=>e===document.activeElement),true);
+            assert.deepEqual(requests.slice(start).map(r=>r.path),["/api"+path+"/versions/"+first+"/text","/api"+path+"/working-state?view=editor-lineage"]);
+            await region(p,"A").focus();
+            await p.keyboard.press("F7");assert.equal(await part(p,"change-position").textContent(),"Change 1 of 2");
+            await p.keyboard.press("Shift+F7");assert.equal(await part(p,"change-position").textContent(),"Change 2 of 2");
+            await p.keyboard.press("Control+Alt+ArrowDown");assert.equal(await part(p,"change-position").textContent(),"Change 1 of 2");
+            assert.equal(await region(p,"A").evaluate(e=>document.activeElement===e),true);
+            for(const width of widths)for(const scale of [1,2])for(const motion of ["no-preference","reduce"]){
+             await configure(p,width,scale,"light","literary","ltr",motion);
+             await pageCheck(p,touch,{width,scale,motion});
+             if(width===320)await p.screenshot({path:join(output,"narrow-"+touch+"-"+scale+"-"+motion+".png"),fullPage:true});
+            }
+            for(const theme of Object.keys(themeMap))for(const profile of Object.keys(paperMap))for(const width of [1440,320])await palette(p,touch,theme,profile,width);
+            await configure(p,1440,1);
+            for(const width of [759,760]){
+             await host(p).evaluate((e,w)=>e.style.inlineSize=w+"px",width);
+             assert.equal(await host(p).evaluate(e=>e.clientWidth),width);
+             await pageCheck(p,touch,{container:width,scale:1});
+            }
+            await host(p).evaluate(e=>e.style.removeProperty("inline-size"));
+            await configure(p,320,1,"light","literary","rtl","reduce","active");
+            await pageCheck(p,touch,{width:320,dir:"rtl",scale:1,forced:true,motion:"reduce"});
+            const refresh=part(p,"refresh-head");await refresh.focus();
+            await p.keyboard.press("Shift+Tab");await p.keyboard.press("Tab");
+            assert.equal(await refresh.evaluate(e=>e===document.activeElement&&e.matches(":focus-visible")),true);
+            assert.equal(await style(refresh,"outline-color"),await systemColor(p,"CanvasText"));
+            assert.equal(await style(refresh,"outline-width"),"2px");
+            assert.equal(await style(part(p,"head-coverage-note"),"border-block-end-color"),await systemColor(p,"CanvasText"));
+            await p.keyboard.press("Tab");assert.equal(await region(p,"A").evaluate(e=>e===document.activeElement),true);
+            await p.keyboard.press("Tab");assert.equal(await region(p,"B").evaluate(e=>e===document.activeElement),true);
+            await p.screenshot({path:join(output,"page-forced-"+touch+".png"),fullPage:true});
+            await configure(p,1440,1);
+            const before=requests.length; await part(p,"swap").click();assert.equal(await text(p,"A").textContent(),B);assert.equal(await text(p,"B").textContent(),A);
+            assert.equal(await part(p,"change-position").count(),0);assert.equal(requests.length,before);
+            await refresh.focus();await p.keyboard.press("Enter");
+            await p.waitForFunction(()=>document.querySelector('[data-surface="compare"]')?.dataset.state==="ready");
+            assert.equal(await part(p,"heading").evaluate(e=>e===document.activeElement),true);
+            assert.deepEqual(requests.slice(before).map(r=>r.path),["/api"+path+"/working-state?view=editor-lineage","/api"+path+"/versions/"+first+"/text"]);
+            await p.getByLabel("Version A").selectOption(latest);
+            await p.waitForFunction(()=>document.querySelector('[data-surface="compare"]')?.dataset.state==="ready");
+            assert.equal(await d27Count(p,"head-disclosure"),0);assert.equal(await d27Count(p,"refresh-head"),0);
+            assert.equal(await page(p).getAttribute("data-head-pair"),null);
+            await part(p,"compare-back").click();assert.equal(await page(p).count(),0);
+            assert.equal(await part(p,"editor").evaluate(e=>e===window.__d27Editor&&e===document.activeElement),true);
+            assert.deepEqual(requests.filter(r=>r.method!=="GET"),[]);assert.deepEqual(errors,[]);
+            evidence.push({kind:"interaction",touch,comparisonReads:requests.slice(start).length,writes:0,errors:0,editorRetained:true});
+           }finally{await ctx.close();}
+          }
+          const d27Count=(p,n)=>part(p,n).count();
+          async function verifyNativeZoom(browser){
+           const x=await setup(browser,false,true),{p,ctx}=x;
+           try{
+            await p.bringToFront();
+            execFileSync("xdotool",["key","--clearmodifiers","ctrl+0"]);
+            await p.waitForTimeout(250);
+            const initial=await p.evaluate(()=>({dpr:devicePixelRatio,width:innerWidth}));
+            for(let i=0;i<5;i++){execFileSync("xdotool",["key","--clearmodifiers","ctrl+equal"]);await p.waitForTimeout(200);}
+            const zoom=await p.evaluate(()=>({dpr:devicePixelRatio,width:innerWidth}));
+            assert.ok(Math.abs(zoom.dpr/initial.dpr-2)<.02,JSON.stringify({initial,zoom}));
+            assert.ok(zoom.width<initial.width*.55,JSON.stringify({initial,zoom}));
+            await configure(p,zoom.width,1,"light","literary","ltr","no-preference","none",true);
+            await historyCheck(p,false,{nativeZoom:200,width:zoom.width,scale:1});
+            await p.screenshot({path:join(output,"history-native-zoom-200.png"),fullPage:true});
+            await x.launch();await part(p,"next-change").click();
+            await pageCheck(p,false,{nativeZoom:200,width:zoom.width,scale:1});
+            await p.screenshot({path:join(output,"page-native-zoom-200.png"),fullPage:true});
+            await part(p,"compare-back").click();assert.equal(await part(p,"editor").evaluate(e=>e===window.__d27Editor&&e===document.activeElement),true);
+            evidence.push({kind:"actual-browser-zoom",initial,zoom,percent:200});
+           }finally{await ctx.close();}
+          }
+          assert.ok(process.env.AXIS_TEST_DATABASE_URL===process.env.DATABASE_URL&&process.env.DATABASE_URL.includes("localhost")&&new URL(process.env.DATABASE_URL).pathname==="/axis_test");
+          await withPreview(async()=>{
+           const browser=await chromium.launch({headless:true,...(process.env.AXIS_BROWSER_EXECUTABLE?{executablePath:process.env.AXIS_BROWSER_EXECUTABLE}:{})});
+           const version=browser.version(),os=execFileSync("uname",["-sr"],{encoding:"utf8"}).trim();
+           console.log("D27 browser",version,os);
+           try{
+            await verify(browser,false);await verify(browser,true);
+            await browser.close();
+            const native=await chromium.launch({headless:false,args:["--window-size=1280,900"],...(process.env.AXIS_BROWSER_EXECUTABLE?{executablePath:process.env.AXIS_BROWSER_EXECUTABLE}:{})});
+            try{await verifyNativeZoom(native);}finally{await native.close();}
+           }finally{
+            await writeFile(join(output,"evidence.json"),JSON.stringify({browser:version,os,scaleMethod:"DevTools root font size, existing chrome typography tokens, page size; native browser zoom verified separately by devicePixelRatio and viewport",evidence},null,2));await browser.close();
+           }
+          });
+          console.log("DV27-7 recorded",evidence.length,"conditions");
+          
+          D27_BROWSER
+          xvfb-run -a -s '-screen 0 1600x1000x24' bash -ec '
+            openbox > "$RUNNER_TEMP/d27-openbox.log" 2>&1 &
+            wm=$!
+            trap "kill $wm 2>/dev/null || true" EXIT
+            node "$RUNNER_TEMP/d27-browser.mjs"
+          '
+          test -z "$(git status --porcelain)"
+      - name: Retain computed browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: axis-d27-browser
+          path: ${{ runner.temp }}/axis-d27-browser
+          if-no-files-found: error
