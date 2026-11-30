@@ -130,13 +130,15 @@ export function ComparePage({ chapterId, versions, a, b, timeZone, headEnabled =
       return !!element && !element.closest("select, input, textarea");
     }
     function onKeyDown(event: KeyboardEvent) {
-      if (event.defaultPrevented || (event.code !== "ArrowDown" && event.code !== "ArrowUp") ||
-          !event.altKey || event.shiftKey || !(event.ctrlKey || event.metaKey) ||
-          event.getModifierState("AltGraph") || !admitsTarget(event.target)) return;
+      if (event.defaultPrevented || event.isComposing || event.getModifierState("AltGraph") || !admitsTarget(event.target)) return;
       const origin = event.composedPath()[0];
       if (origin && !admitsTarget(origin)) return;
+      const primary = event.key === "F7" && !event.altKey && !event.ctrlKey && !event.metaKey;
+      const alternative = (event.code === "ArrowDown" || event.code === "ArrowUp") &&
+        event.altKey && !event.shiftKey && (event.ctrlKey || event.metaKey);
+      if (!primary && !alternative) return;
       event.preventDefault();
-      step(event.code === "ArrowDown" ? "next" : "previous");
+      step(primary ? (event.shiftKey ? "previous" : "next") : (event.code === "ArrowDown" ? "next" : "previous"));
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
