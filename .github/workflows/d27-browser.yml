@@ -190,12 +190,12 @@ jobs:
            assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
            assert.equal(await page(p).evaluate(e=>e.scrollWidth<=e.clientWidth+1),true);
            assert.equal(await bar.evaluate(e=>e.scrollWidth<=e.clientWidth+1),true);
-           const container=await host(p).evaluate(e=>e.clientWidth), a=await rect(region(p,"A")), b=await rect(region(p,"B"));
+           const container=await host(p).evaluate(e=>e.clientWidth), a=await rect(page(p).locator('.ax-compare__panel[data-side="A"]')), b=await rect(page(p).locator('.ax-compare__panel[data-side="B"]'));
            if(container>=760){assert.ok(Math.abs(a.y-b.y)<1,JSON.stringify({container,a,b}));assert.ok(Math.abs(a.w-b.w)<1);}
            else assert.ok(b.y>=a.bottom,JSON.stringify({container,a,b}));
            for(const side of ["A","B"]){
             const reg=region(p,side);
-            assert.equal(await style(reg,"overflow-wrap"),"anywhere");
+            assert.equal(await style(text(p,side),"overflow-wrap"),"anywhere");
             assert.equal(await reg.evaluate(e=>e.scrollWidth<=e.clientWidth+1),true);
            }
            const marks=page(p).locator('[data-part="change-run"]');
