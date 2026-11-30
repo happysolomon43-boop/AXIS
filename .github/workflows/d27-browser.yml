@@ -29,14 +29,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: b6e01236f93f796e240e1552b619db93487c0550
+          ref: 21ee28509aae9451b63a5d64527fa704c8ef0734
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
       - name: Exact revision and isolated setup
         run: |
           git rev-parse HEAD
-          test "$(git rev-parse HEAD)" = b6e01236f93f796e240e1552b619db93487c0550
+          test "$(git rev-parse HEAD)" = 21ee28509aae9451b63a5d64527fa704c8ef0734
           test -z "$(git status --porcelain)"
           npm ci --prefix client --no-audit --no-fund
           npm ci --prefix server --no-audit --no-fund
