@@ -67,7 +67,7 @@ jobs:
           const output=join(process.env.RUNNER_TEMP,"axis-d26-browser");
           await mkdir(output,{recursive:true});
           const A="The cat sat on the mat.",B="The dog sat on the rug.";
-          const evidence=[];
+          const evidence=[], layoutFailures=[];
           const part=(p,n)=>p.locator('[data-part="'+n+'"]');
           const compare=p=>p.locator('[data-surface="compare"]');
           const panel=(p,s)=>compare(p).locator('[data-side="'+s+'"] [data-part="source"]');
@@ -145,9 +145,15 @@ jobs:
            }
            assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
            assert.equal(await bar.evaluate(e=>e.scrollWidth<=e.clientWidth+1),true);
-           if(width===320&&scale===1){assert.ok(Math.abs(pr.y-nr.y)<1,JSON.stringify({pr,nr}));assert.ok(sr.bottom<=pr.y&&rr.y>=Math.max(pr.bottom,nr.bottom),JSON.stringify({sr,pr,nr,rr}));}
+           if(width===320&&scale===1){
+            const sameRow=Math.abs(pr.y-nr.y)<1,positionBelow=rr.y>=Math.max(pr.bottom,nr.bottom),summaryAbove=sr.bottom<=pr.y;
+            if(!sameRow||!positionBelow||!summaryAbove||(dir==="rtl"&&sameRow&&pr.x<=nr.x)){
+              const failure={requirement:"DV26-7",touch,width,scale,dir,available:br.w,required:pr.w+nr.w+8,sameRow,positionBelow,summaryAbove,pr,nr,rr};
+              layoutFailures.push(failure);console.error("D26 layout failure",JSON.stringify(failure));
+            }
+           }
            if(width<768){assert.equal(await style(summary,"flex-basis"),"100%");assert.ok(sr.bottom<=Math.min(pr.y,nr.y)+1);}
-           if(dir==="rtl"&&width===320&&scale===1)assert.ok(pr.x>nr.x);
+           
            const marks=compare(p).locator('[data-part="change-run"]');
            for(const mark of await marks.all()){
              assert.equal(await style(mark,"text-decoration-line"),"underline");
@@ -228,9 +234,10 @@ jobs:
            const browser=await chromium.launch({headless:true,...(process.env.AXIS_BROWSER_EXECUTABLE?{executablePath:process.env.AXIS_BROWSER_EXECUTABLE}:{})});
            console.log("D26 browser",browser.version(),"Linux",execFileSync("uname",["-sr"],{encoding:"utf8"}).trim());
            try{await verify(browser,false);await verify(browser,true);}
-           finally{await writeFile(join(output,"evidence.json"),JSON.stringify({browser:browser.version(),evidence},null,2));await browser.close();}
+           finally{await writeFile(join(output,"evidence.json"),JSON.stringify({browser:browser.version(),evidence,layoutFailures},null,2));await browser.close();}
           });
-          console.log("DV26-12 complete:",evidence.length,"verified condition records");
+          console.log("DV26-12 conditions recorded:",evidence.length,"records;",layoutFailures.length,"layout failures");
+          assert.deepEqual(layoutFailures,[],"DV26-7 exact responsive row acceptance remains failed");
           D26_BROWSER
           node "$RUNNER_TEMP/d26-browser.mjs"
           test -z "$(git status --porcelain)"
