@@ -1,8 +1,13 @@
 import "../styles/compare.css";
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import "../styles/compare-diff.css";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { getStoredText } from "../api/endpoints";
 import type { VersionSource } from "../api/validation";
 import { formatVersionDate, sourceWord } from "./historyFormat";
+import { copy } from "../copy";
+import { tokenizeWords } from "./wordTokens";
+import { diffWordTokens } from "./wordDiff";
+import { changesLabel, segmentsForSide, type DiffSegment } from "./diffView";
 
 export type CompareChoice = {
   id: string;
@@ -26,6 +31,33 @@ type Comparison = { state: "one"; a: string; b: null }
 type Side = "A" | "B";
 type LabelledChoice = CompareChoice & { label: string };
 
+type DiffView = { state: "identical" | "spacing" | "too-large" | "failed" }
+  | { state: "changes"; count: number; a: DiffSegment[]; b: DiffSegment[] };
+
+function deriveWordView(bodyA: string, bodyB: string): DiffView {
+  if (bodyA === bodyB) return { state: "identical" };
+  try {
+    const a = tokenizeWords(bodyA), b = tokenizeWords(bodyB);
+    const diff = diffWordTokens(a, b);
+    if (diff.status === "too_large") return { state: "too-large" };
+    if (diff.changes.length === 0) return { state: "spacing" };
+    return { state: "changes", count: diff.changes.length,
+      a: segmentsForSide(bodyA, a, diff.changes, "a"), b: segmentsForSide(bodyB, b, diff.changes, "b") };
+  } catch {
+    return { state: "failed" };
+  }
+}
+
+function diffSummary(view: DiffView): string {
+  switch (view.state) {
+    case "changes": return changesLabel(view.count);
+    case "identical": return copy["compare.diffIdentical"];
+    case "spacing": return copy["compare.diffSpacing"];
+    case "too-large": return copy["compare.diffTooLarge"];
+    case "failed": return copy["compare.diffFailed"];
+  }
+}
+
 function VersionChip({ side, choice }: { side: Side; choice: LabelledChoice }) {
   return <div role="group" data-part="version-chip" data-side={side} data-version-id={choice.id}
     className="ax-compare__chip" aria-label={`Side ${side}`}>
@@ -34,13 +66,18 @@ function VersionChip({ side, choice }: { side: Side; choice: LabelledChoice }) {
   </div>;
 }
 
-function TextPanel({ side, choice, content }: { side: Side; choice: LabelledChoice; content: string }) {
+function TextPanel({ side, choice, content, segments }: { side: Side; choice: LabelledChoice; content: string; segments?: readonly DiffSegment[] }) {
   const emptyId = useId();
   return <div className="ax-compare__panel" data-side={side}>
     <VersionChip side={side} choice={choice} />
     <div role="region" data-part="text" tabIndex={0} className="ax-compare__text ax-page"
       aria-label={`Text ${side}`} aria-describedby={content === "" ? emptyId : undefined}>
-      <div data-part="source" className="ax-compare__source">{content}</div>
+      <div data-part="source" className="ax-compare__source">{segments ? segments.map(segment => {
+        const text = content.slice(segment.start, segment.end);
+        if (segment.kind === "plain") return text;
+        const Tag = segment.kind === "removed" ? "del" : segment.kind === "added" ? "ins" : "mark";
+        return <Tag key={segment.change} data-part="change-run" data-change={segment.change} data-kind={segment.kind}>{text}</Tag>;
+      }) : content}</div>
     </div>
     {content === "" && <p id={emptyId} data-part="empty-note" className="ax-compare__empty">Empty version</p>}
   </div>;
@@ -48,6 +85,9 @@ function TextPanel({ side, choice, content }: { side: Side; choice: LabelledChoi
 
 export function ComparePage({ chapterId, versions, a, b, timeZone }: Props) {
   const [pair, setPair] = useState<Comparison>(() => b === null ? { state: "one", a, b } : { state: "loading", a, b });
+  const bodyA = pair.state === "ready" ? pair.textA : undefined;
+  const bodyB = pair.state === "ready" ? pair.textB : undefined;
+  const view = useMemo(() => bodyA === undefined || bodyB === undefined ? null : deriveWordView(bodyA, bodyB), [bodyA, bodyB]);
   const heading = useRef<HTMLHeadingElement>(null);
   const retryFocus = useRef(false);
   const selectA = useId();
@@ -131,7 +171,7 @@ export function ComparePage({ chapterId, versions, a, b, timeZone }: Props) {
     </div>;
   }
 
-  return <section className="ax-compare" data-surface="compare" data-state={pair.state}>
+  return <section className="ax-compare" data-surface="compare" data-state={pair.state} data-diff={view?.state}>
     <div className="ax-compare__column">
       <h2 ref={heading} data-part="heading" className="ax-compare__heading" tabIndex={-1}>Compare versions</h2>
       {pair.state !== "one" && <div data-part="controls" className="ax-compare__controls">
@@ -156,9 +196,12 @@ export function ComparePage({ chapterId, versions, a, b, timeZone }: Props) {
           }}>Try again</button>
       </div>}
     </div>
+    {view && <div data-part="diff-bar" className="ax-compare-diff__bar">
+      <p data-part="diff-summary" className="ax-compare-diff__summary">{diffSummary(view)}</p>
+    </div>}
     {pair.state === "ready" && <div data-part="panels" className="ax-compare__panels">
-      <TextPanel side="A" choice={choiceA} content={pair.textA} />
-      <TextPanel side="B" choice={choiceB!} content={pair.textB} />
+      <TextPanel side="A" choice={choiceA} content={pair.textA} segments={view?.state === "changes" ? view.a : undefined} />
+      <TextPanel side="B" choice={choiceB!} content={pair.textB} segments={view?.state === "changes" ? view.b : undefined} />
     </div>}
   </section>;
 }

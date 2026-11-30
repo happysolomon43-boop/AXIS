@@ -191,4 +191,8 @@ export const copy = {
   "history.snapshotLifecycle.restored": "Snapshot name restored.",
   "history.snapshotLifecycle.changed": "This snapshot name has changed.",
   "history.snapshotLifecycle.unconfirmed": "The snapshot name change could not be confirmed.",
+  "compare.diffIdentical": "The two versions have the same text.",
+  "compare.diffSpacing": "No word changes. Only spacing differs.",
+  "compare.diffTooLarge": "These versions differ too much to mark word by word. The text is shown unmarked.",
+  "compare.diffFailed": "The word changes could not be marked. The text is shown unmarked.",
 };

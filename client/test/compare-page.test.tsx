@@ -197,8 +197,13 @@ test("AC5 binds each state to its exact markup, child order, focus targets and l
     expect((region as HTMLElement).children).toHaveLength(1);
     expect(source(side as string)).toHaveClass("ax-compare__source");
   }
-  expect(source("A").childNodes).toHaveLength(1);
-  expect(source("A").firstChild?.nodeType).toBe(Node.TEXT_NODE);
+  expect(ready).toHaveAttribute("data-diff", "changes");
+  expect(source("A").childNodes).toHaveLength(2);
+  expect(source("A").firstChild).toBe(source("A").querySelector('del[data-part="change-run"][data-change="0"][data-kind="removed"]'));
+  expect(source("A").firstChild?.textContent).toBe("<b> Raw & unchanged </b>");
+  expect(source("A").lastChild?.nodeType).toBe(Node.TEXT_NODE);
+  expect(source("A").lastChild?.nodeValue).toBe("\r\n");
+  expect(source("A").querySelector("b")).toBeNull();
   expect(source("A").textContent).toBe(sample);
   expect(source("B").childNodes).toHaveLength(0);
   expect(textB().nextElementSibling).toHaveClass("ax-compare__empty");
