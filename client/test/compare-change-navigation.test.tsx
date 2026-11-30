@@ -46,7 +46,7 @@ test("AXB-0201 AC2 exact chord and all refusal conditions",async()=>{
   document.body.focus();
   expect(chord(document.body,"ArrowDown",ctrl).defaultPrevented).toBe(true);assertStep(page,0);
   expect(chord(document.body,"ArrowUp",meta).defaultPrevented).toBe(true);assertStep(page,1);
-  const foreign=document.createElement("button");document.body.append(foreign);
+  const foreign=document.createElement("div");document.body.append(foreign);
   const shadow=foreign.attachShadow({mode:"open"}),insideShadow=document.createElement("input");shadow.append(insideShadow);
   const input=document.createElement("input"),textarea=document.createElement("textarea");page.append(input,textarea);
   try {

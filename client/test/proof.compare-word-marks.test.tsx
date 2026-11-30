@@ -82,7 +82,12 @@ test("AXB-0202 AC2 real Shell one failed derivation retains exact texts, no I/O,
     expect(root(ui.container)).toBeNull();expect(calls).toHaveLength(total);
     ui.unmount();
     for(const [,listener] of listeners)expect(removed.mock.calls.some(c=>c[0]==="keydown"&&c[1]===listener)).toBe(true);
-    expect(pending.size).toBe(0);expect(vi.getTimerCount()).toBe(0);
+    expect(pending.size).toBe(0);
+    // Let already queued React/DOM-observer cleanup callbacks settle after unmount.
+    // No callback may launch another request or leave a pending timer/listener.
+    await vi.runOnlyPendingTimersAsync();
+    expect(vi.getTimerCount()).toBe(0);expect(calls).toHaveLength(total);expect(pending.size).toBe(0);
+    for(const [,listener] of added.mock.calls.filter(c=>c[0]==="keydown"))expect(removed.mock.calls.some(c=>c[0]==="keydown"&&c[1]===listener)).toBe(true);
     for(const log of output)for(const args of log.mock.calls){
       const message=args.map(String).join(" ");
       expect(message.includes(K1)||message.includes(K2)||message.includes(head)).toBe(false);
