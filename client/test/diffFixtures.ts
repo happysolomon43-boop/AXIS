@@ -12,7 +12,7 @@ export const K7 = Array.from({ length: 4000 }, (_, i) => "b" + (i + 1)).join(" "
 export const K = { ...chapter, id: "ch_000000000004" };
 export const kIds = Array.from({ length: 7 }, (_, i) => "ver_00000000001" + (i + 1));
 export const kBodies = [K1, K2, K3, K4, K5, K6, K7];
-export const kChoices: CompareChoice[] = kIds.map((id, i) => ({
+export const kChoices: CompareChoice[] = kIds.map<CompareChoice>((id, i) => ({
   id, chapter_id: K.id, version_no: i + 1, source: "draft_edit",
   at: new Date(Date.UTC(2026, 10, 16, 10 + i)).toISOString(), l_seq: 51 + i,
 })).reverse();
