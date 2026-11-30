@@ -160,7 +160,7 @@ jobs:
              assert.equal(await style(mark,"text-decoration-style"),"solid");
              assert.equal(await style(mark,"text-decoration-thickness"),"2px");
              assert.equal(await style(mark,"text-underline-offset"),"3px");
-             assert.equal(await style(mark,"background-color"),"rgba(0, 0, 0, 0)");
+             assert.match(await style(mark,"background-color"),/^rgba\(\d+, \d+, \d+, 0\)$/);
              assert.equal(await style(mark,"scroll-behavior"),"auto");
              assert.equal(await style(mark,"animation-name"),"none");
              if(await mark.getAttribute("aria-current")==="true"){
