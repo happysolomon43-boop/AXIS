@@ -1,0 +1,52 @@
+import {act,fireEvent,render,screen,within} from "@testing-library/react";
+import {expect,test,vi} from "vitest";
+import {Binder} from "../src/binder/Binder";
+import {deferred,mockApi} from "./helpers";
+import {A,B,C,dto,listPath,rangePath,reply,rows,tree} from "./chapterRangeFixtures";
+test("native labels, focusable inert confirmation, exact marker association, native select Escape and Clear",async()=>{
+  const pending=deferred<ReturnType<typeof reply>>(),open=vi.fn(),notice=vi.fn();
+  const api=mockApi([{method:"GET",path:listPath(),reply:reply({chapters:rows})},{method:"GET",path:rangePath(A,C),reply:()=>pending.promise}]);
+  const {container}=render(<Binder tree={tree} locked openChapterId={A} onOpenChapter={open} onChapterPullBackLanded={notice}/>);
+  const opener=await screen.findByRole("button",{name:"Select range"});
+  fireEvent.click(opener);
+  const section=screen.getByRole("region",{name:"Chapter range"});
+  expect(opener).toHaveAttribute("aria-controls",section.id);expect(opener).toHaveAttribute("aria-expanded","true");
+  const start=within(section).getByRole("combobox",{name:"Start chapter"}),end=within(section).getByRole("combobox",{name:"End chapter"});
+  expect(start.tagName).toBe("SELECT");expect(start).toHaveFocus();
+  fireEvent.keyDown(start,{key:"Escape"});expect(section).toBeInTheDocument();
+  fireEvent.change(end,{target:{value:C}});
+  const row=container.querySelector(`[data-chapter-id="${C}"]`)!;
+  const marker=row.querySelector('[data-part="range-member"]')!;
+  const chapterOpen=row.querySelector('[data-part="chapter-open"]')!;
+  expect(marker).toHaveTextContent("In proposed range");expect(marker.querySelector("path")).toHaveAttribute("stroke-dasharray","4 3");
+  expect(chapterOpen).toHaveAttribute("aria-describedby",marker.id);expect(chapterOpen).toHaveAttribute("aria-disabled","true");
+  const confirm=within(section).getByRole("button",{name:"Confirm range"});
+  confirm.focus();fireEvent.click(confirm);fireEvent.click(confirm);
+  expect(confirm).toHaveFocus();expect(confirm).toHaveAttribute("aria-disabled","true");expect(confirm).not.toBeDisabled();
+  expect(within(section).getByRole("status")).toHaveTextContent("Checking chapter range…");
+  await act(async()=>{pending.resolve(reply(dto(A,C,[A,C])));});
+  expect(within(section).getByRole("status")).toHaveTextContent("2 chapters selected.");
+  expect(confirm).toHaveFocus();expect(row).toHaveAttribute("data-range-member","confirmed");
+  expect(marker.querySelector("path")).not.toHaveAttribute("stroke-dasharray");
+  fireEvent.keyDown(confirm,{key:"Escape"});expect(opener).toHaveFocus();expect(section).not.toBeInTheDocument();
+  expect(chapterOpen).not.toHaveAttribute("aria-describedby");
+  expect(api.calls.filter(c=>c.path.includes("chapter-range"))).toHaveLength(1);
+  expect(open).not.toHaveBeenCalled();expect(notice).not.toHaveBeenCalled();
+});
+test("changed removes native fields and recovers disappearing focus without stealing outside focus",async()=>{
+  for(const outside of [false,true]){
+    const pending=deferred<ReturnType<typeof reply>>();
+    mockApi([{method:"GET",path:listPath(),reply:reply({chapters:rows})},{method:"GET",path:rangePath(B,C),reply:()=>pending.promise}]);
+    const {unmount}=render(<Binder tree={tree}/>);
+    fireEvent.click(await screen.findByRole("button",{name:"Select range"}));
+    const end=screen.getByLabelText("End chapter");fireEvent.change(end,{target:{value:C}});
+    fireEvent.click(screen.getByRole("button",{name:"Confirm range"}));
+    const target=outside?screen.getByRole("button",{name:"K"}):end;
+    target.focus();
+    await act(async()=>{pending.resolve(reply(dto(B,C,[B,C])));});
+    expect(screen.getByRole("alert")).toHaveTextContent("The chapter list changed. Select the range again.");
+    expect(screen.queryByLabelText("End chapter")).not.toBeInTheDocument();
+    expect(outside?target:screen.getByRole("button",{name:"Refresh chapters"})).toHaveFocus();
+    fireEvent.click(screen.getByRole("button",{name:"Clear range"}));expect(screen.getByRole("button",{name:"Select range"})).toHaveFocus();unmount();
+  }
+});
