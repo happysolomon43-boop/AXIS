@@ -65,7 +65,7 @@ async function runContext(browser,touch,generated){
     await page.goto("http://localhost:4173/");
     await opener.waitFor();
     await part(book(page,K2),"book-toggle").click();
-    await book(page,K2).locator('[data-chapter-id="'+generated+'"] [data-part="chapter-open"]').click();
+    await book(page,K2).locator('[data-chapter-id="'+generated+'"] [data-part="chapter-open"]').press("Enter");
     await part(page,"editor").waitFor();
     await part(book(page,K2),"book-toggle").click();
     if(touch)await opener.tap();else{await opener.focus();await page.keyboard.press("Enter");}
