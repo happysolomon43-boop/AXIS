@@ -336,6 +336,7 @@ export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId =
       const focused=document.activeElement;
       if(chapterList.current?.contains(focused))focusAfterRead.current={id:null,previous:focused};
       if(ctl.overlay.current?.payload.bookId===book.id)ctl.disposeMenu();
+      clearRangeForList();
       update({list:{state:"failed"},adding:false,addFailed:false,selectedId:null});
     }else if(write&&previous.adding){
       update({adding:false});
@@ -596,6 +597,7 @@ export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId =
           <div className="ax-range__actions">
             {visibleRange.phase === "changed" ? <button ref={rangeRefresh} type="button" data-part="range-refresh"
               className="ax-button ax-button--secondary ax-range__action" onClick={()=>{
+                if (!currentRangeIds() || rangeRef.current?.state?.bookId !== book.id || rangeRef.current.state.phase !== "changed") return;
                 clearRange(false); focusOrigin(false); void read(true);
               }}>{copy["binder.range.refresh"]}</button> :
               <button type="button" data-part="range-confirm" className="ax-button ax-button--secondary ax-range__action"
