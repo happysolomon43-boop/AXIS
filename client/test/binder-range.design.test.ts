@@ -1,11 +1,9 @@
-import {readFileSync} from "node:fs";
-import {resolve} from "node:path";
 import {expect,test} from "vitest";
-const css=readFileSync(resolve(process.cwd(),"src/styles/binder-range.css"),"utf8");
-const tokens=readFileSync(resolve(process.cwd(),"src/styles/tokens.css"),"utf8");
-const base=readFileSync(resolve(process.cwd(),"src/styles/base.css"),"utf8");
-const open=readFileSync(resolve(process.cwd(),"src/binder/open.css"),"utf8");
-const binder=readFileSync(resolve(process.cwd(),"src/binder/Binder.tsx"),"utf8");
+import css from "../src/styles/binder-range.css?raw";
+import tokens from "../src/styles/tokens.css?raw";
+import base from "../src/styles/base.css?raw";
+import open from "../src/binder/open.css?raw";
+import binder from "../src/binder/Binder.tsx?raw";
 const rgb=(hex:string)=>hex.slice(1).match(/../g)!.map(x=>parseInt(x,16));
 const luminance=(channels:number[])=>channels.map(v=>v/255).map(c=>c<=0.04045?c/12.92:((c+0.055)/1.055)**2.4).reduce((s,c,i)=>s+c*[.2126,.7152,.0722][i],0);
 const contrast=(a:number[],b:number[])=>{const x=luminance(a),y=luminance(b);return (Math.max(x,y)+.05)/(Math.min(x,y)+.05);};
