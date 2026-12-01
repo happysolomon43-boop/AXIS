@@ -1,5 +1,5 @@
 import { ApiError, request } from "./http";
-import { validRevisionChapters, validEndRevision, exactObject, integer, orderedBlocks, revision, uuidV4, validChapter, validChapterDetail, validSync, validVersionRow, validWorkingState, validEditorWorkingState, validEditorLineageState, versionId } from "./validation";
+import { validChapterRange, validRevisionChapters, validEndRevision, exactObject, integer, orderedBlocks, revision, uuidV4, validChapter, validChapterDetail, validSync, validVersionRow, validWorkingState, validEditorWorkingState, validEditorLineageState, versionId } from "./validation";
 import type { RevisionChapterListItem, EndRevisionRequest, EndRevisionWritten, SnapshotLifecycle, SnapshotLabelAction, SnapshotLabelResult, CaptureRequest, CaptureResult, ChapterCreated, ChapterDetail, ChapterHistory, ChapterListItem, ChapterSync, NamedSnapshot, DraftDetail, DraftWritten, PullBackRequest, PullBackWritten, SeriesRow, SeriesTree, VersionText, EditorDocument, EditorWorkingState, EditorLineageState, ParagraphLineageRecord, WorkingState, WriteOperation, WriteRequest, WriteResult } from "./types";
 
 export function listSeries(): Promise<SeriesRow[]>;
@@ -276,5 +276,12 @@ export async function endChapterRevision(chapterId:string,bookId:string,body:End
   const guards = {expected_active_version_id:body.expected_active_version_id,expected_revision_token:body.expected_revision_token};
   const result = await request<unknown>("POST",`/chapters/${encodeURIComponent(chapterId)}/end-revision`,guards,200);
   if (!validEndRevision(result,chapterId,bookId,guards)) throw new ApiError(200,"unreadable");
+  return result;
+}
+
+export async function getChapterRange(bookId: string, startId: string, endId: string): Promise<import("./types").ChapterRange> {
+  const path = `/books/${encodeURIComponent(bookId)}/chapter-range?start_chapter_id=${encodeURIComponent(startId)}&end_chapter_id=${encodeURIComponent(endId)}`;
+  const result = await request<unknown>("GET", path, undefined, 200);
+  if (!validChapterRange(result, bookId, startId, endId)) throw new ApiError(200, "unreadable");
   return result;
 }
