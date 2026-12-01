@@ -12,6 +12,8 @@ import {
   type BookChapters,
 } from "./repo.js";
 import { checkContent } from "./validate.js";
+import { isRangeBookId, isRangeChapterId } from "./chapter-range.js";
+import { readOwnedChapterRange } from "./chapter-range-repo.js";
 
 type CreateChapterBody = { content: string; source?: "draft_edit" | "import" };
 
@@ -164,6 +166,31 @@ export function registerCorpusRoutes(app: FastifyInstance, { pool }: Deps): void
     const chapters = await listBookChapters(pool, id, ownerId);
     if (!chapters) throw bookNotFound();
     return { chapters };
+  });
+
+  app.get<{ Params: ChapterParams }>(bookChaptersPath.replace("/chapters", "/chapter-range"), async (request, reply) => {
+    const ownerId = requireUser(request);
+    const { id } = request.params;
+    if (!isRangeBookId(id)) throw bookNotFound();
+    const url = request.raw.url ?? "";
+    const separator = url.indexOf("?");
+    const query = new URLSearchParams(separator === -1 ? "" : url.slice(separator + 1));
+    const start = query.getAll("start_chapter_id"), end = query.getAll("end_chapter_id");
+    let entries = 0;
+    query.forEach(() => { entries++; });
+    if (entries !== 2 || start.length !== 1 || end.length !== 1) {
+      throw new AppError(400, "validation_failed", "Request validation failed", {
+        errors: [{ path: "", message: "must contain exactly one start_chapter_id and one end_chapter_id" }],
+      });
+    }
+    const errors: { path: string; message: string }[] = [];
+    if (!isRangeChapterId(start[0])) errors.push({ path: "/start_chapter_id", message: "must be a chapter ID" });
+    if (!isRangeChapterId(end[0])) errors.push({ path: "/end_chapter_id", message: "must be a chapter ID" });
+    if (errors.length) throw new AppError(400, "validation_failed", "Request validation failed", { errors });
+    const result = await readOwnedChapterRange(pool, ownerId, id, start[0]!, end[0]!);
+    if (result.kind === "book_not_found") throw bookNotFound();
+    if (result.kind === "chapter_not_found") throw chapterNotFound();
+    return reply.header("Cache-Control", "no-store").code(200).send(result.range);
   });
 
   app.get<{ Params: ChapterParams }>(chapterPath + "/history", async (request, reply) => {
