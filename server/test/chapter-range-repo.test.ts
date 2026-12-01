@@ -12,7 +12,7 @@ test("owner-only canonical order, missing, empty and released",async()=>{
   expect(await read(K,B,C)).toEqual({kind:"ok",range:dto(B,C,[B,A,C])});
   expect(await read(K,D,B)).toEqual({kind:"ok",range:dto(B,D,[B,A,C,D])});
   expect(await read(K,B,C,"usr_bb")).toEqual({kind:"book_not_found"});
-  for(const [book,end] of [[K,E],[K,G],[Z,A]]) expect(await read(book,A,end)).toEqual({kind:"chapter_not_found"});
+  for(const [book,end] of [[K,E],[K,G],[Z,A]] as const) expect(await read(book,A,end)).toEqual({kind:"chapter_not_found"});
   expect(await protectedState(pool)).toEqual(before);
   await pool.query("UPDATE books SET status='released' WHERE id=$1",[K]);
   const released=await protectedState(pool);
