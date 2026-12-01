@@ -16,7 +16,7 @@ test("reverse range, one synchronous admission, independently cloned confirmatio
   expect(h.result.current.state).toMatchObject({phase:"editing",expectedIds:[B,A,C]});
   let promise!:Promise<void>;
   act(()=>{promise=h.result.current.confirm(K,ids);void h.result.current.confirm(K,ids);});
-  expect(h.result.current.state?.phase).toBe("checking");expect(get).toHaveBeenCalledExactlyOnceWith(K,C,B);
+  expect(h.result.current.state?.phase).toBe("checking");expect(get).toHaveBeenCalledTimes(1);expect(get).toHaveBeenCalledWith(K,C,B);
   await act(async()=>{pending.resolve(selected);await promise;});
   expect(h.result.current.state?.phase).toBe("confirmed");
   const clone=h.result.current.getConfirmed()!;clone.chapter_ids.pop();clone.scope.chapters.from=D;
