@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { resolveChapterRange } from "../src/corpus/chapter-range.js";
 
 const K = "bk_000000000001";
-const [A,B,C,D,E,G] = ["a","b","c","d","e","f"].map(x => "ch_00000000000" + x);
+const A="ch_00000000000a", B="ch_00000000000b", C="ch_00000000000c", D="ch_00000000000d", E="ch_00000000000e", G="ch_00000000000f";
 const ids = Object.freeze([B,A,C,D]);
 const dto = (from: string, to: string, chapter_ids: string[]) => ({ scope: { books: [K], chapters: { from, to } }, chapter_ids });
 
