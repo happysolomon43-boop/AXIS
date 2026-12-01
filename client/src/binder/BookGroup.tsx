@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createChapter, listRevisionChapters, pullBackChapter, endChapterRevision } from "../api/endpoints";
 import { ApiError } from "../api/http";
 import type { BookRow, RevisionChapterListItem } from "../api/types";
@@ -7,6 +7,8 @@ import { AxisMotif, ChevronGlyph } from "../glyphs";
 import { canPullBack, canEndRevision, ChapterRow } from "./ChapterRow";
 import { useOverlayExit } from "../shell/useOverlayExit";
 import { fadeOutDriver } from "../shell/overlayExitMotion";
+import { ChapterRangeContext } from "./chapterRange";
+import { chapterRowName } from "./format";
 
 type ChapterList = { state: "loading" | "failed" } | { state: "ready"; items: RevisionChapterListItem[] };
 type GroupState = { list: ChapterList; expanded: boolean; adding: boolean; addFailed: boolean; selectedId: string | null };
@@ -143,6 +145,8 @@ export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId =
   const pullBack = useContext(PullBackContext);
   if (!pullBack) throw new Error("BookGroup requires its Binder controller");
   const controller = useRef(pullBack); controller.current = pullBack;
+  const range = useContext(ChapterRangeContext);
+  const rangeRef = useRef(range); rangeRef.current = range;
   const [view, setView] = useState<GroupState>({list:{state:"loading"}, expanded:initiallyExpanded, adding:false, addFailed:false, selectedId:null});
   const current = useRef(view);
   const latestRead = useRef(0);
@@ -159,6 +163,69 @@ export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId =
   const chapterList = useRef<HTMLOListElement>(null);
   const toggleButton = useRef<HTMLButtonElement>(null);
   const focusAfterRead = useRef<{id:string|null; previous:Element|null} | null>(null);
+  const rangeId = useId(), rangeHeadingId = useId(), rangeStartId = useId(), rangeEndId = useId();
+  const rangeOpener = useRef<HTMLButtonElement>(null);
+  const rangeSection = useRef<HTMLElement>(null);
+  const rangeStart = useRef<HTMLSelectElement>(null);
+  const rangeRefresh = useRef<HTMLButtonElement>(null);
+  const focusRangeStart = useRef(false);
+  const lastRangeFocus = useRef<HTMLElement|null>(null);
+  const activeRange = range?.state?.bookId === book.id ? range.state : null;
+
+  function focusOrigin(opener = true) {
+    const button = opener && rangeOpener.current?.isConnected ? rangeOpener.current
+      : toggleButton.current?.isConnected ? toggleButton.current
+      : document.querySelector<HTMLButtonElement>('[data-part="binder-door"]');
+    button?.focus();
+  }
+  function clearRangeForList() {
+    focusRangeStart.current = false;
+    if (rangeSection.current?.contains(document.activeElement) || rangeOpener.current === document.activeElement)
+      focusOrigin(false);
+    rangeRef.current?.clear(book.id);
+  }
+  function currentRangeIds(): string[] | null {
+    const live = current.current;
+    if (!mounted.current || !live.expanded || live.list.state !== "ready" || live.list.items.length === 0) return null;
+    return live.list.items.map(row => row.id);
+  }
+  function clearRange(returnFocus = true) {
+    focusRangeStart.current = false;
+    if (returnFocus) focusOrigin();
+    rangeRef.current?.clear(book.id);
+  }
+  function openRange() {
+    const ctl = rangeRef.current, ids = currentRangeIds();
+    if (!ctl || !ids) return;
+    if (ctl.state?.bookId === book.id) { clearRange(); return; }
+    controller.current.disposeMenu();
+    focusRangeStart.current = true;
+    ctl.open(book.id,ids,current.current.selectedId);
+  }
+  function changeRangeEndpoint(which: "start"|"end", id: string) {
+    const ids = currentRangeIds();
+    if (ids) rangeRef.current?.setEndpoint(book.id,which,id,ids);
+  }
+  function confirmRange() {
+    const ids = currentRangeIds();
+    if (ids) void rangeRef.current?.confirm(book.id,ids);
+  }
+  useLayoutEffect(() => {
+    if (activeRange && focusRangeStart.current && rangeStart.current) {
+      focusRangeStart.current = false;
+      rangeStart.current.focus();
+    }
+    if (activeRange?.phase === "changed") {
+      const previous = lastRangeFocus.current;
+      if (previous && !previous.isConnected && document.activeElement === document.body) rangeRefresh.current?.focus();
+    }
+  }, [activeRange]);
+  useLayoutEffect(() => () => {
+    if (rangeSection.current?.contains(document.activeElement) || rangeOpener.current === document.activeElement)
+      document.querySelector<HTMLButtonElement>('[data-part="binder-door"]')?.focus();
+    rangeRef.current?.clear(book.id);
+  }, [book.id]);
+
 
   function rowOpen(id: string | null) {
     if (id === null || !current.current.expanded) return null;
@@ -237,7 +304,7 @@ export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId =
   const read = useCallback(async (blocking:boolean,write?:{failed:boolean;previousCount:number},forAttempt?:Attempt) => {
     const number=++latestRead.current;
     const cut=generation.current;
-    if(blocking)update({list:{state:"loading"}});
+    if(blocking){clearRangeForList();update({list:{state:"loading"}});}
     let items:RevisionChapterListItem[]|null=null;
     try{items=(await listRevisionChapters(book.id)).chapters;}catch{/* Preserve last admitted rows for a silent read. */}
     if(!mounted.current)return;
@@ -261,6 +328,8 @@ export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId =
       const old=previous.list;
       const addFailed=write?write.failed&&items.length<=write.previousCount:
         previous.addFailed&&(old.state==="ready"?items.length<=old.items.length:items.length===0);
+      if (!items.length && (rangeSection.current?.contains(document.activeElement) || rangeOpener.current === document.activeElement)) focusOrigin(false);
+      rangeRef.current?.admitList(book.id,items.map(row=>row.id));
       admitted.current={sequence:number,items};
       update({list:{state:"ready",items},adding:false,addFailed,selectedId:nextSelected});
     }else if(items===null&&visible&&(blocking||write)&&number===latestRead.current){
@@ -307,6 +376,7 @@ export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId =
     const expanded=!current.current.expanded, ctl=controller.current;
     generation.current++;
     if (!expanded) {
+      clearRangeForList();
       if (group.current?.querySelector('[data-part="chapters"]')?.contains(document.activeElement)) {
         toggleButton.current?.focus();
       }
@@ -458,6 +528,15 @@ export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId =
 
   const {list,expanded,adding,addFailed,selectedId}=view;
   const state=list.state==="ready"&&list.items.length===0?"empty":list.state;
+  const rangeEligible = !!range && expanded && list.state === "ready" && list.items.length > 0;
+  const visibleRange = rangeEligible ? activeRange : null;
+  const rangeStatus = visibleRange === null ? null : visibleRange.phase === "editing"
+    ? copy["binder.range.candidateCount"](visibleRange.expectedIds.length)
+    : visibleRange.phase === "confirmed"
+      ? copy["binder.range.selectedCount"](visibleRange.confirmed!.chapter_ids.length)
+      : copy[`binder.range.${visibleRange.phase}`];
+  const rangeMemberIds = new Set(visibleRange?.phase === "confirmed" ? visibleRange.confirmed?.chapter_ids
+    : visibleRange?.phase === "changed" ? [] : visibleRange?.expectedIds);
   const pending=pullBack.attempt;
   const unsettled=pending?.bookId===book.id&&(pending.phase==="unsettled"||pending.phase==="checking");
   const status=pullBack.failure?.bookId===book.id?pullBack.failure.message:null;
@@ -481,8 +560,54 @@ export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId =
           </button>
           {addFailed&&<p className="ax-status ax-binder-status" role="alert" data-part="add-failure">{copy["binder.addFailed"]}</p>}
         </div>}
+        {rangeEligible && <button ref={rangeOpener} type="button" data-part="select-range"
+          className="ax-button ax-button--quiet ax-range__open" aria-expanded={visibleRange !== null}
+          aria-controls={visibleRange ? rangeId : undefined} onClick={openRange}>{copy["binder.range.open"]}</button>}
+        {visibleRange && list.state === "ready" && <section ref={rangeSection} id={rangeId} data-part="chapter-range"
+          className="ax-range" data-state={visibleRange.phase} aria-labelledby={rangeHeadingId}
+          onFocusCapture={event => { lastRangeFocus.current = event.target as HTMLElement; }}
+          onBlurCapture={event => {
+            if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget as Node)) lastRangeFocus.current = null;
+          }}
+          onKeyDown={event => {
+            if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing || event.altKey ||
+              event.ctrlKey || event.metaKey || event.shiftKey || (event.target as Element).closest("select")) return;
+            event.preventDefault(); event.stopPropagation(); clearRange();
+          }}>
+          <h3 className="ax-range__heading" id={rangeHeadingId}>{copy["binder.range.label"]}</h3>
+          {visibleRange.phase !== "changed" && <>
+            <div className="ax-range__field">
+              <label className="ax-range__label" htmlFor={rangeStartId}>{copy["binder.range.start"]}</label>
+              <select ref={rangeStart} className="ax-range__select" id={rangeStartId} data-part="range-start"
+                value={visibleRange.startId} onChange={event=>changeRangeEndpoint("start",event.currentTarget.value)}>
+                {list.items.map((item,index)=><option key={item.id} value={item.id}>{chapterRowName(index+1,item.title)}</option>)}
+              </select>
+            </div>
+            <div className="ax-range__field">
+              <label className="ax-range__label" htmlFor={rangeEndId}>{copy["binder.range.end"]}</label>
+              <select className="ax-range__select" id={rangeEndId} data-part="range-end"
+                value={visibleRange.endId} onChange={event=>changeRangeEndpoint("end",event.currentTarget.value)}>
+                {list.items.map((item,index)=><option key={item.id} value={item.id}>{chapterRowName(index+1,item.title)}</option>)}
+              </select>
+            </div>
+          </>}
+          <p className="ax-range__status" data-part="range-status"
+            role={visibleRange.phase === "failed" || visibleRange.phase === "changed" ? "alert" : "status"}>{rangeStatus}</p>
+          <div className="ax-range__actions">
+            {visibleRange.phase === "changed" ? <button ref={rangeRefresh} type="button" data-part="range-refresh"
+              className="ax-button ax-button--secondary ax-range__action" onClick={()=>{
+                clearRange(false); focusOrigin(false); void read(true);
+              }}>{copy["binder.range.refresh"]}</button> :
+              <button type="button" data-part="range-confirm" className="ax-button ax-button--secondary ax-range__action"
+                aria-disabled={visibleRange.phase === "checking" || visibleRange.phase === "confirmed" || undefined}
+                onClick={confirmRange}>{copy[visibleRange.phase === "failed" ? "binder.range.retry" : "binder.range.confirm"]}</button>}
+            <button type="button" data-part="range-clear" className="ax-button ax-button--quiet ax-range__action"
+              onClick={()=>clearRange()}>{copy["binder.range.clear"]}</button>
+          </div>
+        </section>}
         {list.state==="ready"&&state!=="empty"&&<ol ref={chapterList} className="ax-binder-chapter-list" data-part="chapter-list">
           {list.items.map((item,index)=><ChapterRow key={item.id} item={item} position={index+1} current={item.id===openChapterId}
+            rangeMember={rangeMemberIds.has(item.id) ? visibleRange?.phase === "confirmed" ? "confirmed" : "proposed" : undefined}
             selected={selectedId===item.id} menuOpen={pullBack.menuTarget?.bookId===book.id&&pullBack.menuTarget.chapterId===item.id}
             menuInstance={pullBack.overlay.current?.payload.bookId===book.id&&pullBack.overlay.current.payload.chapterId===item.id?pullBack.overlay.current.instance:undefined}
             attachExitElement={pullBack.overlay.attachExitElement}
