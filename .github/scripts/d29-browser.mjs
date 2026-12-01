@@ -42,7 +42,7 @@ async function focusThroughKeyboard(page,l){
   await l.focus();await page.keyboard.press("Tab");await page.keyboard.press("Shift+Tab");
   assert.ok(await l.evaluate(e=>document.activeElement===e&&e.matches(":focus-visible")));
 }
-async function expectText(l,text){await l.waitFor();assert.equal(await l.textContent(),text);}
+async function expectText(l,text){await l.filter({hasText:text}).waitFor({state:"visible"});assert.equal(await l.textContent(),text);}
 async function selected(page,start,end){
   await part(page,"range-start").selectOption(start);
   await part(page,"range-end").selectOption(end);
