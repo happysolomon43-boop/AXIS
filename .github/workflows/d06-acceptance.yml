@@ -319,3 +319,25 @@ jobs:
           name: d30-browser-evidence
           path: ${{ runner.temp }}/axis-d30-browser
           if-no-files-found: ignore
+
+      - name: Install D30 native zoom verification tooling (CI only)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends xvfb xauth xdotool openbox
+      - name: D30 native desktop zoom, transparency, released and locked Book scope
+        env:
+          AXIS_BROWSER_MODULE: ${{ runner.temp }}/axis-browser/node_modules/playwright/index.mjs
+        run: |
+          xvfb-run -a -s '-screen 0 1600x1000x24' bash -ec '
+            openbox > "$RUNNER_TEMP/d30-openbox.log" 2>&1 &
+            wm=$!
+            trap "kill $wm 2>/dev/null || true" EXIT
+            node .github/scripts/d30-native.mjs
+          '
+      - name: Retain D30 native browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: d30-native-evidence
+          path: ${{ runner.temp }}/axis-d30-native
+          if-no-files-found: error

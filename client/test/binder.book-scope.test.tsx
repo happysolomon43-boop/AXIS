@@ -1,7 +1,7 @@
 import {act,fireEvent,render,screen,waitFor,within} from "@testing-library/react";
 import {expect,test,vi} from "vitest";
 import {Binder} from "../src/binder/Binder";
-import {deferred,mockApi} from "./helpers";
+import {createdChapter,deferred,mockApi} from "./helpers";
 import {A,B,C,D,E,K,K2,dto,error,inserted,listPath,rangePath,reply,rows,rows2,tree,ids} from "./chapterRangeFixtures";
 const path=(book=K)=>`/api/books/${book}/book-scope`;
 const scope=(chapter_ids=[...ids],book=K)=>({scope:{books:[book]},chapter_ids});
@@ -97,7 +97,7 @@ test("first scene reconciles an active empty Book scope with the actual admitted
   for(const lost of [false,true]){
     const write=deferred<ReturnType<typeof reply>|"network">(), reread=deferred<ReturnType<typeof reply>>();
     const onOpen=vi.fn();
-    const version={id:"ver_00000000000a",chapter_id:A,parent_version_id:null,source:"draft_edit",content_hash:"0".repeat(64),word_count:0,created_at:"2026-01-01T00:00:00.000Z"};
+    const version={...createdChapter.version,chapter_id:A};
     const api=mockApi([{method:"GET",path:listPath(),reply:(_c,n)=>n===0?reply({chapters:[]}):reread.promise},
       {method:"GET",path:path(),reply:reply(scope([]))},
       {method:"POST",path:`/api/books/${K}/chapters`,reply:()=>write.promise}]);
