@@ -15,7 +15,7 @@ test("one synchronous check, clone, full Book vs range grammar",async()=>{
   expect(h.result.current.bookState).toMatchObject({phase:"editing",expectedIds:ids});
   let first!:Promise<void>;
   act(()=>{first=h.result.current.confirmBook(K,ids);void h.result.current.confirmBook(K,ids);void h.result.current.confirm(K,ids);});
-  expect(h.result.current.bookState?.phase).toBe("checking");expect(get).toHaveBeenCalledExactlyOnceWith(K);
+  expect(h.result.current.bookState?.phase).toBe("checking");expect(get).toHaveBeenCalledTimes(1);expect(get).toHaveBeenCalledWith(K);
   await act(async()=>{pending.resolve(scope());await first;});
   expect(h.result.current.bookState?.phase).toBe("confirmed");expect(h.result.current.getConfirmed()).toBeNull();
   const result=h.result.current.getConfirmedScope()!;result.scope.books[0]=K2;result.chapter_ids.pop();
