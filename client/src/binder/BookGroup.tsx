@@ -88,7 +88,7 @@ export function usePullBackController() {
   const published = useRef<Attempt | null>(null);
   const listeners = useRef(new Set<() => void>()).current;
   const groups = useRef(new Map<string, {dispatch:ToolbarPullBackPort["dispatch"]; availability:ToolbarPullBackPort["availability"]; hasChapter:(chapterId:string)=>boolean}>()).current;
-  const port = useRef<ToolbarPullBackPort>({
+  const port: ToolbarPullBackPort = useRef<ToolbarPullBackPort>({
     start(request, acquireHold, finishHold) {
       return port.dispatch(request,acquireHold,finishHold)==="available";
     },
@@ -595,6 +595,11 @@ export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId =
       currentController.setFailure(null);
       applyLanding(a);
       currentController.end(a);
+      // A concurrent explicit scope refresh may have replaced the ready list
+      // with a blocking read. The completion fence invalidated that read, so
+      // replace it rather than leaving an expanded Book permanently loading.
+      // Ordinary End success with an admitted ready list still makes no GET.
+      if(current.current.expanded && current.current.list.state==="loading") void read(true);
     }catch(error){
       if(!liveAttempt(a))return;
       const currentController=controller.current;

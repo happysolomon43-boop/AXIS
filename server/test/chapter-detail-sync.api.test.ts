@@ -61,11 +61,25 @@ test("AXB-0188 AC1: five legal sync pairs, exact projection and no read mutation
     return d;
   };
   await check("in_book",true);
+  const headBefore=(await pool.query("SELECT content, editor_document, paragraph_lineage FROM chapter_drafts WHERE chapter_id=$1",[chapter])).rows[0];
+  expect(headBefore.editor_document).not.toBeNull();
   await pull();
   const marked=await check("being_revised",true);
   expect(marked.version?.id).not.toBe(V);
   expect(marked.scenes[0]?.pov_hint).toBe("Mara");
-  await edit(marked.version!.id,0);
+  // Pull back carries an admitted structured head to its new immutable base.
+  // Prove the exact pair and revision before testing the five sync states.
+  const heads=(await pool.query("SELECT base_version, revision, content, editor_document, paragraph_lineage FROM chapter_drafts WHERE chapter_id=$1",[chapter])).rows;
+  expect(heads).toEqual([{...headBefore,base_version:marked.version!.id,revision:1}]);
+  const stale=await app.inject({method:"PUT",url:path+"/draft",headers:owner,payload:{
+    content:"River changed.",base_version:marked.version!.id,base_revision:0,
+  }});
+  expect(stale.statusCode).toBe(409);
+  expect(stale.json().error).toEqual({code:"conflict",message:"Draft is out of date",details:{
+    reason:"revision",current_version:marked.version!.id,current_revision:1,
+  }});
+  expect((await pool.query("SELECT base_version, revision, content, editor_document, paragraph_lineage FROM chapter_drafts WHERE chapter_id=$1",[chapter])).rows).toEqual(heads);
+  await edit(marked.version!.id,1);
   await check("being_revised",false);
   const marks=(await pool.query("SELECT revision_token FROM chapter_pullbacks WHERE chapter_id=$1",[chapter])).rows;
   const end=await app.inject({method:"POST",url:path+"/end-revision",headers:owner,payload:{expected_active_version_id:V,expected_revision_token:marks[0].revision_token}});
