@@ -31,7 +31,7 @@ const composite=(front,back)=>{
 };
 const lum=s=>color(s).rgb.map(x=>x<=.04045?x/12.92:((x+.055)/1.055)**2.4).reduce((a,b,i)=>a+b*[.2126,.7152,.0722][i],0);
 const ratio=(a,b)=>(Math.max(lum(a),lum(b))+.05)/(Math.min(lum(a),lum(b))+.05);
-const report={zoom:[],locked:[],released:[],commands:[],firstScene:null,protectedStateUnchanged:false};
+const report={zoom:[],rangeZoom:[],locked:[],released:[],commands:[],firstScene:null,protectedStateUnchanged:false};
 function floor(record,label,ink,fill,minimum){
   const value=ratio(ink,fill);
   record.contrast.push({label,value,minimum});
@@ -116,6 +116,58 @@ async function checkLocked(page,origin,generated,requests){
     await page.unroute(endpoint);
   }
 }
+async function enabledSecondary(page,control,entry,fill,touch){
+  assert.equal(await control.getAttribute("aria-disabled"),null);
+  const measure=async(label)=>{
+    const ink=await css(control,"color"),background=composite(await css(control,"background-color"),fill);
+    const border=await css(control,"border-top-color");
+    floor(entry,label+" text",ink,background,4.5);
+    floor(entry,label+" border inside",border,background,3);
+    floor(entry,label+" border outside",border,fill,3);
+  };
+  await page.mouse.move(0,0);await measure("enabled resting");
+  if(!touch){
+    await control.hover();await measure("enabled hover");
+    await page.mouse.down();
+    try{await measure("enabled pressed");}
+    finally{await page.mouse.move(0,0);await page.mouse.up();}
+  }
+}
+async function rangeAtZoom(page,origin,binder,entry,touch){
+  const group=part(origin,"chapter-range"),opener=part(origin,"select-range"),start=part(origin,"range-start"),end=part(origin,"range-end");
+  const confirm=part(origin,"range-confirm"),clear=part(origin,"range-clear"),status=part(origin,"range-status");
+  await opener.click();await start.selectOption(B);await end.selectOption(C);
+  await expectText(status,"3 chapters in range.");
+  const fill=await css(binder,"background-color"),raised=await css(start,"background-color");
+  floor(entry,"status",await css(status,"color"),fill,7);
+  for(const label of await group.locator("label").all())floor(entry,"field label",await css(label,"color"),fill,4.5);
+  for(const control of [start,end]){
+    floor(entry,"select text",await css(control,"color"),raised,4.5);
+    floor(entry,"select border inside",await css(control,"border-top-color"),raised,3);
+    floor(entry,"select border outside",await css(control,"border-top-color"),fill,3);
+  }
+  await enabledSecondary(page,confirm,entry,fill,touch);
+  await confirm.click();await expectText(status,"3 chapters selected.");
+  for(const control of [opener,start,end,confirm,clear]){
+    await focusThroughKeyboard(page,control);
+    const g=await control.evaluate(e=>{const s=getComputedStyle(e),r=e.getBoundingClientRect(),b=e.closest('[data-region="binder"]').getBoundingClientRect();return {width:r.width,height:r.height,left:r.left,right:r.right,hostLeft:b.left,hostRight:b.right,outline:s.outlineWidth,offset:s.outlineOffset,color:s.outlineColor,transition:s.transitionDuration,animation:s.animationName,tag:e.tagName};});
+    assert.ok(g.width>=(touch?44:32)-.1&&g.height>=(touch?44:32)-.1,JSON.stringify(g));
+    assert.ok(g.left>=g.hostLeft+3&&g.right<=g.hostRight-3,JSON.stringify(g));
+    assert.equal(g.outline,"2px");assert.equal(g.offset,"2px");assert.equal(g.transition,"0s");assert.equal(g.animation,"none");
+    floor(entry,"focus outside",g.color,fill,3);if(g.tag==="SELECT")floor(entry,"select focus inside",g.color,raised,3);
+    entry.controls.push(g);
+  }
+  for(const member of await part(origin,"range-member").all()){
+    const ground=composite(await member.evaluate(e=>getComputedStyle(e.parentElement).backgroundColor),fill);
+    floor(entry,"range member",await css(member,"color"),ground,4.5);
+    floor(entry,"range rule",await css(member.locator("path"),"stroke"),ground,3);
+  }
+  assert.ok(await group.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
+  assert.ok(await binder.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+  await group.screenshot({path:join(output,"range-zoom-200-"+entry.theme+"-"+touch+".png"),animations:"disabled"});
+  await clear.click();
+}
 async function runContext(browser,touch,generated){
   const context=await browser.newContext({viewport:null,hasTouch:touch,reducedMotion:"reduce"});
   await context.addInitScript(id=>localStorage.setItem("axis.lastSeriesId",id),S);
@@ -144,6 +196,13 @@ async function runContext(browser,touch,generated){
       const fill=await css(binder,"background-color");
       assert.equal(color(fill).alpha,1);
       const entry={theme,touch,rtl:true,reducedTransparency:true,...zoomRecord,contrast:[],controls:[]};
+      // Exercise an enabled secondary action on the same actual zoomed ground.
+      await clear.click();await opener.click();await expectText(status,"4 chapters in this Book.");
+      const beforeConfirm=requests.filter(r=>r.kind==="book").length;
+      await enabledSecondary(page,confirm,entry,fill,touch);
+      assert.equal(requests.filter(r=>r.kind==="book").length,beforeConfirm);
+      await confirm.click();await expectText(status,"Book selected. 4 chapters.");
+      assert.equal(requests.filter(r=>r.kind==="book").length,beforeConfirm+1);
       floor(entry,"status",await css(status,"color"),fill,7);
       floor(entry,"inert border",await css(confirm,"border-top-color"),fill,3);
       for(const control of [opener,confirm,clear]){
@@ -157,12 +216,17 @@ async function runContext(browser,touch,generated){
       for(const member of await part(origin,"range-member").all()){
         const ground=composite(await member.evaluate(e=>getComputedStyle(e.parentElement).backgroundColor),fill);
         floor(entry,"member",await css(member,"color"),ground,4.5);
+        floor(entry,"member rule",await css(member.locator("path"),"stroke"),ground,3);
         assert.equal(await css(member,"opacity"),"1");
       }
       assert.ok(await binder.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
       assert.ok(await group.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
       report.zoom.push(entry);await group.screenshot({path:join(output,"zoom-200-"+theme+"-"+touch+".png"),animations:"disabled"});
+      const rangeEntry={theme,touch,rtl:true,...zoomRecord,contrast:[],controls:[]};
+      await rangeAtZoom(page,origin,binder,rangeEntry,touch);
+      report.rangeZoom.push(rangeEntry);
+      await opener.click();await confirm.click();await expectText(status,"Book selected. 4 chapters.");
     }
     await resetZoom(page,cdp);
     await page.evaluate(()=>document.documentElement.dir="ltr");
