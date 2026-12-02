@@ -286,3 +286,18 @@ test("an edit beyond the full encoded Draft envelope is refused before mounted p
   expect(ui.puts()).toHaveLength(1);
   expect(ui.part("editor-capacity-failure")).toBeNull();
 });
+
+test("a below-8-MiB edit exceeding the raw scalar limit is refused before publication",async()=>{
+  const ui=mountDraft({put:reply(putOk(1))});
+  await ui.loaded();fakeClock();
+  const view=ui.view(),prior=view.state;
+  // ASCII remains under the encoded envelope, but the raw content alone exceeds 1,000,000 scalars.
+  act(()=>view.dispatch(view.state.tr.insertText("x".repeat(1_000_001),2)));
+  expect(view.state).toBe(prior);
+  expect(ui.part("editor-capacity-failure")).toHaveTextContent("This edit exceeds the draft storage limit. No changes were applied.");
+  expect(unloadPrevented()).toBe(false);
+  await advance(60000);expect(ui.puts()).toHaveLength(0);
+  edit(view);await advance(2000);
+  expect(ui.puts()).toHaveLength(1);
+  expect(ui.part("editor-capacity-failure")).toBeNull();
+});

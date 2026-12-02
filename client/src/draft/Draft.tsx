@@ -9,7 +9,7 @@ import type { ToolbarPullBackRequest, ToolbarHoldOutcome, ToolbarPullBackPort, T
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { Node } from "prosemirror-model";
 import type { EditorView } from "prosemirror-view";
-import { captureSnapshot, getSnapshotCapture, getEditorLineageState, getDraftSync, getWriteReceipt, isDefiniteWriteFailure, putEditorDraft, writeChapter, editorDraftBody, EDITOR_DRAFT_BODY_LIMIT, getChapter } from "../api/endpoints";
+import { captureSnapshot, getSnapshotCapture, getEditorLineageState, getDraftSync, getWriteReceipt, isDefiniteWriteFailure, putEditorDraft, writeChapter, editorDraftBody, EDITOR_DRAFT_BODY_LIMIT, getChapter, validStoredContent } from "../api/endpoints";
 import { ApiError } from "../api/http";
 import type { CaptureRequest, CaptureResult, ChapterSync, EditorLineageState, EditorDocument, ParagraphLineageRecord, WriteOperation, WriteRequest, WriteResult } from "../api/types";
 import { syncChip } from "../binder/format";
@@ -129,9 +129,28 @@ function autosavePayload(s:Ready) {
   const body=editorDraftBody(content,s.loadedVersionId,s.headRevision,document,lineage);
   return {doc,document,lineage,content,serialized:JSON.stringify(body)};
 }
-function encodedDraftSize(s:Ready) {
+function fitsLogicalDraftLimits(payload: ReturnType<typeof autosavePayload>) {
+  if (!validStoredContent(payload.content) || payload.document.length < 1 ||
+      payload.document.length > 1_000_000 || payload.lineage.length > 1_000_000) return false;
+  let units = 0;
+  for (const item of payload.document) {
+    if (!validStoredContent(item.text)) return false;
+    units += item.text.length;
+  }
+  // A UTF-16 unit count within the bound also proves the scalar count fits.
+  if (units <= 1_000_000) return true;
+  let scalars = 0;
+  for (const item of payload.document) {
+    for (const _scalar of item.text) if (++scalars > 1_000_000) return false;
+  }
+  return true;
+}
+function capacityPayload(s:Ready) {
   // Reserve the maximum legal coordinate width for future guarded writes.
-  return new TextEncoder().encode(autosavePayload({...s,headRevision:2147483647}).serialized).byteLength;
+  return autosavePayload({...s,headRevision:2147483647});
+}
+function encodedDraftSize(payload:ReturnType<typeof autosavePayload>) {
+  return new TextEncoder().encode(payload.serialized).byteLength;
 }
 function locked(s: Snapshot) {
   return s.state === "ready" && (s.toolbarHold || s.capturing || s.phase !== null || s.autosaveInFlight || due(s) || (dirty(s) && !kept(s)));
@@ -361,8 +380,9 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
     const number = generation.current;
     const timer = window.setTimeout(() => {
       if (!isCurrent(number) || ordinarySnapshot.current !== snapshot || current.current.state !== "ready") return;
-      const {doc:docSent,document:documentSent,lineage:lineageSent,content,serialized}=autosavePayload(snapshot);
-      if (new TextEncoder().encode(serialized).byteLength > EDITOR_DRAFT_BODY_LIMIT) {
+      const payload=autosavePayload(snapshot);
+      const {doc:docSent,document:documentSent,lineage:lineageSent,content,serialized}=payload;
+      if (!fitsLogicalDraftLimits(payload) || encodedDraftSize(payload) > EDITOR_DRAFT_BODY_LIMIT) {
         update({...current.current,rejectedAutosaveBody:serialized,failedAt:Date.now()});
         return;
       }
@@ -960,10 +980,13 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
   function admitPair(doc:Node,lineage:ParagraphLineageRecord[]):boolean {
     const s=current.current;
     if(s.state!=="ready"||busy(s))return false;
-    const candidate=encodedDraftSize({...s,doc,lineage});
-    if(candidate<=EDITOR_DRAFT_BODY_LIMIT)return true;
-    // Existing oversize manuscripts must remain editable toward a fitting pair.
-    if(candidate<encodedDraftSize(s))return true;
+    const payload=capacityPayload({...s,doc,lineage});
+    if(fitsLogicalDraftLimits(payload)){
+      const candidate=encodedDraftSize(payload);
+      if(candidate<=EDITOR_DRAFT_BODY_LIMIT)return true;
+      // Existing transport-oversize manuscripts must remain editable toward a fitting pair.
+      if(candidate<encodedDraftSize(capacityPayload(s)))return true;
+    }
     setCapacityRejected(true);
     return false;
   }
@@ -1047,9 +1070,9 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
   const state = s.phase ?? (s.stopped ? "conflict" : (textDirty(s) || s.headProofRevoked) ? "unsaved" : "clean");
   const showConflict = s.stopped && (s.phase === null || s.phase === "reloading" || s.phase === "write-failed");
   const autosave = autosaveStatus(s);
-  const oversizedUnkept=autosave==="failed"&&s.rejectedAutosaveBody!==null&&
-    autosavePayload(s).serialized===s.rejectedAutosaveBody&&
-    new TextEncoder().encode(s.rejectedAutosaveBody).byteLength>EDITOR_DRAFT_BODY_LIMIT;
+  const rejectedPayload=autosave==="failed"&&s.rejectedAutosaveBody!==null?autosavePayload(s):null;
+  const oversizedUnkept=rejectedPayload!==null&&rejectedPayload.serialized===s.rejectedAutosaveBody&&
+    (!fitsLogicalDraftLimits(rejectedPayload)||encodedDraftSize(rejectedPayload)>EDITOR_DRAFT_BODY_LIMIT);
   const saveActive = active(s, "save");
   const sendActive = active(s, "send");
   const pullBackShown = pullBackVisible(s);
