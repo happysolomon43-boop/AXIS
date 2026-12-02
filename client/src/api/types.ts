@@ -146,3 +146,5 @@ export type ChapterRange = {
   scope: { books: [string]; chapters: { from: string; to: string } };
   chapter_ids: string[];
 };
+
+export type BookScope = { scope: { books: [string] }; chapter_ids: string[] };

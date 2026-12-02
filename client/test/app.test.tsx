@@ -209,6 +209,9 @@ test("AXB-0033 AC4 provides the shell regions, visual parts, Binder toggle and c
   await user.tab();
   expect(add).toHaveFocus();
   await user.tab();
+  const selectBook = screen.getByRole("button", { name: "Select Book" });
+  expect(selectBook).toHaveFocus();
+  await user.tab();
   expect(document.body).toHaveFocus();
 
   await user.click(door);

@@ -279,6 +279,12 @@ jobs:
       - name: D29 client transport, controller, DOM, design and accessibility
         working-directory: client
         run: npm test -- chapter-range-endpoint.test.ts binder.range-controller.test.tsx binder.chapter-range.test.tsx binder-range.design.test.ts binder-range.a11y.test.tsx
+      - name: D30 isolated Book scope resolver, owner snapshot, endpoint and failure probe
+        working-directory: server
+        run: npm test -- book-scope.test.ts book-scope-repo.test.ts book-scope.api.test.ts proof.book-scope.test.ts
+      - name: D30 strict transport, shared controller, Binder DOM, design and accessibility
+        working-directory: client
+        run: npm test -- book-scope-endpoint.test.ts binder.book-scope-controller.test.tsx binder.book-scope.test.tsx binder-book-scope.design.test.ts binder-book-scope.a11y.test.tsx binder-range.design.test.ts binder-range.a11y.test.tsx
       - name: D29 inherited Binder and toolbar interaction regressions
         working-directory: client
         run: npm test -- binder.chapter-menu.test.tsx binder.pullback-menu.test.tsx binder.pullback-notice.test.tsx shell.pullback-sync.test.tsx binder.toolbar-pullback.test.tsx draft.toolbar-pullback.test.tsx shell.toolbar-pullback.test.tsx proof.toolbar-pullback.test.tsx
@@ -300,4 +306,38 @@ jobs:
         with:
           name: d29-browser-evidence
           path: ${{ runner.temp }}/axis-d29-browser
+          if-no-files-found: error
+
+      - name: D30 actual Binder whole Book browser matrix
+        env:
+          AXIS_BROWSER_MODULE: ${{ runner.temp }}/axis-browser/node_modules/playwright/index.mjs
+        run: node .github/scripts/d30-browser.mjs
+      - name: Retain D30 browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: d30-browser-evidence
+          path: ${{ runner.temp }}/axis-d30-browser
+          if-no-files-found: ignore
+
+      - name: Install D30 native zoom verification tooling (CI only)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends xvfb xauth xdotool openbox
+      - name: D30 native desktop zoom, transparency, released and locked Book scope
+        env:
+          AXIS_BROWSER_MODULE: ${{ runner.temp }}/axis-browser/node_modules/playwright/index.mjs
+        run: |
+          xvfb-run -a -s '-screen 0 1600x1000x24' bash -ec '
+            openbox > "$RUNNER_TEMP/d30-openbox.log" 2>&1 &
+            wm=$!
+            trap "kill $wm 2>/dev/null || true" EXIT
+            node .github/scripts/d30-native.mjs
+          '
+      - name: Retain D30 native browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: d30-native-evidence
+          path: ${{ runner.temp }}/axis-d30-native
           if-no-files-found: error

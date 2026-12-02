@@ -14,8 +14,9 @@ export function canEndRevision(item:ChapterListItem):item is RevisionChapterList
 }
 
 export function ChapterRow({ item, position, current = false, locked = false, onOpen, onPullBack, onEndRevision, pendingPullBack, operationPending = false,
-  selected = false, menuOpen = false, menuInstance, attachExitElement, released = false, onSelect, onMenu, onDismiss, onMove, rangeMember }: {
+  selected = false, menuOpen = false, menuInstance, attachExitElement, released = false, onSelect, onMenu, onDismiss, onMove, rangeMember, scopeKind = "range" }: {
   rangeMember?: "proposed" | "confirmed";
+  scopeKind?: "range" | "book";
   item: ChapterListItem; position: number; current?: boolean; locked?: boolean; onOpen?: () => void;
   onPullBack?: (fromMenu: boolean) => void; onEndRevision?:()=>void; operationPending?:boolean; pendingPullBack?: string | null; selected?: boolean; menuOpen?: boolean; menuInstance?:number; attachExitElement?:(element:HTMLElement|null)=>void; released?: boolean;
   onSelect?: () => void; onMenu?: () => void; onDismiss?: () => void; onMove?: (direction: number) => void;
@@ -142,7 +143,9 @@ export function ChapterRow({ item, position, current = false, locked = false, on
         <svg aria-hidden="true" focusable="false" viewBox="0 0 16 1">
           <path d="M0 .5H16" stroke="currentColor" strokeWidth={1} fill="none" strokeLinecap="butt" strokeDasharray={rangeMember === "proposed" ? "4 3" : undefined}/>
         </svg>
-        {copy[rangeMember === "proposed" ? "binder.range.proposedMember" : "binder.range.confirmedMember"]}
+        {copy[scopeKind === "book"
+          ? rangeMember === "proposed" ? "binder.bookScope.proposedMember" : "binder.bookScope.confirmedMember"
+          : rangeMember === "proposed" ? "binder.range.proposedMember" : "binder.range.confirmedMember"]}
       </span>}
     </li>
   );

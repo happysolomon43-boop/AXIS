@@ -172,6 +172,54 @@ export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId =
   const lastRangeFocus = useRef<HTMLElement|null>(null);
   const activeRange = range?.state?.bookId === book.id ? range.state : null;
 
+  const bookScopeId = useId(), bookHeadingId = useId();
+  const bookOpener = useRef<HTMLButtonElement>(null);
+  const bookSection = useRef<HTMLElement>(null);
+  const bookConfirm = useRef<HTMLButtonElement>(null);
+  const bookRefresh = useRef<HTMLButtonElement>(null);
+  const focusBookConfirm = useRef(false);
+  const lastBookFocus = useRef<HTMLElement|null>(null);
+  const activeBook = range?.bookState?.bookId === book.id ? range.bookState : null;
+
+  function focusBookOrigin() {
+    (bookOpener.current?.isConnected ? bookOpener.current
+      : toggleButton.current?.isConnected ? toggleButton.current
+      : document.querySelector<HTMLButtonElement>('[data-part="binder-door"]'))?.focus();
+  }
+  function currentBookIds(): string[] | null {
+    const live = current.current;
+    if (!rangeRef.current?.scopeVisible || !mounted.current || !live.expanded || live.list.state !== "ready") return null;
+    return live.list.items.map(row => row.id);
+  }
+  function clearBook(returnFocus = true) {
+    focusBookConfirm.current = false;
+    if (returnFocus) focusBookOrigin();
+    rangeRef.current?.clear(book.id);
+  }
+  function openBook() {
+    const ctl = rangeRef.current, ids = currentBookIds();
+    if (!ctl || !ids) return;
+    if (ctl.bookState?.bookId === book.id) { clearBook(); return; }
+    controller.current.disposeMenu();
+    focusBookConfirm.current = true;
+    ctl.openBook(book.id,ids);
+  }
+  function confirmBook() {
+    const ids = currentBookIds();
+    if (ids) void rangeRef.current?.confirmBook(book.id,ids);
+  }
+  useLayoutEffect(() => {
+    if (activeBook && focusBookConfirm.current && bookConfirm.current) {
+      focusBookConfirm.current = false;
+      bookConfirm.current.focus();
+    }
+    if (activeBook?.phase === "changed") {
+      const previous = lastBookFocus.current;
+      if (previous && !previous.isConnected && document.activeElement === document.body) bookRefresh.current?.focus();
+    }
+    if (!activeBook) { lastBookFocus.current = null; focusBookConfirm.current = false; }
+  }, [activeBook]);
+
   function focusOrigin(opener = true) {
     const button = opener && rangeOpener.current?.isConnected ? rangeOpener.current
       : toggleButton.current?.isConnected ? toggleButton.current
@@ -180,7 +228,9 @@ export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId =
   }
   function clearRangeForList() {
     focusRangeStart.current = false;
-    if (rangeSection.current?.contains(document.activeElement) || rangeOpener.current === document.activeElement)
+    focusBookConfirm.current = false;
+    if (rangeSection.current?.contains(document.activeElement) || rangeOpener.current === document.activeElement ||
+        bookSection.current?.contains(document.activeElement) || bookOpener.current === document.activeElement)
       focusOrigin(false);
     rangeRef.current?.clear(book.id);
   }
@@ -221,7 +271,8 @@ export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId =
     }
   }, [activeRange]);
   useLayoutEffect(() => () => {
-    if (rangeSection.current?.contains(document.activeElement) || rangeOpener.current === document.activeElement)
+    if (rangeSection.current?.contains(document.activeElement) || rangeOpener.current === document.activeElement ||
+        bookSection.current?.contains(document.activeElement) || bookOpener.current === document.activeElement)
       document.querySelector<HTMLButtonElement>('[data-part="binder-door"]')?.focus();
     rangeRef.current?.clear(book.id);
   }, [book.id]);
@@ -368,7 +419,8 @@ export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId =
     if (previousToken.current===refreshToken) return;
     previousToken.current=refreshToken;
     const {expanded,adding,list}=current.current;
-    if (!expanded || list.state==="loading" || (list.state==="ready" && list.items.length===0)) return;
+    if (!expanded || list.state==="loading" ||
+        (list.state==="ready" && list.items.length===0 && !rangeRef.current?.hasBookScope(book.id))) return;
     if (adding) {pendingRefresh.current=true;return;}
     void read(list.state!=="ready");
   }, [refreshToken,read]);
@@ -402,7 +454,10 @@ export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId =
     try {created=await createChapter(book.id,"");} catch {failed=true;}
     if (!mounted.current) return;
     if (created) navigate(created.chapter.id);
-    await read(first,{failed,previousCount});
+    // The D30 empty-Book scope must see the admitted post-Add membership.
+    // Keep the inherited blocking reconciliation for an unselected empty Book;
+    // with a live scope use the same write reconciliation without discarding it.
+    await read(first && !rangeRef.current?.hasBookScope(book.id),{failed,previousCount});
     if (!mounted.current || !pendingRefresh.current) return;
     pendingRefresh.current=false;
     const state=current.current;
@@ -536,6 +591,15 @@ export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId =
     : visibleRange.phase === "confirmed"
       ? copy["binder.range.selectedCount"](visibleRange.confirmed!.chapter_ids.length)
       : copy[`binder.range.${visibleRange.phase}`];
+  const bookEligible = !!range?.scopeVisible && expanded && list.state === "ready";
+  const visibleBook = bookEligible ? activeBook : null;
+  const bookStatus = visibleBook === null ? null : visibleBook.phase === "editing"
+    ? copy["binder.bookScope.candidateCount"](visibleBook.expectedIds.length)
+    : visibleBook.phase === "confirmed"
+      ? copy["binder.bookScope.selectedCount"](visibleBook.confirmed!.chapter_ids.length)
+      : copy[`binder.bookScope.${visibleBook.phase}`];
+  const bookMemberIds = new Set(visibleBook?.phase === "confirmed" ? visibleBook.confirmed?.chapter_ids
+    : visibleBook?.phase === "changed" ? [] : visibleBook?.expectedIds);
   const rangeMemberIds = new Set(visibleRange?.phase === "confirmed" ? visibleRange.confirmed?.chapter_ids
     : visibleRange?.phase === "changed" ? [] : visibleRange?.expectedIds);
   const pending=pullBack.attempt;
@@ -607,9 +671,41 @@ export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId =
               onClick={()=>clearRange()}>{copy["binder.range.clear"]}</button>
           </div>
         </section>}
+        {bookEligible && <button ref={bookOpener} type="button" data-part="select-book"
+          className="ax-button ax-button--quiet ax-range__open" aria-expanded={visibleBook !== null}
+          aria-controls={visibleBook ? bookScopeId : undefined} onClick={openBook}>{copy["binder.bookScope.open"]}</button>}
+        {visibleBook && <section ref={bookSection} id={bookScopeId} data-part="book-scope"
+          className="ax-range" data-state={visibleBook.phase} aria-labelledby={bookHeadingId}
+          onFocusCapture={event => { lastBookFocus.current = event.target as HTMLElement; }}
+          onBlurCapture={event => {
+            if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget as Node)) lastBookFocus.current = null;
+          }}
+          onKeyDown={event => {
+            if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing ||
+              event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+            event.preventDefault(); event.stopPropagation(); clearBook();
+          }}>
+          <h3 className="ax-range__heading" id={bookHeadingId}>{copy["binder.bookScope.label"]}</h3>
+          <p className="ax-range__status" data-part="book-scope-status"
+            role={visibleBook.phase === "failed" || visibleBook.phase === "changed" ? "alert" : "status"}>{bookStatus}</p>
+          <div className="ax-range__actions">
+            {visibleBook.phase === "changed" ? <button key="refresh" ref={bookRefresh} type="button" data-part="book-scope-refresh"
+              className="ax-button ax-button--secondary ax-range__action" onClick={()=>{
+                if (!currentBookIds() || rangeRef.current?.bookState?.bookId !== book.id || rangeRef.current.bookState.phase !== "changed") return;
+                clearBook(false); focusOrigin(false); void read(true);
+              }}>{copy["binder.bookScope.refresh"]}</button> :
+              <button key="confirm" ref={bookConfirm} type="button" data-part="book-scope-confirm" className="ax-button ax-button--secondary ax-range__action"
+                aria-disabled={visibleBook.phase === "checking" || visibleBook.phase === "confirmed" || undefined}
+                onClick={confirmBook}>{copy[visibleBook.phase === "failed" ? "binder.bookScope.retry" : "binder.bookScope.confirm"]}</button>}
+            <button type="button" data-part="book-scope-clear" className="ax-button ax-button--quiet ax-range__action"
+              onClick={()=>clearBook()}>{copy["binder.bookScope.clear"]}</button>
+          </div>
+        </section>}
         {list.state==="ready"&&state!=="empty"&&<ol ref={chapterList} className="ax-binder-chapter-list" data-part="chapter-list">
           {list.items.map((item,index)=><ChapterRow key={item.id} item={item} position={index+1} current={item.id===openChapterId}
-            rangeMember={rangeMemberIds.has(item.id) ? visibleRange?.phase === "confirmed" ? "confirmed" : "proposed" : undefined}
+            scopeKind={visibleBook ? "book" : "range"}
+            rangeMember={bookMemberIds.has(item.id) ? visibleBook?.phase === "confirmed" ? "confirmed" : "proposed"
+              : rangeMemberIds.has(item.id) ? visibleRange?.phase === "confirmed" ? "confirmed" : "proposed" : undefined}
             selected={selectedId===item.id} menuOpen={pullBack.menuTarget?.bookId===book.id&&pullBack.menuTarget.chapterId===item.id}
             menuInstance={pullBack.overlay.current?.payload.bookId===book.id&&pullBack.overlay.current.payload.chapterId===item.id?pullBack.overlay.current.instance:undefined}
             attachExitElement={pullBack.overlay.attachExitElement}

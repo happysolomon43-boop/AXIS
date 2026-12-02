@@ -14,6 +14,7 @@ import {
 import { checkContent } from "./validate.js";
 import { isRangeBookId, isRangeChapterId } from "./chapter-range.js";
 import { readOwnedChapterRange } from "./chapter-range-repo.js";
+import { readOwnedBookScope } from "./book-scope-repo.js";
 
 type CreateChapterBody = { content: string; source?: "draft_edit" | "import" };
 
@@ -191,6 +192,23 @@ export function registerCorpusRoutes(app: FastifyInstance, { pool }: Deps): void
     if (result.kind === "book_not_found") throw bookNotFound();
     if (result.kind === "chapter_not_found") throw chapterNotFound();
     return reply.header("Cache-Control", "no-store").code(200).send(result.range);
+  });
+
+  app.get<{ Params: ChapterParams }>(bookChaptersPath.replace("/chapters", "/book-scope"), async (request, reply) => {
+    const ownerId = requireUser(request);
+    const { id } = request.params;
+    if (!isRangeBookId(id)) throw bookNotFound();
+    const url = request.raw.url ?? "";
+    const separator = url.indexOf("?");
+    const query = new URLSearchParams(separator === -1 ? "" : url.slice(separator + 1));
+    let entries = 0;
+    query.forEach(() => { entries++; });
+    if (entries !== 0) throw new AppError(400, "validation_failed", "Request validation failed", {
+      errors: [{ path: "", message: "must not contain query parameters" }],
+    });
+    const result = await readOwnedBookScope(pool, ownerId, id);
+    if (result.kind === "book_not_found") throw bookNotFound();
+    return reply.header("Cache-Control", "no-store").code(200).send(result.selection);
   });
 
   app.get<{ Params: ChapterParams }>(chapterPath + "/history", async (request, reply) => {
