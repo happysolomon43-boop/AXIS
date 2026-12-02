@@ -184,7 +184,7 @@ export function useChapterRange(seriesId: string, ownerId: string, visible: bool
   return {
     state: scopeVisible && slot?.kind === "range" ? slot.value : null,
     bookState: scopeVisible && slot?.kind === "book" ? slot.value : null,
-    scopeVisible,
+    scopeVisible: visible,
     ...methods,
   };
 }
