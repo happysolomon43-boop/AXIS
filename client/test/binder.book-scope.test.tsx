@@ -92,3 +92,57 @@ test("silent admitted catalogue changes include empty transitions",async()=>{
   expect(screen.queryAllByText("In selected Book")).toHaveLength(0);
   expect(api.calls.filter(c=>c.path===path())).toHaveLength(1);
 });
+
+test("first scene reconciles an active empty Book scope with the actual admitted vector, including a lost POST response",async()=>{
+  for(const lost of [false,true]){
+    const write=deferred<ReturnType<typeof reply>|"network">(), reread=deferred<ReturnType<typeof reply>>();
+    const onOpen=vi.fn();
+    const version={id:"ver_00000000000a",chapter_id:A,parent_version_id:null,source:"draft_edit",content_hash:"0".repeat(64),word_count:0,created_at:"2026-01-01T00:00:00.000Z"};
+    const api=mockApi([{method:"GET",path:listPath(),reply:(_c,n)=>n===0?reply({chapters:[]}):reread.promise},
+      {method:"GET",path:path(),reply:reply(scope([]))},
+      {method:"POST",path:`/api/books/${K}/chapters`,reply:()=>write.promise}]);
+    const {unmount}=render(<Binder tree={tree} onOpenChapter={onOpen}/>);
+    fireEvent.click(await screen.findByRole("button",{name:"Select Book"}));fireEvent.click(confirm());
+    await screen.findByText("Book selected. No chapters.");
+    const add=screen.getByRole("button",{name:"Add the first scene"});
+    fireEvent.click(add);fireEvent.click(add);
+    await act(async()=>{write.resolve(lost?"network":reply({chapter:{id:A,book_id:K,order_key:"0000001000"},version},201));});
+    expect(screen.getByText("Book selected. No chapters.")).toBeInTheDocument();
+    expect(add).toHaveAttribute("aria-disabled","true");
+    await act(async()=>{reread.resolve(reply({chapters:[{...rows[1],order_key:"0000001000"}]}));});
+    expect(await screen.findByText("The chapter list changed. Select the Book again.")).toHaveAttribute("role","alert");
+    expect(screen.queryAllByText("In selected Book")).toHaveLength(0);
+    expect(screen.getByRole("button",{name:"Refresh chapters"})).toHaveFocus();
+    expect(api.calls.map(c=>[c.method,c.path])).toEqual([["GET",listPath()],["GET",path()],["POST",`/api/books/${K}/chapters`],["GET",listPath()]]);
+    expect(onOpen.mock.calls).toEqual(lost?[]:[[A]]);
+    unmount();
+  }
+});
+test("empty selected Book clears on failed reconciliation and cannot be revived by a late confirmation",async()=>{
+  const pending=deferred<ReturnType<typeof reply>>(), reread=deferred<ReturnType<typeof reply>>();
+  const api=mockApi([{method:"GET",path:listPath(),reply:(_c,n)=>n===0?reply({chapters:[]}):reread.promise},
+    {method:"GET",path:path(),reply:()=>pending.promise},
+    {method:"POST",path:`/api/books/${K}/chapters`,reply:"network"}]);
+  render(<Binder tree={tree}/>);
+  fireEvent.click(await screen.findByRole("button",{name:"Select Book"}));fireEvent.click(confirm());
+  fireEvent.click(screen.getByRole("button",{name:"Add the first scene"}));
+  await waitFor(()=>expect(api.calls).toHaveLength(4));
+  await act(async()=>{reread.resolve(error(500,"internal","Internal error"));});
+  expect(await screen.findByText("The chapters could not be read.")).toBeInTheDocument();
+  await act(async()=>{pending.resolve(reply(scope([])));});
+  expect(screen.queryByRole("region",{name:"Whole Book"})).not.toBeInTheDocument();
+  expect(screen.queryByRole("button",{name:"Select Book"})).not.toBeInTheDocument();
+});
+test("empty scope is invalidated by admitted refreshToken membership, not by a failed silent read",async()=>{
+  const api=mockApi([{method:"GET",path:listPath(),reply:(_c,n)=>n===0?reply({chapters:[]}):n===1?error(500,"internal","Internal error"):reply({chapters:[rows[1]]})},
+    {method:"GET",path:path(),reply:reply(scope([]))}]);
+  const {rerender}=render(<Binder tree={tree} refreshToken={0}/>);
+  fireEvent.click(await screen.findByRole("button",{name:"Select Book"}));fireEvent.click(confirm());
+  await screen.findByText("Book selected. No chapters.");
+  rerender(<Binder tree={tree} refreshToken={1}/>);
+  await waitFor(()=>expect(api.calls).toHaveLength(3));
+  expect(screen.getByText("Book selected. No chapters.")).toBeInTheDocument();
+  rerender(<Binder tree={tree} refreshToken={2}/>);
+  expect(await screen.findByText("The chapter list changed. Select the Book again.")).toBeInTheDocument();
+  expect(api.calls.filter(c=>c.path===path())).toHaveLength(1);
+});

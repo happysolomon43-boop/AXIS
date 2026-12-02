@@ -162,6 +162,9 @@ export function useChapterRange(seriesId: string, ownerId: string, visible: bool
         if (old?.bookId !== bookId || old.phase === "changed") return;
         if (!equal(candidate(orderedIds,old.startId,old.endId),old.expectedIds)) changed(old);
       },
+      hasBookScope(bookId: string): boolean {
+        return live() && currentBook()?.bookId === bookId;
+      },
       clear(bookId?: string) {
         if (bookId !== undefined && current.current?.value.bookId !== bookId) return;
         epoch.current++;

@@ -419,7 +419,8 @@ export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId =
     if (previousToken.current===refreshToken) return;
     previousToken.current=refreshToken;
     const {expanded,adding,list}=current.current;
-    if (!expanded || list.state==="loading" || (list.state==="ready" && list.items.length===0)) return;
+    if (!expanded || list.state==="loading" ||
+        (list.state==="ready" && list.items.length===0 && !rangeRef.current?.hasBookScope(book.id))) return;
     if (adding) {pendingRefresh.current=true;return;}
     void read(list.state!=="ready");
   }, [refreshToken,read]);
@@ -453,7 +454,10 @@ export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId =
     try {created=await createChapter(book.id,"");} catch {failed=true;}
     if (!mounted.current) return;
     if (created) navigate(created.chapter.id);
-    await read(first,{failed,previousCount});
+    // The D30 empty-Book scope must see the admitted post-Add membership.
+    // Keep the inherited blocking reconciliation for an unselected empty Book;
+    // with a live scope use the same write reconciliation without discarding it.
+    await read(first && !rangeRef.current?.hasBookScope(book.id),{failed,previousCount});
     if (!mounted.current || !pendingRefresh.current) return;
     pendingRefresh.current=false;
     const state=current.current;
