@@ -75,6 +75,7 @@ test("AXB-0122 AC3 and AC4 preserve actual ownership and the disabled default", 
     const res = await app.inject({ method: "GET", url, headers });
     expect(res.statusCode).toBe(status);
     expect(res.json()).toEqual(body);
+    expect(res.headers["cache-control"]).toBe("no-store");
     expect(res.headers["access-control-allow-origin"]).toBe(origin);
     expect(grantHeaders(res.headers)).toEqual(["access-control-allow-origin"]);
     expectVary(res.headers, ["origin"]);
@@ -93,6 +94,7 @@ test("AXB-0122 AC3 and AC4 preserve actual ownership and the disabled default", 
       ] as const) {
         const res = await instance.inject({method,url,headers: {...headers} as Record<string,string|string[]>});
         expect(res.statusCode).toBe(status);
+        expect(res.headers["cache-control"]).toBe(url === "/health" ? undefined : "no-store");
         const admitted = setting === JSON.stringify([origin]) && method === "GET" && "origin" in headers && headers.origin === origin;
         expect(res.headers["access-control-allow-origin"]).toBe(admitted ? origin : undefined);
         expect(res.headers.vary).toBe(setting === JSON.stringify([origin]) ? "Origin" : undefined);
@@ -133,6 +135,7 @@ test("AXB-0126 AC1 and AC2: Connection one-shot SELECT outage, exact shared trac
     const actual = [];
     for (const step of expectedTrace) {
       const response = await instance.inject({method:"GET",url:step.path,headers:alice});
+      expect(response.headers["cache-control"]).toBe("no-store");
       actual.push({path:step.path,status:response.statusCode,origin:response.headers["access-control-allow-origin"],body:response.json()});
       expect(await counts()).toEqual(before);
     }

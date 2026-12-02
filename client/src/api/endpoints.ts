@@ -61,8 +61,8 @@ export async function getEditorWorkingState(chapterId: string, bookId?: string):
   return result;
 }
 
-export async function getEditorLineageState(chapterId:string,bookId?:string):Promise<EditorLineageState> {
-  const result=await request<unknown>("GET", `/chapters/${encodeURIComponent(chapterId)}/working-state?view=editor-lineage`,undefined,200);
+export async function getEditorLineageState(chapterId:string,bookId?:string,signal?:AbortSignal):Promise<EditorLineageState> {
+  const result=await request<unknown>("GET", `/chapters/${encodeURIComponent(chapterId)}/working-state?view=editor-lineage`,undefined,200,signal);
   if(!validEditorLineageState(result,chapterId)||(bookId!==undefined&&result.chapter.book_id!==bookId))throw new ApiError(200,"unreadable");
   return result;
 }
@@ -124,9 +124,9 @@ export function validStoredContent(value: unknown): value is string {
   return true;
 }
 
-export async function getStoredText(chapterId: string, versionId: string): Promise<StoredText> {
+export async function getStoredText(chapterId: string, versionId: string, signal?: AbortSignal): Promise<StoredText> {
   const path = `/chapters/${encodeURIComponent(chapterId)}/versions/${encodeURIComponent(versionId)}/text`;
-  const result = await request<unknown>("GET", path, undefined, 200);
+  const result = await request<unknown>("GET", path, undefined, 200, signal);
   if (!exactObject(result, ["chapter_id", "version_id", "content"])
     || result.chapter_id !== chapterId || result.version_id !== versionId || !validStoredContent(result.content)) {
     throw new ApiError(200, "unreadable");

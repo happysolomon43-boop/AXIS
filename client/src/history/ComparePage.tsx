@@ -158,12 +158,14 @@ export function ComparePage({ chapterId, versions, a, b, timeZone, headEnabled =
     if (pair.state !== "loading") return;
     const { a, b } = pair;
     let active = true;
+    const controller = new AbortController();
     let sourceA: CompareSource | undefined;
     let sourceB: CompareSource | undefined;
 
     function settle(next: Comparison) {
       if (!active) return;
       active = false;
+      if (next.state === "failed") controller.abort();
       sourceA = sourceB = undefined;
       // The loading object identifies this attempt even through a retry of the same IDs.
       setPair(current => current === pair ? next : current);
@@ -185,11 +187,12 @@ export function ComparePage({ chapterId, versions, a, b, timeZone, headEnabled =
     // Start only after the effect has survived cleanup, including a development Strict Mode replay.
     queueMicrotask(() => {
       if (!active) return;
-      void getCompareSource(chapterId, a).then(source => admit("A", source), fail);
-      void getCompareSource(chapterId, b).then(source => admit("B", source), fail);
+      void getCompareSource(chapterId, a, controller.signal).then(source => admit("A", source), fail);
+      void getCompareSource(chapterId, b, controller.signal).then(source => admit("B", source), fail);
     });
     return () => {
       active = false;
+      controller.abort();
       sourceA = sourceB = undefined;
     };
   }, [chapterId, pair]);

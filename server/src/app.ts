@@ -50,6 +50,12 @@ function handleError(error: FastifyError | AppError, request: FastifyRequest, re
   return sendError(reply, new AppError(500, "internal", "Internal error"));
 }
 
+// This API serves authenticated resources, not static assets. Apply the policy
+// even when a malformed URL or failed authentication never reaches a route.
+function protectResponse(request: FastifyRequest, reply: FastifyReply): void {
+  if (request.url.split("?", 1)[0] !== "/health") reply.header("Cache-Control", "no-store");
+}
+
 function routeNotFound(_request: FastifyRequest, reply: FastifyReply) {
   return sendError(reply, new AppError(404, "not_found", "Route not found"));
 }
@@ -70,6 +76,7 @@ export function buildApp(deps: Deps, logStream?: NodeJS.WritableStream): Fastify
       : process.env.NODE_ENV === "test" ? false : { level: "info" },
     frameworkErrors(error, request, reply) {
       // Routing errors occur before the regular request hooks.
+      protectResponse(request, reply);
       if (origins.size && applyCors(request, reply, origins)) return;
       try {
         identifyRequest(request);
@@ -87,6 +94,11 @@ export function buildApp(deps: Deps, logStream?: NodeJS.WritableStream): Fastify
     done();
   });
   app.setNotFoundHandler(routeNotFound);
+  app.addHook("onRequest", async (request, reply) => { protectResponse(request, reply); });
+  app.addHook("onSend", async (request, reply, payload) => {
+    protectResponse(request, reply);
+    return payload;
+  });
   registerCors(app, origins);
   registerIdentity(app);
   app.addHook("onRequest", async (request, reply) => {

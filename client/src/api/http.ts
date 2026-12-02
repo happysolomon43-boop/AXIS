@@ -16,11 +16,12 @@ export class ApiError extends Error {
 type ErrorEnvelope = { error?: { code?: unknown; message?: unknown; details?: unknown } };
 
 export async function request<T>(
-  method: "GET" | "POST" | "PUT", path: string, body?: unknown, expectedSuccessStatus?: number | number[],
+  method: "GET" | "POST" | "PUT", path: string, body?: unknown, expectedSuccessStatus?: number | number[], signal?: AbortSignal,
 ): Promise<T> {
   const headers = { "X-Axis-User": getUserId() };
   const target = serviceTarget(readServiceOrigin(import.meta.env.VITE_AXIS_SERVICE_ORIGIN), path);
   const options: RequestInit = { ...target.options, method, headers };
+  if (signal !== undefined) options.signal = signal;
   if (method !== "GET" && body !== undefined) {
     options.headers = { ...headers, "Content-Type": "application/json" };
     options.body = JSON.stringify(body);
