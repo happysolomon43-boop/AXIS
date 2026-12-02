@@ -4,6 +4,8 @@ import "./sync-layout.css";
 import "../styles/binder-menu.css";
 import "../styles/binder-menu-motion.css";
 import "../styles/binder-pullback-check.css";
+import "../styles/binder-range.css";
+import { ChapterRangeContext, useChapterRange } from "./chapterRange";
 import { useEffect, useLayoutEffect, useRef, type MutableRefObject } from "react";
 import type { SeriesTree } from "../api/types";
 import { BookGroup, PullBackContext, usePullBackController, type ToolbarPullBackPort } from "./BookGroup";
@@ -15,6 +17,7 @@ export function Binder({ tree, openChapterId = null, locked = false, isLocked, v
 }) {
   const refreshers = useRef(new Set<() => void>()).current;
   const pullBack = usePullBackController();
+  const chapterRange = useChapterRange(tree.series.id, tree.series.owner_id, visible);
   const port = pullBack.port;
   useLayoutEffect(() => {
     if (!portRef) return;
@@ -36,10 +39,12 @@ export function Binder({ tree, openChapterId = null, locked = false, isLocked, v
       <p className="ax-binder-title" data-part="series-title">{tree.series.title}</p>
       <ul className="ax-binder-books" data-part="books">
         <PullBackContext.Provider value={pullBack}>
+          <ChapterRangeContext.Provider value={chapterRange}>
           {tree.books.map((book, index) => (
             <BookGroup key={book.id} book={book} initiallyExpanded={index === 0} refreshers={refreshers}
               openChapterId={openChapterId} locked={locked} isLocked={isLocked} onOpenChapter={onOpenChapter} onChapterPullBackLanded={onChapterPullBackLanded} onChapterRevisionEnded={onChapterRevisionEnded} refreshToken={refreshToken} />
           ))}
+          </ChapterRangeContext.Provider>
         </PullBackContext.Provider>
       </ul>
     </div>

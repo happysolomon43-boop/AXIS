@@ -1,0 +1,100 @@
+import {act,fireEvent,render,screen,waitFor,within} from "@testing-library/react";
+import {expect,test,vi} from "vitest";
+import {Binder} from "../src/binder/Binder";
+import {deferred,mockApi} from "./helpers";
+import {A,B,C,D,E,K,K2,dto,error,inserted,listPath,rangePath,reply,rows,rows2,tree} from "./chapterRangeFixtures";
+const marker=(container:HTMLElement,id:string)=>container.querySelector(`[data-chapter-id="${id}"]`);
+const select=()=>screen.getByRole("button",{name:"Select range"});
+function selectBounds(start:string,end:string){
+  fireEvent.change(screen.getByLabelText("Start chapter"),{target:{value:start}});
+  fireEvent.change(screen.getByLabelText("End chapter"),{target:{value:end}});
+}
+const rangeCalls=(api:ReturnType<typeof mockApi>)=>api.calls.filter(c=>c.path.includes("/chapter-range?"));
+test("reverse bounds, exact membership, current chapter and no command callback",async()=>{
+  const open=vi.fn(),pull=vi.fn(),end=vi.fn();
+  const api=mockApi([{method:"GET",path:listPath(),reply:reply({chapters:rows})},{method:"GET",path:rangePath(C,B),reply:reply(dto(B,C,[B,A,C]))}]);
+  const {container}=render(<Binder tree={tree} openChapterId={A} onOpenChapter={open} onChapterPullBackLanded={pull} onChapterRevisionEnded={end}/>);
+  fireEvent.click(await screen.findByRole("button",{name:"Select range"}));
+  const start=screen.getByLabelText("Start chapter") as HTMLSelectElement;
+  expect(start).toHaveFocus();expect(start.value).toBe(A);
+  expect(Array.from(start.options).map(x=>x.value)).toEqual([B,A,C,D]);
+  selectBounds(C,B);
+  expect(screen.getByText("3 chapters in range.")).toBeInTheDocument();
+  for(const id of [B,A,C])expect(marker(container,id)).toHaveAttribute("data-range-member","proposed");
+  fireEvent.click(screen.getByRole("button",{name:"Confirm range"}));
+  expect(await screen.findByText("3 chapters selected.")).toBeInTheDocument();
+  for(const id of [B,A,C])expect(marker(container,id)).toHaveAttribute("data-range-member","confirmed");
+  expect(marker(container,D)).not.toHaveAttribute("data-range-member");
+  expect(marker(container,A)?.querySelector('[data-part="chapter-open"]')).toHaveAttribute("aria-current","true");
+  expect(screen.getByRole("button",{name:"Confirm range"})).toHaveAttribute("aria-disabled","true");
+  expect(rangeCalls(api)).toHaveLength(1);expect(open).not.toHaveBeenCalled();expect(pull).not.toHaveBeenCalled();expect(end).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button",{name:"Clear range"}));expect(select()).toHaveFocus();
+  expect(screen.queryByLabelText("Start chapter")).not.toBeInTheDocument();
+});
+test("failed, explicit retry, changed clear/reopen and explicit refresh are separate",async()=>{
+  const old=deferred<ReturnType<typeof reply>>();
+  const responses=[error(500,"internal","Internal error"),reply(dto(B,C,[B,A,C])),reply(dto(B,C,[B,C])),old.promise,reply(dto(B,C,[B,C]))];
+  const api=mockApi([{method:"GET",path:listPath(),reply:(_c,n)=>reply({chapters:n===0?rows:inserted})},
+    {method:"GET",path:rangePath(),reply:(_c,n)=>responses[n]}]);
+  render(<Binder tree={tree}/>);
+  fireEvent.click(await screen.findByRole("button",{name:"Select range"}));selectBounds(B,C);
+  fireEvent.click(screen.getByRole("button",{name:"Confirm range"}));
+  expect(await screen.findByText("The chapter range could not be checked.")).toHaveAttribute("role","alert");
+  fireEvent.click(screen.getByRole("button",{name:"Try again"}));
+  expect(await screen.findByText("3 chapters selected.")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button",{name:"Clear range"}));
+  fireEvent.click(select());selectBounds(B,C);
+  fireEvent.click(screen.getByRole("button",{name:"Confirm range"}));
+  expect(await screen.findByText("The chapter list changed. Select the range again.")).toBeInTheDocument();
+  const count=api.calls.length;
+  fireEvent.click(screen.getByRole("button",{name:"Clear range"}));fireEvent.click(select());selectBounds(B,C);
+  expect(api.calls).toHaveLength(count);
+  const confirm=screen.getByRole("button",{name:"Confirm range"});fireEvent.click(confirm);fireEvent.click(confirm);
+  expect(screen.getByText("Checking chapter range…")).toBeInTheDocument();
+  expect(rangeCalls(api)).toHaveLength(4);
+  await act(async()=>{old.resolve(reply(dto(B,C,[B,C])));});
+  expect(await screen.findByRole("button",{name:"Refresh chapters"})).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button",{name:"Refresh chapters"}));
+  expect(screen.getByRole("button",{name:"K"})).toHaveFocus();
+  fireEvent.click(await screen.findByRole("button",{name:"Select range"}));
+  expect(screen.getByLabelText("Start chapter")).toHaveFocus();selectBounds(B,C);
+  expect(screen.getByText("4 chapters in range.")).toBeInTheDocument();
+  expect(api.calls.filter(c=>c.path===listPath())).toHaveLength(2);
+  expect(rangeCalls(api)).toHaveLength(4);
+  fireEvent.click(screen.getByRole("button",{name:"Confirm range"}));
+  expect(await screen.findByText("The chapter list changed. Select the range again.")).toBeInTheDocument();
+  expect(rangeCalls(api)).toHaveLength(5);
+});
+test("loading, failure, empty, collapse, hide, other Book and late replies",async()=>{
+  const list=deferred<ReturnType<typeof reply>>(),pending=deferred<ReturnType<typeof reply>>();
+  const api=mockApi([{method:"GET",path:listPath(),reply:(_c,n)=>n===0?list.promise:reply({chapters:rows})},
+    {method:"GET",path:listPath(K2),reply:reply({chapters:rows2})},
+    {method:"GET",path:rangePath(),reply:()=>pending.promise}]);
+  const {rerender}=render(<Binder tree={tree}/>);
+  expect(screen.queryByRole("button",{name:"Select range"})).not.toBeInTheDocument();
+  await act(async()=>{list.resolve(error(500,"internal","Internal error"));});
+  expect(await screen.findByText("The chapters could not be read.")).toBeInTheDocument();
+  expect(screen.queryByRole("button",{name:"Select range"})).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button",{name:"Try again"}));fireEvent.click(await screen.findByRole("button",{name:"Select range"}));
+  selectBounds(B,C);fireEvent.click(screen.getByRole("button",{name:"Confirm range"}));
+  fireEvent.click(screen.getByRole("button",{name:"K2"}));
+  const k2=await waitFor(()=>{const b=screen.getByRole("button",{name:"K2"}).parentElement!;expect(within(b).getByRole("button",{name:"Select range"})).toBeInTheDocument();return b;});
+  fireEvent.click(within(k2).getByRole("button",{name:"Select range"}));
+  expect(screen.getByLabelText("Start chapter")).toHaveValue(E);
+  await act(async()=>{pending.resolve(reply(dto(B,C,[B,A,C])));});
+  expect(screen.getByText("1 chapter in range.")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button",{name:"K2"}));expect(screen.queryByLabelText("Start chapter")).not.toBeInTheDocument();
+  fireEvent.click(select());rerender(<Binder tree={tree} visible={false}/>);expect(screen.queryByLabelText("Start chapter")).not.toBeInTheDocument();
+  expect(rangeCalls(api)).toHaveLength(1);
+});
+test("owned empty has no range; released and locked ready still admit read-only scope",async()=>{
+  mockApi([{method:"GET",path:listPath(),reply:reply({chapters:[]})}]);
+  const first=render(<Binder tree={tree}/>);expect(await screen.findByRole("button",{name:"Add the first scene"})).toBeInTheDocument();expect(screen.queryByRole("button",{name:"Select range"})).not.toBeInTheDocument();first.unmount();
+  const released={...tree,books:tree.books.map(x=>({...x,status:"released" as const}))};
+  const open=vi.fn();
+  const api=mockApi([{method:"GET",path:listPath(),reply:reply({chapters:rows})},{method:"GET",path:rangePath(B,B),reply:reply(dto(B,B,[B]))}]);
+  render(<Binder tree={released} locked onOpenChapter={open}/>);
+  fireEvent.click(await screen.findByRole("button",{name:"Select range"}));
+  fireEvent.click(screen.getByRole("button",{name:"Confirm range"}));
+  expect(await screen.findByText("1 chapter selected.")).toBeInTheDocument();expect(rangeCalls(api)).toHaveLength(1);expect(open).not.toHaveBeenCalled();
+});

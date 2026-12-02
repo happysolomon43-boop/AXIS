@@ -141,3 +141,8 @@ export type EndRevisionWritten = {
   active_version_id: string;
   sync: {state:"in_book";same:true} | {state:"edited";same:false};
 };
+
+export type ChapterRange = {
+  scope: { books: [string]; chapters: { from: string; to: string } };
+  chapter_ids: string[];
+};

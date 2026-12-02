@@ -1,5 +1,5 @@
 import "./open.css";
-import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { copy } from "../copy";
 import type { ChapterListItem, RevisionChapterListItem } from "../api/types";
 import { OverflowGlyph } from "../glyphs";
@@ -14,11 +14,13 @@ export function canEndRevision(item:ChapterListItem):item is RevisionChapterList
 }
 
 export function ChapterRow({ item, position, current = false, locked = false, onOpen, onPullBack, onEndRevision, pendingPullBack, operationPending = false,
-  selected = false, menuOpen = false, menuInstance, attachExitElement, released = false, onSelect, onMenu, onDismiss, onMove }: {
+  selected = false, menuOpen = false, menuInstance, attachExitElement, released = false, onSelect, onMenu, onDismiss, onMove, rangeMember }: {
+  rangeMember?: "proposed" | "confirmed";
   item: ChapterListItem; position: number; current?: boolean; locked?: boolean; onOpen?: () => void;
   onPullBack?: (fromMenu: boolean) => void; onEndRevision?:()=>void; operationPending?:boolean; pendingPullBack?: string | null; selected?: boolean; menuOpen?: boolean; menuInstance?:number; attachExitElement?:(element:HTMLElement|null)=>void; released?: boolean;
   onSelect?: () => void; onMenu?: () => void; onDismiss?: () => void; onMove?: (direction: number) => void;
 }) {
+  const rangeMarkerId = useId();
   const chip = syncChip(item);
   const name = chapterRowName(position, item.title);
   const menuLabel = copy["binder.menuPrefix"] + name;
@@ -90,7 +92,7 @@ export function ChapterRow({ item, position, current = false, locked = false, on
   }
   return (
     <li ref={row} className="ax-binder-chapter ax-binder__selectable" data-part="chapter" data-chapter-id={item.id}
-      data-selected={selected ? "true" : "false"} aria-label={name}
+      data-selected={selected ? "true" : "false"} data-range-member={rangeMember} aria-label={name}
       onContextMenu={event => { if((event.target as Element).closest('[data-part="chapter-menu"]'))return; event.preventDefault(); openMenu(); }}
       onClick={event => { if (event.button === 0 && !(event.target as Element).closest('button,[data-part="chapter-menu"]')) navigate(); }}>
       {selected && <span className="ax-binder__selected-rule" data-part="selected-rule" aria-hidden="true" />}
@@ -123,6 +125,7 @@ export function ChapterRow({ item, position, current = false, locked = false, on
         </button>
       )}
       <button ref={opener} type="button" data-part="chapter-open" aria-label={copy["binder.openPrefix"] + " " + name}
+        aria-describedby={rangeMember ? rangeMarkerId : undefined}
         data-selected={selected ? "true" : "false"} aria-current={current ? "true" : undefined} aria-disabled={locked}
         onFocus={onSelect} onClick={navigate}
         onKeyDown={event => {
@@ -135,6 +138,12 @@ export function ChapterRow({ item, position, current = false, locked = false, on
         }}>
         {current && <span data-part="current-mark" aria-hidden="true" />}
       </button>
+      {rangeMember && <span id={rangeMarkerId} data-part="range-member" className="ax-range__member">
+        <svg aria-hidden="true" focusable="false" viewBox="0 0 16 1">
+          <path d="M0 .5H16" stroke="currentColor" strokeWidth={1} fill="none" strokeLinecap="butt" strokeDasharray={rangeMember === "proposed" ? "4 3" : undefined}/>
+        </svg>
+        {copy[rangeMember === "proposed" ? "binder.range.proposedMember" : "binder.range.confirmedMember"]}
+      </span>}
     </li>
   );
 }

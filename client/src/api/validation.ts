@@ -207,3 +207,18 @@ export function validEndRevision(value:unknown,chapter:string,book:string,body:E
     && versionId(value.active_version_id) && value.active_version_id === body.expected_active_version_id
     && validSync(value.sync) && (value.sync.state === "in_book" || value.sync.state === "edited");
 }
+
+export function validChapterRange(value: unknown, expectedBook: string, startId: string, endId: string): value is import("./types").ChapterRange {
+  if (!bookId(expectedBook) || !chapterId(startId) || !chapterId(endId) ||
+      !exactObject(value, ["scope","chapter_ids"]) ||
+      !exactObject(value.scope, ["books","chapters"]) ||
+      !Array.isArray(value.scope.books) || value.scope.books.length !== 1 || value.scope.books[0] !== expectedBook ||
+      !exactObject(value.scope.chapters, ["from","to"]) ||
+      !Array.isArray(value.chapter_ids) || value.chapter_ids.length === 0 ||
+      !value.chapter_ids.every(chapterId) || new Set(value.chapter_ids).size !== value.chapter_ids.length) return false;
+  const {from,to} = value.scope.chapters;
+  return chapterId(from) && chapterId(to) && from === value.chapter_ids[0] &&
+    to === value.chapter_ids[value.chapter_ids.length - 1] &&
+    ((from === startId && to === endId) || (from === endId && to === startId)) &&
+    (startId === endId ? value.chapter_ids.length === 1 : value.chapter_ids.length > 1);
+}
