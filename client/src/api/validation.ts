@@ -222,3 +222,11 @@ export function validChapterRange(value: unknown, expectedBook: string, startId:
     ((from === startId && to === endId) || (from === endId && to === startId)) &&
     (startId === endId ? value.chapter_ids.length === 1 : value.chapter_ids.length > 1);
 }
+
+export function validBookScope(value: unknown, expectedBook: string): value is import("./types").BookScope {
+  return bookId(expectedBook) && exactObject(value, ["scope", "chapter_ids"]) &&
+    exactObject(value.scope, ["books"]) && Array.isArray(value.scope.books) &&
+    value.scope.books.length === 1 && value.scope.books[0] === expectedBook &&
+    Array.isArray(value.chapter_ids) && Array.from(value.chapter_ids).every(chapterId) &&
+    new Set(value.chapter_ids).size === value.chapter_ids.length;
+}
