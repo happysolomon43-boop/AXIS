@@ -416,7 +416,9 @@ export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId =
     if(forAttempt&&liveAttempt(forAttempt)){
       const later=admitted.current;
       if (forAttempt.kind === "end") {
-        const usable = (sequence:number) => cut === generation.current &&
+        // Visible-list generation and command evidence have separate lifetimes.
+        // A selected settlement read survives collapsing its originating Book.
+        const usable = (sequence:number) =>
           sequence > invalidThrough.current && sequence > forAttempt.startSequence;
         finishEvidence(forAttempt,later && later.sequence > number && usable(later.sequence) ? later.items :
           usable(number) ? items : null);

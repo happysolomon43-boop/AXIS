@@ -46,6 +46,20 @@ test("failed evidence stays accessible collapsed and Check again does one GET",a
   await act(async()=>retry.resolve(ok(clear)));expect(notice.mock.calls).toEqual([[C]]);expect(check).not.toBeInTheDocument();expect(part(ui.container,"book-toggle")).toHaveFocus();
 });
 
+test("an in-flight selected End evidence read still settles after collapse",async()=>{
+  const evidence=deferred<ReturnType<typeof ok>>(),notice=vi.fn();
+  const {calls}=mockApi([{method:"GET",path:listPath,reply:(_,n)=>n?evidence.promise:ok(list)},{method:"POST",path:endPath,reply:"network"}]);
+  const ui=render(<Binder tree={tree} onChapterRevisionEnded={notice}/>);
+  await screen.findByRole("button",{name:"Open Chapter 1"});fireEvent.click(command(ui.container));
+  await waitFor(()=>expect(calls.map(c=>c.method)).toEqual(["GET","POST","GET"]));
+  fireEvent.click(part(ui.container,"book-toggle"));
+  await act(async()=>evidence.resolve(ok(clear)));
+  expect(notice.mock.calls).toEqual([[C]]);
+  expect(part(ui.container,"pull-back-check")).toBeNull();
+  expect(part(ui.container,"pull-back-failure")).toBeNull();
+  expect(calls.map(c=>c.method)).toEqual(["GET","POST","GET"]);
+});
+
 const editor=vi.hoisted(()=>({view:null as EditorView|null}));
 vi.mock("../src/editor/Editor",async original=>{
   const {Editor}=await original<typeof import("../src/editor/Editor")>();
