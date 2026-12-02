@@ -293,3 +293,40 @@ test("AXB-0129 AC5 mark insert failure rolls back the new version and its head c
     expect(await snapshot()).toEqual(before);
   }finally{await pool.query("DROP TRIGGER IF EXISTS d18_fail_mark ON chapter_pullbacks; DROP FUNCTION IF EXISTS d18_fail_mark()");}
 });
+
+const structuredDocument = [{ kind: "paragraph", text: "River.", paragraph_id: "dp_00000000-0000-4000-8000-000000000001" }];
+const structuredLineage = [{ kind: "merge", old_id: "dp_00000000-0000-4000-8000-000000000002", new_id: structuredDocument[0]!.paragraph_id }];
+const structuredPut = () => app.inject({method:"PUT",url:draftPath,headers:owner,payload:{
+  content:"River.",base_version:V,base_revision:1,editor_document:structuredDocument,paragraph_lineage:structuredLineage
+}});
+
+test("Pull back atomically carries the exact acknowledged structured pair to its new base and replay does not change it",async()=>{
+  await seedD18();
+  const [written,landed]=await ordered(structuredPut,guarded);
+  expect(written.statusCode).toBe(200);assertSuccess(landed);
+  const after=await snapshot();
+  expect(after.head).toEqual([{chapter_id:A,base_version:after.latest.id,revision:1,content:"River.",
+    editor_document:structuredDocument,paragraph_lineage:structuredLineage}]);
+  const coherent=await app.inject({method:"GET",url:"/chapters/"+A+"/working-state?view=editor-lineage",headers:owner});
+  expect(coherent.statusCode).toBe(200);
+  expect(coherent.json()).toMatchObject({version:{id:after.latest.id},draft:{base_version:after.latest.id,revision:1,content:"River."},
+    editor_document:structuredDocument,paragraph_lineage:structuredLineage});
+  assertSuccess(await guarded());
+  expect(await snapshot()).toEqual(after);
+  const stale=await structuredPut();
+  expect(stale.statusCode).toBe(409);
+  expect(stale.json().error.details).toEqual({reason:"version",current_version:after.latest.id,current_revision:1});
+  expect(await snapshot()).toEqual(after);
+});
+
+test("a failed mark write rolls back the structured carry-forward and every version effect",async()=>{
+  await seedD18();expect((await structuredPut()).statusCode).toBe(200);
+  const before=await snapshot();
+  await pool.query("CREATE FUNCTION d18_fail_structured_mark() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test-only mark failure'; END $$; CREATE TRIGGER d18_fail_structured_mark BEFORE INSERT ON chapter_pullbacks FOR EACH ROW EXECUTE FUNCTION d18_fail_structured_mark()");
+  try {
+    expect((await guarded()).statusCode).toBe(500);
+    expect(await snapshot()).toEqual(before);
+  } finally {
+    await pool.query("DROP TRIGGER IF EXISTS d18_fail_structured_mark ON chapter_pullbacks; DROP FUNCTION IF EXISTS d18_fail_structured_mark()");
+  }
+});

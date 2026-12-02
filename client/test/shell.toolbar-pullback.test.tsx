@@ -43,7 +43,7 @@ test("AXB-0192 AC2 exact lineage-only kept proof is revoked before notice; sched
   await act(async()=>post.resolve(reply(success)));
   expect(view.editable).toBe(true);expect(unload()).toBe(true);
   expect(ui.root).toHaveAttribute("data-autosave","pending");
-  expect(ui.calls.filter(c=>c.path===workingPath(chapterPath))).toHaveLength(1);
+  expect(ui.calls.filter(c=>c.path===workingPath(chapterPath))).toHaveLength(2);
   expect(ui.calls.filter(c=>c.path===meta)).toHaveLength(1);
   expect(ui.calls.filter(c=>c.method==="PUT")).toHaveLength(1);
   await advance(4999);expect(ui.calls.filter(c=>c.method==="PUT")).toHaveLength(1);
@@ -52,7 +52,7 @@ test("AXB-0192 AC2 exact lineage-only kept proof is revoked before notice; sched
   expect(ui.root).toHaveAttribute("data-state","conflict");expect(ui.root).toHaveAttribute("data-autosave","stopped");
   expect(ui.part("reload-latest")).not.toBeNull();expect(ui.part("keep-mine")).not.toBeNull();
   expect(view.state.doc).toBe(doc);expect(view.state.selection.eq(selection)).toBe(true);expect(undoDepth(view.state)).toBe(depth);expect(observed.ready).toBe(1);
-  expect(ui.calls.filter(c=>c.path===workingPath(chapterPath))).toHaveLength(2);
+  expect(ui.calls.filter(c=>c.path===workingPath(chapterPath))).toHaveLength(3);
   expect(ui.calls.filter(c=>c.method==="POST")).toHaveLength(1);
 });
 test("AXB-0192 AC3 definite refusal preserves exact kept proof and original clock",async()=>{
@@ -122,4 +122,23 @@ test("a newly admitted different active version disables the mounted toolbar wit
   expect(ui.button).toHaveAccessibleDescription("The Book version changed. Check the chapter before trying again.");
   expect(ui.calls.filter(c=>c.method==="POST")).toHaveLength(0);
   expect(ui.view.state.doc).toBe(doc);expect(ui.view.state.selection.eq(selection)).toBe(true);expect(observed.ready).toBe(1);
+});
+
+test("an exact preserved structured pair on the new base repairs toolbar proof without remount or stale PUT",async()=>{
+  const post=deferred<ReturnType<typeof reply>>();
+  const lineage=[{kind:"merge",old_id:P,new_id:O}];
+  const preserved={...after,draft:{base_version:V2,revision:1,content:"River.",blocks:initial.draft!.blocks},
+    editor_document:initial.editor_document,paragraph_lineage:lineage};
+  const ui=await mountShell(()=>post.promise,{read:(_,n)=>reply(n?preserved:initial),put:()=>ack(2)});
+  vi.spyOn(globalThis.crypto,"randomUUID").mockReturnValue(P.slice(3) as ReturnType<Crypto["randomUUID"]>);
+  fakeClock();splitJoin(ui.view);await advance(2000);
+  const doc=ui.view.state.doc,selection=ui.view.state.selection,depth=undoDepth(ui.view.state);
+  fireEvent.click(ui.button);expect(unload()).toBe(true);
+  await act(async()=>post.resolve(reply(success)));
+  expect(unload()).toBe(false);
+  expect(ui.view.state.doc).toBe(doc);expect(ui.view.state.selection.eq(selection)).toBe(true);
+  expect(undoDepth(ui.view.state)).toBe(depth);expect(observed.ready).toBe(1);
+  await advance(30000);
+  expect(ui.calls.filter(c=>c.method==="PUT")).toHaveLength(1);
+  expect(ui.calls.filter(c=>c.path===workingPath(chapterPath))).toHaveLength(2);
 });

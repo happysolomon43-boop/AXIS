@@ -107,7 +107,12 @@ function dirty(s: Ready) { return !s.doc.eq(s.baselineDoc) || !sameLineage(s.lin
 function metadataDirty(s: Ready, toolbarOrigin: boolean) {
   return s.headProofRevoked || (toolbarOrigin ? dirty(s) : textDirty(s));
 }
-function kept(s: Ready) { return !s.headProofRevoked && s.persistedDoc !== null && s.doc.eq(s.persistedDoc) && sameLineage(s.lineage,s.confirmedLineage); }
+function exactAcknowledgedPair(s: Ready) { return s.persistedDoc !== null && s.doc.eq(s.persistedDoc) && sameLineage(s.lineage,s.confirmedLineage); }
+function kept(s: Ready) { return !s.headProofRevoked && exactAcknowledgedPair(s); }
+// A revoked proof may be repaired only by a coherent exact-pair read.
+function canVerifyBase(s: Ready, toolbarOrigin: boolean) {
+  return !metadataDirty(s, toolbarOrigin) || (dirty(s) && exactAcknowledgedPair(s));
+}
 function due(s: Ready) { return s.headProofRevoked || !sameEditorDocument(docToEditorDocument(s.doc), s.confirmedEditorDocument) || !sameLineage(s.lineage,s.confirmedLineage); }
 function rawForDoc(s: Ready, doc: Node) {
   return s.persistedDoc && sameContentDoc(doc, s.persistedDoc) && s.persistedRaw !== null ? s.persistedRaw :
@@ -651,8 +656,9 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
     void refresh();
   }, [chapterId, snapshot, syncRefreshToken, syncWake]);
 
-  // The chip projection and the base check are independent. Only the notice's clean,
-  // idle editor can adopt new metadata; no writer action waits for these reads.
+  // The chip projection and the base check are independent. An idle editor
+  // can adopt clean metadata or prove an exact carried-forward pair; no
+  // different or unacknowledged local pair may acquire new guarded coordinates.
   useEffect(() => {
     const token = latestBaseToken.current;
     const toolbarOrigin = pullBackMetadataToolbarOrigin;
@@ -660,7 +666,7 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
     handledBaseToken.current = token;
     const s = current.current;
     const view = editor.current;
-    if (!mounted.current || !view || s.state !== "ready" || metadataDirty(s,toolbarOrigin) || s.toolbarHold || s.phase !== null ||
+    if (!mounted.current || !view || s.state !== "ready" || !canVerifyBase(s,toolbarOrigin) || s.toolbarHold || s.phase !== null ||
         s.stopped || s.capturing || s.autosaveInFlight || ordinary.current.active !== 0) return;
     const doc = view.state.doc;
     const raw = s.persistedDoc && sameContentDoc(s.doc, s.persistedDoc) && s.persistedRaw !== null ? s.persistedRaw : s.baselineRaw;
@@ -671,7 +677,7 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
       return mounted.current && generation.current === number && editor.current === view &&
         view.state.doc === doc && baseGeneration.current === checkGeneration &&
         latestBaseToken.current === token && ordinary.current === activity && activity.active === 0 &&
-        live.state === "ready" && live.doc === original && !metadataDirty(live,toolbarOrigin) && live.phase === null &&
+        live.state === "ready" && live.doc === original && canVerifyBase(live,toolbarOrigin) && live.phase === null &&
         !live.stopped && !live.toolbarHold && !live.capturing && !live.autosaveInFlight &&
         (live.persistedDoc && sameContentDoc(live.doc, live.persistedDoc) && live.persistedRaw !== null ? live.persistedRaw : live.baselineRaw) === raw;
     };
@@ -687,8 +693,19 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
           !sameLineage(detail.paragraph_lineage,live.confirmedLineage));
         // A current coherent read can disprove the acknowledgement without
         // supplying a safe write base for the mounted structured document.
-        if (dirty(live) && kept(live) && (detail.draft === null || differentPair)) {
-          update({...live,headProofRevoked:true});
+        if (dirty(live) && exactAcknowledgedPair(live)) {
+          if (detail.draft === null || differentPair) {
+            if (!live.headProofRevoked) update({...live,headProofRevoked:true});
+            return;
+          }
+          // Only the exact confirmed document and lineage on the coherent new
+          // base can replace revoked guards. Never rebase a different local pair.
+          if (detail.version.content !== raw || detail.draft.base_version !== detail.version.id) return;
+          update({...live, loadedVersionId:detail.version.id, activeVersionId:detail.active_version_id,
+            headRevision:detail.draft.revision, baselineRaw:raw,
+            ...(textDirty(live) ? {baselineDoc:blocksToDoc(blocksFromServed(detail.blocks)),baselineLineage:[]} : {}),
+            persistedDoc:live.doc,persistedRaw:raw,headProofRevoked:false,
+            failedAt:null,rejectedAutosaveBody:null});
           return;
         }
         if (detail.version.content !== raw || differentPair) return;

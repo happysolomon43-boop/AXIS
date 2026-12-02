@@ -2,6 +2,9 @@ import { reportFailure } from "../logging.js";
 import type { Pool } from "pg";
 import { readActiveVersionId, readChapterRow, type ChapterRef, type ChapterRow, type SceneRow } from "../corpus/repo.js";
 import { AppError } from "../errors.js";
+import { validateEditorDocument } from "../drafts/editor-document.js";
+import { validateParagraphLineage } from "../drafts/paragraph-lineage.js";
+import type { DraftBlock } from "../drafts/repository.js";
 
 export type PullBackWritten = { chapter: ChapterRow; active_version_id: string };
 type Reason = "released_book" | "active_changed" | "base_choice_required";
@@ -35,6 +38,24 @@ export async function pullBackChapter(pool: Pool, chapter: ChapterRef, actorId: 
       );
       if (!state) throw new Error("Missing revision base");
       if (!state.equal || !state.hints_equal) refuse("base_choice_required");
+      // A version insert clears the mutable head. Preserve an admitted exact
+      // structured pair under this same Series lock, never infer it from raw text.
+      const { rows: [structured] } = await client.query<{
+        base_version: string; content: string; editor_document: unknown; paragraph_lineage: unknown; blocks: DraftBlock[];
+      }>(`SELECT base_version, content, editor_document, paragraph_lineage, axis_segment(content) AS blocks
+         FROM chapter_drafts WHERE chapter_id = $1
+           AND (editor_document IS NOT NULL OR paragraph_lineage IS NOT NULL)`, [chapter.id]);
+      if (structured) {
+        if (structured.base_version !== state.latest_id || structured.content !== state.working || structured.editor_document === null) {
+          throw new Error("Invalid structured Draft base");
+        }
+        try {
+          const document = validateEditorDocument(structured.editor_document, structured.content, structured.blocks);
+          if (structured.paragraph_lineage !== null && validateParagraphLineage(structured.paragraph_lineage, document) === null) {
+            throw new Error("Invalid persisted lineage");
+          }
+        } catch { throw new Error("Invalid persisted structured Draft"); }
+      }
       const { rows: scenes } = await client.query<SceneHints>(
         "SELECT pov_hint, location_hint, time_hint, time_mode FROM scenes WHERE version_id = $1 ORDER BY ordinal", [activeVersionId],
       );
@@ -45,6 +66,19 @@ export async function pullBackChapter(pool: Pool, chapter: ChapterRef, actorId: 
           source: "draft_edit", parent_version: state.latest_id, content: state.working, activate: false,
           ...(hints.some(hint => hint !== null) ? {hints} : {})}]),
       ]);
+      if (structured) {
+        const { rows: [next] } = await client.query<{ id: string; parent_version: string; content: string; source: string }>(
+          "SELECT id, parent_version, content, source FROM chapter_versions WHERE chapter_id = $1 ORDER BY version_no DESC LIMIT 1", [chapter.id]);
+        if (!next || next.id === state.latest_id || next.parent_version !== state.latest_id ||
+            next.content !== structured.content || next.source !== "draft_edit") {
+          throw new Error("Cannot prove structured Draft rebase");
+        }
+        await client.query(
+          "INSERT INTO chapter_drafts (chapter_id, base_version, content, revision, editor_document, paragraph_lineage) VALUES ($1,$2,$3,1,$4::jsonb,$5::jsonb)",
+          [chapter.id, next.id, structured.content, JSON.stringify(structured.editor_document),
+            structured.paragraph_lineage === null ? null : JSON.stringify(structured.paragraph_lineage)],
+        );
+      }
       await client.query(
         "INSERT INTO chapter_pullbacks (chapter_id, book_version) VALUES ($1, $2) ON CONFLICT (chapter_id) DO UPDATE SET book_version = EXCLUDED.book_version",
         [chapter.id, activeVersionId],
