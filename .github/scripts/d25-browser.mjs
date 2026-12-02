@@ -168,7 +168,12 @@ async function settlement(browser,kind,touch){
       assert.equal(after.version.content,"River.");
       assert.equal(after.sync.state,"being_revised");
       // A successful Pull back retains the acknowledged structured head on the new base.
-      assert.deepEqual(after.draft,{...f.before.draft,base_version:after.version.id,revision:1});
+      // Draft blocks are a projection of the new immutable base, not the
+      // preserved editor identity. Assert both projections independently.
+      const blocks=after.blocks.map(({ordinal,kind,text,block_uid})=>({
+        ordinal,kind,text,block_uid:kind==="paragraph"?block_uid:null,
+      }));
+      assert.deepEqual(after.draft,{...f.before.draft,base_version:after.version.id,revision:1,blocks});
     }
     assert.equal(ledger()-beforeLedger,kind==="refusal"?0:1);
     assert.equal(pending.size,0);

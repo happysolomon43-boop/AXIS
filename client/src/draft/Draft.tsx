@@ -111,7 +111,11 @@ function exactAcknowledgedPair(s: Ready) { return s.persistedDoc !== null && s.d
 function kept(s: Ready) { return !s.headProofRevoked && exactAcknowledgedPair(s); }
 // A revoked proof may be repaired only by a coherent exact-pair read.
 function canVerifyBase(s: Ready, toolbarOrigin: boolean) {
-  return !metadataDirty(s, toolbarOrigin) || (dirty(s) && exactAcknowledgedPair(s));
+  // An automatic toolbar landing revokes its captured proof before notice.
+  // Manual settlement after a later acknowledged PUT must not revoke that
+  // newer proof, nor adopt coordinates from an unrelated episode.
+  return !metadataDirty(s, toolbarOrigin) ||
+    (dirty(s) && exactAcknowledgedPair(s) && (!toolbarOrigin || s.headProofRevoked));
 }
 function due(s: Ready) { return s.headProofRevoked || !sameEditorDocument(docToEditorDocument(s.doc), s.confirmedEditorDocument) || !sameLineage(s.lineage,s.confirmedLineage); }
 function rawForDoc(s: Ready, doc: Node) {
