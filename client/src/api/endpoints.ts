@@ -67,10 +67,15 @@ export async function getEditorLineageState(chapterId:string,bookId?:string):Pro
   return result;
 }
 
+export const EDITOR_DRAFT_BODY_LIMIT = 8_388_608;
+export function editorDraftBody(content:string,baseVersion:string,baseRevision:number,document:EditorDocument,lineage?:readonly ParagraphLineageRecord[]) {
+  return {content,base_version:baseVersion,base_revision:baseRevision,editor_document:document,
+    ...(lineage===undefined?{}:{paragraph_lineage:lineage})};
+}
+
 export async function putEditorDraft(chapterId: string, bookId: string, content: string, baseVersion: string, baseRevision: number, document: EditorDocument, lineage?:readonly ParagraphLineageRecord[]): Promise<DraftWritten> {
-  const result = await request<unknown>("PUT", `/chapters/${encodeURIComponent(chapterId)}/draft`, {
-    content, base_version: baseVersion, base_revision: baseRevision, editor_document: document, ...(lineage===undefined?{}:{paragraph_lineage:lineage}),
-  }, 200);
+  const result = await request<unknown>("PUT", `/chapters/${encodeURIComponent(chapterId)}/draft`,
+    editorDraftBody(content,baseVersion,baseRevision,document,lineage),200);
   if (!exactObject(result, ["chapter","base_version","revision","sync"]) ||
       !validChapter(result.chapter, chapterId, bookId) || result.base_version !== baseVersion ||
       !integer(result.revision, 1, 2147483647) || result.revision !== baseRevision + 1 || !validSync(result.sync)) throw new ApiError(200, "unreadable");

@@ -176,22 +176,26 @@ function MountedShell({ tree }: { tree: SeriesTree }) {
 
   const pageOwnsText = useCallback(() => sessionRef.current !== null, []);
   const bookAvailable = (bookId:string) => tree.books.some(book => book.id === bookId && ["planned","drafting","complete"].includes(book.status));
-  const startToolbarPullBack: ToolbarPullBackPort["start"] = (request, acquireHold, finishHold) => {
-    const live = editorRef.current;
-    const port = binderPort.current;
-    if (!mounted.current || !port || sessionRef.current || lockedRef.current ||
-        openChapterIdRef.current !== request.chapterId || live?.chapterId !== request.chapterId ||
-        live.view.isDestroyed || !live.view.dom.isConnected || live.composing || live.view.composing ||
-        pendingRestores.current.has(request.chapterId) || !bookAvailable(request.bookId)) return false;
+  const toolbarAdmission:ToolbarPullBackPort["availability"]=request=>{
+    const live=editorRef.current,port=binderPort.current;
+    if(!mounted.current||!port||sessionRef.current||openChapterIdRef.current!==request.chapterId||
+        live?.chapterId!==request.chapterId||live.view.isDestroyed||!live.view.dom.isConnected||!bookAvailable(request.bookId))return "unavailable";
+    if(lockedRef.current||live.composing||live.view.composing||pendingRestores.current.has(request.chapterId))return "busy";
+    return port.availability(request);
+  };
+  const startToolbarPullBack: ToolbarPullBackPort["dispatch"] = (request, acquireHold, finishHold) => {
+    const admission=toolbarAdmission(request);
+    if(admission!=="available")return admission;
+    const live=editorRef.current!,port=binderPort.current!;
     const priorOrigin = toolbarOrigin.current;
     toolbarOrigin.current=request.chapterId;
-    const accepted = port.start(request, () => {
+    const accepted = port.dispatch(request, () => {
       if (!mounted.current || binderPort.current !== port || sessionRef.current || lockedRef.current ||
           editorRef.current !== live || openChapterIdRef.current !== request.chapterId ||
           pendingRestores.current.has(request.chapterId) || !bookAvailable(request.bookId)) return false;
       return acquireHold();
     }, finishHold);
-    if (!accepted) toolbarOrigin.current=priorOrigin;
+    if (accepted!=="available") toolbarOrigin.current=priorOrigin;
     return accepted;
   };
   const compareEditorAvailable = editor !== null && editor.chapterId === openChapterId
@@ -308,7 +312,7 @@ function MountedShell({ tree }: { tree: SeriesTree }) {
       <main ref={textRegion} className="ax-text-region" data-region="text" aria-label={copy["shell.textRegion"]}>
         {openChapterId !== null && <div data-part="draft-host" hidden={session !== null}>
           <Draft key={openChapterId} chapterId={openChapterId}
-            toolbarPullBackAvailable={binderPort.current !== null && !session} toolbarPullBackBookAvailable={bookAvailable}
+            toolbarPullBackAvailable={binderPort.current !== null && !session} toolbarPullBackBookAvailable={bookAvailable} toolbarPullBackAdmission={toolbarAdmission}
             toolbarPullBackBusy={binderPort.current?.isBusy()} toolbarPullBackAutomatic={binderPort.current?.isToolbarAutomatic(openChapterId)}
             toolbarPullBackRestoreBusy={pendingRestores.current.has(openChapterId)} onToolbarPullBack={startToolbarPullBack} reloadToken={reload.token} restoredVersionId={reload.version}
             onDocumentChange={() => { documentChanges.current++; }} syncRefreshToken={syncRefreshToken} pullBackMetadataToken={pullBackMetadataToken} pullBackMetadataToolbarOrigin={pullBackMetadataToolbarOrigin} onLockChange={onLockChange} onWritten={onWritten}

@@ -144,3 +144,21 @@ test("AC1/AC4 Shell routes end only to the current Draft sync, without editor or
     expect(part(ui.container,"chapter-open")).toHaveFocus();ui.unmount();
   }
 });
+
+test("a list initiated during End Revision cannot restore the ended token after success",async()=>{
+  const precommit=deferred<ReturnType<typeof ok>>(),post=deferred<ReturnType<typeof ok>>();
+  const {calls}=mockApi([{method:"GET",path:listPath,reply:(_,n)=>n===0?ok(list):n===1?precommit.promise:ok(clear)},{method:"POST",path:endPath,reply:()=>post.promise}]);
+  const element=(refreshToken:number)=><Binder tree={tree} refreshToken={refreshToken}/>;
+  const ui=render(element(0));await screen.findByRole("button",{name:"Open Chapter 1"});
+  fireEvent.click(command(ui.container));ui.rerender(element(1));
+  expect(calls.map(c=>c.method)).toEqual(["GET","POST","GET"]);
+  await act(async()=>post.resolve(ok(success)));
+  await act(async()=>precommit.resolve(ok(list)));
+  expect(part(ui.container,"chip")).not.toHaveTextContent("Being revised");
+  fireEvent.click(part(ui.container,"chapter-menu-trigger"));
+  expect(screen.queryByRole("menuitem",{name:"End revision without sending"})).toBeNull();
+  expect(calls.map(c=>c.method)).toEqual(["GET","POST","GET"]);
+  ui.rerender(element(2));await act(async()=>{});
+  expect(calls.map(c=>c.method)).toEqual(["GET","POST","GET","GET"]);
+  expect(part(ui.container,"chip")).not.toHaveTextContent("Being revised");
+});

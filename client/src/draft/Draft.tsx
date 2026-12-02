@@ -5,11 +5,11 @@ import "../styles/binder-sync.css";
 import "../styles/draft-snapshot.css";
 import "../styles/draft-identity.css";
 import "../styles/draft-pullback.css";
-import type { ToolbarPullBackRequest, ToolbarHoldOutcome, ToolbarPullBackPort } from "../binder/BookGroup";
+import type { ToolbarPullBackRequest, ToolbarHoldOutcome, ToolbarPullBackPort, ToolbarDispatch } from "../binder/BookGroup";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { Node } from "prosemirror-model";
 import type { EditorView } from "prosemirror-view";
-import { captureSnapshot, getSnapshotCapture, getEditorLineageState, getDraftSync, getWriteReceipt, isDefiniteWriteFailure, putEditorDraft, writeChapter } from "../api/endpoints";
+import { captureSnapshot, getSnapshotCapture, getEditorLineageState, getDraftSync, getWriteReceipt, isDefiniteWriteFailure, putEditorDraft, writeChapter, editorDraftBody, EDITOR_DRAFT_BODY_LIMIT, getChapter } from "../api/endpoints";
 import { ApiError } from "../api/http";
 import type { CaptureRequest, CaptureResult, ChapterSync, EditorLineageState, EditorDocument, ParagraphLineageRecord, WriteOperation, WriteRequest, WriteResult } from "../api/types";
 import { syncChip } from "../binder/format";
@@ -29,7 +29,8 @@ type Props = {
   toolbarPullBackAutomatic?: boolean;
   toolbarPullBackBookAvailable?: (bookId: string) => boolean;
   toolbarPullBackRestoreBusy?: boolean;
-  onToolbarPullBack?: ToolbarPullBackPort["start"];
+  toolbarPullBackAdmission?:ToolbarPullBackPort["availability"];
+  onToolbarPullBack?: ToolbarPullBackPort["start"] | ToolbarPullBackPort["dispatch"];
   reloadToken?: number;
   restoredVersionId?: string;
   onDocumentChange?: () => void;
@@ -81,6 +82,7 @@ type Ready = {
   dirtySince: number;
   lastPutStartAt: number | null;
   failedAt: number | null;
+  rejectedAutosaveBody: string | null;
 };
 type Snapshot = { state: "loading" } | { state: "failed" } | Ready;
 type CapturePhase = "idle" | "taking" | "checking" | "unknown" | "manual";
@@ -110,6 +112,17 @@ function due(s: Ready) { return s.headProofRevoked || !sameEditorDocument(docToE
 function rawForDoc(s: Ready, doc: Node) {
   return s.persistedDoc && sameContentDoc(doc, s.persistedDoc) && s.persistedRaw !== null ? s.persistedRaw :
     sameContentDoc(doc, s.baselineDoc) ? s.baselineRaw : serializeBlocks(docToBlocks(doc));
+}
+function autosavePayload(s:Ready) {
+  const doc = s.doc;
+  const document = docToEditorDocument(doc);
+  const lineage = s.lineage.map(r=>({...r}));
+  // A structural return to the saved text after an admitted different head
+  // uses the new serialization; a lineage-only difference keeps its raw companion.
+  const content = !sameLineage(lineage,s.confirmedLineage) && s.persistedDoc &&
+    !sameContentDoc(doc,s.persistedDoc) ? serializeBlocks(docToBlocks(doc)) : rawForDoc(s,doc);
+  const body=editorDraftBody(content,s.loadedVersionId,s.headRevision,document,lineage);
+  return {doc,document,lineage,content,serialized:JSON.stringify(body)};
 }
 function locked(s: Snapshot) {
   return s.state === "ready" && (s.toolbarHold || s.capturing || s.phase !== null || s.autosaveInFlight || due(s) || (dirty(s) && !kept(s)));
@@ -169,11 +182,11 @@ function fromRead(detail: EditorLineageState): Ready {
     headRevision: draft?.revision ?? 0, persistedDoc: draft === null ? null : doc,
     autosaveInFlight: false, stopped: false, reloadFailed: false, editorKey: 0,
     lastChangeAt: 0, dirtySince: 0,
-    lastPutStartAt: null, failedAt: null,
+    lastPutStartAt: null, failedAt: null, rejectedAutosaveBody:null,
   };
 }
 
-export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefreshToken = 0, pullBackMetadataToken = syncRefreshToken, pullBackMetadataToolbarOrigin = false, onLockChange, onWritten, onEditorReady, onEditorDispose, onDocumentChange, pageOwnsText, toolbarPullBackAvailable = false, toolbarPullBackBusy = false, toolbarPullBackAutomatic = false, toolbarPullBackBookAvailable, toolbarPullBackRestoreBusy = false, onToolbarPullBack }: Props) {
+export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefreshToken = 0, pullBackMetadataToken = syncRefreshToken, pullBackMetadataToolbarOrigin = false, onLockChange, onWritten, onEditorReady, onEditorDispose, onDocumentChange, pageOwnsText, toolbarPullBackAvailable = false, toolbarPullBackBusy = false, toolbarPullBackAutomatic = false, toolbarPullBackBookAvailable, toolbarPullBackRestoreBusy = false, toolbarPullBackAdmission, onToolbarPullBack }: Props) {
   const [snapshot, setSnapshot] = useState<Snapshot>({ state: "loading" });
   const [identityFailed, setIdentityFailed] = useState(false);
   const current = useRef(snapshot);
@@ -195,8 +208,10 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
   const pullBackButton = useRef<HTMLButtonElement | null>(null);
   const pullBackFocusLost = useRef(false);
   const hold = useRef<object | null>(null);
-  const pullBackProps = useRef({toolbarPullBackAvailable,toolbarPullBackBusy,toolbarPullBackBookAvailable,toolbarPullBackRestoreBusy,onToolbarPullBack,pageOwnsText});
-  pullBackProps.current = {toolbarPullBackAvailable,toolbarPullBackBusy,toolbarPullBackBookAvailable,toolbarPullBackRestoreBusy,onToolbarPullBack,pageOwnsText};
+  const pullBackProps = useRef({toolbarPullBackAvailable,toolbarPullBackBusy,toolbarPullBackBookAvailable,toolbarPullBackRestoreBusy,toolbarPullBackAdmission,onToolbarPullBack,pageOwnsText});
+  pullBackProps.current = {toolbarPullBackAvailable,toolbarPullBackBusy,toolbarPullBackBookAvailable,toolbarPullBackRestoreBusy,toolbarPullBackAdmission,onToolbarPullBack,pageOwnsText};
+  const [pullBackFeedback,setPullBackFeedback]=useState<{request:ToolbarPullBackRequest;result:Exclude<ToolbarDispatch,"available">}|null>(null);
+  const pullBackRefresh=useRef<{request:ToolbarPullBackRequest;number:number;activity:number}|null>(null);
   const attachPullBack = useCallback((node: HTMLButtonElement | null) => {
     if (!node && pullBackButton.current === document.activeElement) pullBackFocusLost.current = true;
     pullBackButton.current = node;
@@ -330,18 +345,17 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
       return;
     }
 
+    if (snapshot.rejectedAutosaveBody !== null && autosavePayload(snapshot).serialized === snapshot.rejectedAutosaveBody) return;
     const book = snapshot.bookId;
     const number = generation.current;
     const timer = window.setTimeout(() => {
       if (!isCurrent(number) || ordinarySnapshot.current !== snapshot || current.current.state !== "ready") return;
+      const {doc:docSent,document:documentSent,lineage:lineageSent,content,serialized}=autosavePayload(snapshot);
+      if (new TextEncoder().encode(serialized).byteLength > EDITOR_DRAFT_BODY_LIMIT) {
+        update({...current.current,rejectedAutosaveBody:serialized,failedAt:Date.now()});
+        return;
+      }
       const end = beginOrdinary();
-      const docSent = snapshot.doc;
-      const documentSent = docToEditorDocument(docSent);
-      const lineageSent=snapshot.lineage.map(r=>({...r}));
-      // A structural return to the saved text after an admitted different head
-      // uses the new serialization (BC7); a lineage-only difference keeps its raw companion.
-      const content = !sameLineage(lineageSent,snapshot.confirmedLineage) && snapshot.persistedDoc &&
-        !sameContentDoc(docSent,snapshot.persistedDoc) ? serializeBlocks(docToBlocks(docSent)) : rawForDoc(snapshot,docSent);
       const baseVersion = snapshot.loadedVersionId;
       const baseRevision = snapshot.headRevision;
       update({ ...current.current, autosaveInFlight: true, lastPutStartAt: Date.now() });
@@ -351,6 +365,7 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
         let revision: number | null = null;
         let conflict: Coordinates | null = null;
         let stale = false;
+        let sizeRejected = false;
         let syncReply: ChapterSync | undefined;
         try {
           const result = await putEditorDraft(chapterId, book, content, baseVersion, baseRevision, documentSent, lineageSent);
@@ -361,7 +376,22 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
           }
         } catch (error) {
           if (!isCurrent(number)) return false;
-          if (error instanceof ApiError && error.status === 409 && error.code === "conflict") {
+          if (error instanceof ApiError && error.status === 413) {
+            sizeRejected = true;
+            // A proxy's unreadable refusal is not evidence that the write did
+            // not land. Only coherent, exact guarded state can confirm it.
+            if (error.code !== "payload_too_large" || error.details !== null) {
+              try {
+                const head = await getEditorLineageState(chapterId,book);
+                const {draft}=head;
+                if (head.version?.id===baseVersion && draft!==null && draft.base_version===baseVersion &&
+                    draft.revision===baseRevision+1 && draft.content===content && head.editor_document!==null &&
+                    sameEditorDocument(head.editor_document,documentSent) && sameLineage(head.paragraph_lineage,lineageSent)) {
+                  revision=draft.revision;syncReply=head.sync;
+                }
+              } catch { /* Keep the exact unconfirmed pair and suppress this body. */ }
+            }
+          } else if (error instanceof ApiError && error.status === 409 && error.code === "conflict") {
             stale = true;
             conflict = conflictBase(error);
             try {
@@ -391,10 +421,13 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
         }
         const settled = { ...s, autosaveInFlight: false, sync: syncReply ?? s.sync };
         if (revision !== null) {
-          const saved = { ...settled, headRevision: revision, persistedDoc: docSent, persistedRaw: content, confirmedEditorDocument: documentSent, confirmedLineage:lineageSent, headProofRevoked:false, failedAt: null };
+          const saved = { ...settled, headRevision: revision, persistedDoc: docSent, persistedRaw: content, confirmedEditorDocument: documentSent, confirmedLineage:lineageSent, headProofRevoked:false, failedAt: null, rejectedAutosaveBody:null };
           update(due(saved) ? { ...saved, dirtySince: now } : saved);
         } else if (stale) {
           update({ ...settled, stopped: true, conflictBase: conflict, persistedDoc: null, persistedRaw: null });
+        } else if (sizeRejected) {
+          update({...settled,rejectedAutosaveBody:serialized,
+            failedAt:autosavePayload(settled).serialized===serialized ? now : null});
         } else {
           update({ ...settled, failedAt: now });
         }
@@ -437,7 +470,7 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
       ...s, loadedVersionId: result.version.id, activeVersionId: live.active_version_id, sync: live.sync,
       baselineDoc: write.doc, baselineLineage:write.lineage, headProofRevoked:false, baselineRaw: write.request.content, confirmedEditorDocument: docToEditorDocument(write.doc), confirmedLineage:write.lineage, phase: null, write: null, outcome,
       headRevision: 0, persistedDoc: null, persistedRaw: null, stopped: false, conflictBase: null,
-      competingDraft: false, reloadFailed: false, failedAt: null, lastPutStartAt: null,
+      competingDraft: false, reloadFailed: false, failedAt: null, lastPutStartAt: null, rejectedAutosaveBody:null,
     } : { ...s, phase: null, write: null, outcome, stopped: true, conflictBase: writeBase(result),
       competingDraft: false, persistedDoc: null, persistedRaw: null });
     finishBusy();
@@ -646,18 +679,24 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
     async function verifyBase() {
       try {
         const detail = await getEditorLineageState(chapterId, book);
-        if (!currentAttempt() || detail.version === null || detail.version.content !== raw ||
-            (detail.draft !== null && detail.draft.content !== raw)) return;
+        if (!currentAttempt() || detail.version === null) return;
         const live = current.current;
-        if (live.state !== "ready" || (detail.draft !== null && (detail.editor_document === null || !sameEditorDocument(detail.editor_document, live.confirmedEditorDocument) ||
-            !sameLineage(detail.paragraph_lineage,live.confirmedLineage)))) return;
+        if (live.state !== "ready") return;
+        const differentPair = detail.draft !== null && (detail.draft.content !== raw ||
+          detail.editor_document === null || !sameEditorDocument(detail.editor_document, live.confirmedEditorDocument) ||
+          !sameLineage(detail.paragraph_lineage,live.confirmedLineage));
+        // A current coherent read can disprove the acknowledgement without
+        // supplying a safe write base for the mounted structured document.
+        if (dirty(live) && kept(live) && (detail.draft === null || differentPair)) {
+          update({...live,headProofRevoked:true});
+          return;
+        }
+        if (detail.version.content !== raw || differentPair) return;
         const next = { ...live, loadedVersionId: detail.version.id, activeVersionId: detail.active_version_id,
           headRevision: detail.draft?.revision ?? 0, baselineRaw: raw,
           persistedDoc: detail.draft === null ? null : live.doc, persistedRaw: detail.draft === null ? null : raw };
-        // No Editor reconstruction, focus operation, timer reset, chip update or notice.
-        current.current = next;
-        ordinarySnapshot.current = next;
-        setSnapshot(next);
+        // Keep the editor mounted and publish any durability/lock transition.
+        update(next);
       } catch { /* Background verification leaves the previous guards intact. */ }
     }
     void verifyBase();
@@ -819,12 +858,45 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
       !pullBackProps.current.toolbarPullBackRestoreBusy && ordinary.current.active === 0 &&
       !!editor.current && editor.current.editable && !editor.current.composing;
   }
+  function sameToolbarTarget(a:ToolbarPullBackRequest,b:ToolbarPullBackRequest){
+    return a.bookId===b.bookId&&a.chapterId===b.chapterId&&a.activeId===b.activeId;
+  }
+  function toolbarReason(result:Exclude<ToolbarDispatch,"available">) {
+    return result==="stale_target"?copy["binder.pullBackChanged"]:result==="busy"?copy["draft.pullBackReason.gate"]:
+      result==="hold_refused"?copy["draft.pullBackReason.busy"]:copy["draft.pullBackReason.unavailable"];
+  }
+  async function refreshToolbarTarget(request:ToolbarPullBackRequest) {
+    const number=generation.current,activity=ordinary.current.generation,base=baseGeneration.current,view=editor.current;
+    const pending=pullBackRefresh.current;
+    if(pending&&pending.number===number&&pending.activity===activity&&sameToolbarTarget(pending.request,request))return;
+    const attempt={request,number,activity};
+    pullBackRefresh.current=attempt;
+    try {
+      const detail=await getChapter(request.chapterId);
+      const live=current.current;
+      if(pullBackRefresh.current!==attempt||!isCurrent(number)||editor.current!==view||
+          ordinary.current.generation!==activity||ordinary.current.active!==0||baseGeneration.current!==base||
+          live.state!=="ready"||live.bookId!==request.bookId||live.activeVersionId!==request.activeId||
+          detail.chapter.book_id!==request.bookId||detail.version===null)return;
+      update({...live,activeVersionId:detail.active_version_id,sync:detail.sync});
+      if(detail.active_version_id!==request.activeId||pullBackProps.current.toolbarPullBackAdmission?.(request)==="available")setPullBackFeedback(null);
+    }catch{/* Keep the refusal explanation; an explicit retry may check again. */}
+    finally{if(pullBackRefresh.current===attempt)pullBackRefresh.current=null;}
+  }
+  function refuseToolbar(request:ToolbarPullBackRequest,result:Exclude<ToolbarDispatch,"available">){
+    if(!mounted.current)return;
+    setPullBackFeedback({request,result});
+    if(result==="stale_target")void refreshToolbarTarget(request);
+  }
   function startToolbarPullBack() {
     const initial = current.current, props = pullBackProps.current;
     if (!mounted.current || initial.state !== "ready" || !pullBackVisible(initial) ||
         !ordinaryPullBackGuard(initial) || !props.toolbarPullBackAvailable || props.toolbarPullBackBusy || !props.onToolbarPullBack ||
         initial.activeVersionId === null) return;
     const request: ToolbarPullBackRequest = { bookId:initial.bookId, chapterId, activeId:initial.activeVersionId };
+    const admission=props.toolbarPullBackAdmission?.(request)??"available";
+    if(admission!=="available"){refuseToolbar(request,admission);return;}
+    setPullBackFeedback(null);
     const identity = {};
     const number = generation.current;
     let capturedDirtyKept = false;
@@ -849,7 +921,8 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
       update({...live,toolbarHold:false,headProofRevoked:live.headProofRevoked || (capturedDirtyKept && outcome === "possible_commit")});
       endHold?.();
     }
-    props.onToolbarPullBack(request,acquireHold,finishHold);
+    const result=props.onToolbarPullBack(request,acquireHold,finishHold);
+    if(result!==true&&result!=="available")refuseToolbar(request,result===false?"hold_refused":result);
   }
 
   useLayoutEffect(() => {
@@ -941,10 +1014,14 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
   const saveActive = active(s, "save");
   const sendActive = active(s, "send");
   const pullBackShown = pullBackVisible(s);
-  const pullBackBlocked = toolbarPullBackAutomatic || !ordinaryPullBackGuard(s) || toolbarPullBackBusy || !toolbarPullBackAvailable || !onToolbarPullBack;
+  const toolbarTarget=s.activeVersionId===null?null:{bookId:s.bookId,chapterId,activeId:s.activeVersionId};
+  const toolbarAdmission=toolbarTarget?toolbarPullBackAdmission?.(toolbarTarget)??"available":"unavailable";
+  const toolbarFeedback=toolbarTarget&&pullBackFeedback&&sameToolbarTarget(toolbarTarget,pullBackFeedback.request)?pullBackFeedback.result:null;
+  const pullBackBlocked = toolbarPullBackAutomatic || !ordinaryPullBackGuard(s) || toolbarPullBackBusy || !toolbarPullBackAvailable || !onToolbarPullBack || toolbarAdmission!=="available";
   const pullBackReason = toolbarPullBackAutomatic ? copy["binder.pullingBack"] : s.stopped ? copy["draft.pullBackReason.conflict"] :
     dirty(s) && !kept(s) ? copy["draft.pullBackReason.unkept"] : due(s) || s.autosaveInFlight ? copy["draft.pullBackReason.autosave"] :
-    !ordinaryPullBackGuard(s) ? copy["draft.pullBackReason.busy"] : toolbarPullBackBusy ? copy["draft.pullBackReason.gate"] : copy["draft.pullBackReason.unavailable"];
+    !ordinaryPullBackGuard(s) ? copy["draft.pullBackReason.busy"] : toolbarPullBackBusy ? copy["draft.pullBackReason.gate"] :
+    toolbarAdmission!=="available"?toolbarReason(toolbarAdmission):toolbarFeedback?toolbarReason(toolbarFeedback):copy["draft.pullBackReason.unavailable"];
   const chip = syncChip({ version_id: s.loadedVersionId, active_version_id: s.activeVersionId, sync: s.sync });
   const recoveryWrite = s.phase === "check-failed" || (s.phase === "checking" && s.write !== null && checkingWriteAgain.current);
   const failure = s.phase === "write-failed" || recoveryWrite;
@@ -964,7 +1041,7 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
           </span>
           {pullBackShown && <button type="button" ref={attachPullBack} data-part="draft-pull-back"
             className="ax-button ax-button--quiet ax-draft__pullback" aria-disabled={pullBackBlocked}
-            aria-describedby={pullBackBlocked ? tooltipId+"-pull-back" : undefined} onClick={startToolbarPullBack}>
+            aria-describedby={pullBackBlocked||toolbarFeedback ? tooltipId+"-pull-back" : undefined} onClick={startToolbarPullBack}>
             <span className="ax-draft__pullback-size" aria-hidden="true">{copy["draft.pullBack"]}</span>
             <span className="ax-draft__pullback-size" aria-hidden="true">{copy["binder.pullingBack"]}</span>
             <span>{toolbarPullBackAutomatic ? copy["binder.pullingBack"] : copy["draft.pullBack"]}</span>
@@ -1020,7 +1097,7 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
           </div>}
         </div>
       </div>
-      {pullBackShown && pullBackBlocked && <ReasonTooltip anchor={pullBackButton} active reason={pullBackReason} descriptionId={tooltipId+"-pull-back"} />}
+      {pullBackShown && (pullBackBlocked||toolbarFeedback) && <ReasonTooltip anchor={pullBackButton} active reason={pullBackReason} descriptionId={tooltipId+"-pull-back"} />}
       {s.phase === null && !s.stopped && !snapshotActive && <ReasonTooltip anchor={snapshotButton} active reason={launchReason} descriptionId={tooltipId+"-launch"} />}
       {ui.form && !recovery && pendingCapture && <>
         <ReasonTooltip anchor={snapshotSubmit} active reason={captureReason} descriptionId={tooltipId+"-submit"} />

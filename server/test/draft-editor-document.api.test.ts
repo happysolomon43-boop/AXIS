@@ -102,3 +102,16 @@ test("write AC4 rolls back content, document and revision together when sync pro
   const failures=output.trim().split("\n").map(line=>JSON.parse(line)).filter(row=>row.event==="request_failed");
   expect(failures).toHaveLength(1);expect(failures[0]).toMatchObject({event:"request_failed",error_class:"unexpected",statusCode:500});
 });
+
+test("a logically bounded structured Draft exceeding the encoded transport cap leaves storage unchanged",async()=>{
+  expect((await put(body())).statusCode).toBe(200);
+  const before=await state(pool);
+  const editor_document=Array.from({length:100_000},(_,i)=>({kind:"paragraph",text:"x",
+    paragraph_id:"dp_00000000-0000-4000-8000-"+(i+1).toString(16).padStart(12,"0")}));
+  const oversized={content:Array(100_000).fill("x").join("\n\n"),base_version:base,base_revision:1,editor_document,paragraph_lineage:[]};
+  expect(Buffer.byteLength(JSON.stringify(oversized),"utf8")).toBe(9_400_105);
+  const result=await put(oversized);
+  expect(result.statusCode).toBe(413);
+  expect(result.json()).toEqual({error:{code:"payload_too_large",message:"Request body too large",details:null}});
+  expect(await state(pool)).toEqual(before);
+});

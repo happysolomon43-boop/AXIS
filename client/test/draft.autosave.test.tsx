@@ -257,3 +257,16 @@ test.each(["save", "send"])("%s waits for a failing autosave and leaves the inte
   expect(ui.onEditorReady).toHaveBeenCalledTimes(1);
   expect(view.state.doc).toBe(doc);
 });
+
+test("an unchanged rejected body stays unkept without repeated PUT; a changed fitting body can be acknowledged",async()=>{
+  const rejected=reply({error:{code:"payload_too_large",message:"Request body too large",details:null}},413);
+  const ui=mountDraft({put:(_,n)=>n===0?rejected:reply(putOk(1))});
+  await ui.loaded();fakeClock();edit(ui.view());await advance(2000);
+  expect(ui.puts()).toHaveLength(1);
+  expect(ui.root).toHaveAttribute("data-autosave","failed");expect(unloadPrevented()).toBe(true);
+  const doc=ui.view().state.doc;
+  await advance(60000);expect(ui.puts()).toHaveLength(1);expect(ui.view().state.doc).toBe(doc);
+  edit(ui.view(),"?");await advance(5000);
+  expect(ui.puts()).toHaveLength(2);expect(ui.puts()[1].body).toMatchObject({content:edited+"?",base_version:b,base_revision:0});
+  expect(ui.root).toHaveAttribute("data-autosave","saved");expect(unloadPrevented()).toBe(false);
+});
