@@ -9,7 +9,7 @@ import type { ToolbarPullBackRequest, ToolbarHoldOutcome, ToolbarPullBackPort, T
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { Node } from "prosemirror-model";
 import type { EditorView } from "prosemirror-view";
-import { captureSnapshot, getSnapshotCapture, getEditorLineageState, getDraftSync, getWriteReceipt, isDefiniteWriteFailure, putEditorDraft, writeChapter, editorDraftBody, EDITOR_DRAFT_BODY_LIMIT, getChapter, validStoredContent } from "../api/endpoints";
+import { captureSnapshot, getSnapshotCapture, getEditorLineageState, getDraftSync, getWriteReceipt, isDefiniteWriteFailure, putEditorDraft, writeChapter, editorDraftBody, EDITOR_DRAFT_BODY_LIMIT, validStoredContent } from "../api/endpoints";
 import { ApiError } from "../api/http";
 import type { CaptureRequest, CaptureResult, ChapterSync, EditorLineageState, EditorDocument, ParagraphLineageRecord, WriteOperation, WriteRequest, WriteResult } from "../api/types";
 import { syncChip } from "../binder/format";
@@ -149,10 +149,6 @@ function fitsLogicalDraftLimits(payload: ReturnType<typeof autosavePayload>) {
   }
   return true;
 }
-function capacityPayload(s:Ready) {
-  // Reserve the maximum legal coordinate width for future guarded writes.
-  return autosavePayload({...s,headRevision:2147483647});
-}
 function encodedDraftSize(payload:ReturnType<typeof autosavePayload>) {
   return new TextEncoder().encode(payload.serialized).byteLength;
 }
@@ -221,7 +217,6 @@ function fromRead(detail: EditorLineageState): Ready {
 export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefreshToken = 0, pullBackMetadataToken = syncRefreshToken, pullBackMetadataToolbarOrigin = false, onLockChange, onWritten, onEditorReady, onEditorDispose, onDocumentChange, pageOwnsText, toolbarPullBackAvailable = false, toolbarPullBackBusy = false, toolbarPullBackAutomatic = false, toolbarPullBackBookAvailable, toolbarPullBackRestoreBusy = false, toolbarPullBackAdmission, onToolbarPullBack }: Props) {
   const [snapshot, setSnapshot] = useState<Snapshot>({ state: "loading" });
   const [identityFailed, setIdentityFailed] = useState(false);
-  const [capacityRejected, setCapacityRejected] = useState(false);
   const current = useRef(snapshot);
   const [captureUI, setCaptureUI] = useState<CaptureUI>(initialCapture);
   const captureCurrent = useRef(captureUI);
@@ -244,7 +239,6 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
   const pullBackProps = useRef({toolbarPullBackAvailable,toolbarPullBackBusy,toolbarPullBackBookAvailable,toolbarPullBackRestoreBusy,toolbarPullBackAdmission,onToolbarPullBack,pageOwnsText});
   pullBackProps.current = {toolbarPullBackAvailable,toolbarPullBackBusy,toolbarPullBackBookAvailable,toolbarPullBackRestoreBusy,toolbarPullBackAdmission,onToolbarPullBack,pageOwnsText};
   const [pullBackFeedback,setPullBackFeedback]=useState<{request:ToolbarPullBackRequest;result:Exclude<ToolbarDispatch,"available">}|null>(null);
-  const pullBackRefresh=useRef<{request:ToolbarPullBackRequest;number:number;activity:number}|null>(null);
   const attachPullBack = useCallback((node: HTMLButtonElement | null) => {
     if (!node && pullBackButton.current === document.activeElement) pullBackFocusLost.current = true;
     pullBackButton.current = node;
@@ -339,7 +333,6 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
     captureCurrent.current = initialCapture;
     setCaptureUI(initialCapture);
     setIdentityFailed(false);
-    setCapacityRejected(false);
     update({ state: "loading" });
     try {
       const detail = await getEditorLineageState(chapterId);
@@ -412,10 +405,10 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
         } catch (error) {
           if (!isCurrent(number)) return false;
           if (error instanceof ApiError && error.status === 413) {
-            sizeRejected = true;
-            // A proxy's unreadable refusal is not evidence that the write did
-            // not land. Only coherent, exact guarded state can confirm it.
-            if (error.code !== "payload_too_large" || error.details !== null) {
+            sizeRejected = error.code === "payload_too_large" && error.details === null;
+            // An unclassified proxy response is not a definitive refusal.
+            // Only coherent exact guarded state can confirm a landed write.
+            if (!sizeRejected) {
               try {
                 const head = await getEditorLineageState(chapterId,book);
                 const {draft}=head;
@@ -424,7 +417,7 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
                     sameEditorDocument(head.editor_document,documentSent) && sameLineage(head.paragraph_lineage,lineageSent)) {
                   revision=draft.revision;syncReply=head.sync;
                 }
-              } catch { /* Keep the exact unconfirmed pair and suppress this body. */ }
+              } catch { /* Keep the unconfirmed pair and the ordinary failure schedule. */ }
             }
           } else if (error instanceof ApiError && error.status === 409 && error.code === "conflict") {
             stale = true;
@@ -637,7 +630,6 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
       const ui = captureCurrent.current;
       changeCapture({ ...initialCapture, status:ui.status, failure:ui.failure === copy["draft.snapshot.unconfirmed"] ? ui.failure : "" });
       setIdentityFailed(false);
-      setCapacityRejected(false);
       update({ ...next, editorKey: number });
     } catch {
       if (!isCurrent(number)) return;
@@ -913,28 +905,9 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
     return result==="stale_target"?copy["binder.pullBackChanged"]:result==="busy"?copy["draft.pullBackReason.gate"]:
       result==="hold_refused"?copy["draft.pullBackReason.busy"]:copy["draft.pullBackReason.unavailable"];
   }
-  async function refreshToolbarTarget(request:ToolbarPullBackRequest) {
-    const number=generation.current,activity=ordinary.current.generation,base=baseGeneration.current,view=editor.current;
-    const pending=pullBackRefresh.current;
-    if(pending&&pending.number===number&&pending.activity===activity&&sameToolbarTarget(pending.request,request))return;
-    const attempt={request,number,activity};
-    pullBackRefresh.current=attempt;
-    try {
-      const detail=await getChapter(request.chapterId);
-      const live=current.current;
-      if(pullBackRefresh.current!==attempt||!isCurrent(number)||editor.current!==view||
-          ordinary.current.generation!==activity||ordinary.current.active!==0||baseGeneration.current!==base||
-          live.state!=="ready"||live.bookId!==request.bookId||live.activeVersionId!==request.activeId||
-          detail.chapter.book_id!==request.bookId||detail.version===null)return;
-      update({...live,activeVersionId:detail.active_version_id,sync:detail.sync});
-      if(detail.active_version_id!==request.activeId||pullBackProps.current.toolbarPullBackAdmission?.(request)==="available")setPullBackFeedback(null);
-    }catch{/* Keep the refusal explanation; an explicit retry may check again. */}
-    finally{if(pullBackRefresh.current===attempt)pullBackRefresh.current=null;}
-  }
   function refuseToolbar(request:ToolbarPullBackRequest,result:Exclude<ToolbarDispatch,"available">){
     if(!mounted.current)return;
     setPullBackFeedback({request,result});
-    if(result==="stale_target")void refreshToolbarTarget(request);
   }
   function startToolbarPullBack() {
     const initial = current.current, props = pullBackProps.current;
@@ -981,20 +954,6 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
     else saveButton.current?.focus();
   });
 
-  function admitPair(doc:Node,lineage:ParagraphLineageRecord[]):boolean {
-    const s=current.current;
-    if(s.state!=="ready"||busy(s))return false;
-    const payload=capacityPayload({...s,doc,lineage});
-    if(fitsLogicalDraftLimits(payload)){
-      const candidate=encodedDraftSize(payload);
-      if(candidate<=EDITOR_DRAFT_BODY_LIMIT)return true;
-      // Existing transport-oversize manuscripts must remain editable toward a fitting pair.
-      if(candidate<encodedDraftSize(capacityPayload(s)))return true;
-    }
-    setCapacityRejected(true);
-    return false;
-  }
-
   function docChange(doc: Node) {
     baseGeneration.current++;
     const s = current.current;
@@ -1002,7 +961,6 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
     onDocumentChange?.();
     const now = Date.now();
     setIdentityFailed(false);
-    setCapacityRejected(false);
     const readLineage=lineageReader.current;
     if(!readLineage)throw new Error("Missing mounted identity reader");
     const lineage=readLineage();
@@ -1107,7 +1065,7 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
           </span>
           {pullBackShown && <button type="button" ref={attachPullBack} data-part="draft-pull-back"
             className="ax-button ax-button--quiet ax-draft__pullback" aria-disabled={pullBackBlocked}
-            aria-describedby={pullBackBlocked||toolbarFeedback ? tooltipId+"-pull-back" : undefined} onClick={startToolbarPullBack}>
+            aria-describedby={pullBackBlocked ? tooltipId+"-pull-back" : undefined} onClick={startToolbarPullBack}>
             <span className="ax-draft__pullback-size" aria-hidden="true">{copy["draft.pullBack"]}</span>
             <span className="ax-draft__pullback-size" aria-hidden="true">{copy["binder.pullingBack"]}</span>
             <span>{toolbarPullBackAutomatic ? copy["binder.pullingBack"] : copy["draft.pullBack"]}</span>
@@ -1163,7 +1121,7 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
           </div>}
         </div>
       </div>
-      {pullBackShown && (pullBackBlocked||toolbarFeedback) && <ReasonTooltip anchor={pullBackButton} active reason={pullBackReason} descriptionId={tooltipId+"-pull-back"} />}
+      {pullBackShown && pullBackBlocked && <ReasonTooltip anchor={pullBackButton} active reason={pullBackReason} descriptionId={tooltipId+"-pull-back"} />}
       {s.phase === null && !s.stopped && !snapshotActive && <ReasonTooltip anchor={snapshotButton} active reason={launchReason} descriptionId={tooltipId+"-launch"} />}
       {ui.form && !recovery && pendingCapture && <>
         <ReasonTooltip anchor={snapshotSubmit} active reason={captureReason} descriptionId={tooltipId+"-submit"} />
@@ -1175,7 +1133,7 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
       </>}
       <div className="ax-draft-page" data-part="page">
         <Editor key={s.editorKey} blocks={s.blocks} draftIdentity={s.draftIdentity} preparedDocument={s.preparedDocument} restoredLineage={s.restoredLineage}
-          onLineageReader={read=>{const live=current.current;if(live.state==="ready"&&live.editorKey===s.editorKey)lineageReader.current=read;}} onIdentityFailure={() => setIdentityFailed(true)} admitPair={admitPair} editable={!isBusy} onDocChange={docChange} onReady={(view) => {
+          onLineageReader={read=>{const live=current.current;if(live.state==="ready"&&live.editorKey===s.editorKey)lineageReader.current=read;}} onIdentityFailure={() => setIdentityFailed(true)} editable={!isBusy} onDocChange={docChange} onReady={(view) => {
           editor.current = view;
           const loaded = current.current;
           if (loaded.state === "ready" && loaded.editorKey === s.editorKey) {
@@ -1192,7 +1150,6 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
           callbacks.current.onEditorDispose?.(view);
         }} />
       </div>
-      {capacityRejected && <p data-part="editor-capacity-failure" className="ax-draft__identity-failure" role="alert" aria-live="polite" aria-atomic="true">{copy["draft.capacityRejected"]}</p>}
       {identityFailed && <p data-part="editor-identity-failure" className="ax-draft__identity-failure" role="alert" aria-live="polite" aria-atomic="true">{copy["draft.identityFailed"]}</p>}
     </section>
   );

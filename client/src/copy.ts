@@ -115,7 +115,6 @@ export const copy = {
   "draft.reloadFailed": "The latest version could not be read. Your text is still here.",
   "draft.identityFailed": "The edit could not be applied. Your draft is unchanged.",
   "draft.autosaveFailed": "The draft could not be saved.",
-  "draft.capacityRejected": "This edit exceeds the draft storage limit. No changes were applied.",
   "draft.capacityUnkept": "This draft exceeds the storage limit. Your changes are still here. Reduce the draft size before trying again.",
   "draft.unsaved": "Unsaved changes. Save or send before opening another chapter.",
   "draft.saved": "Version saved.",

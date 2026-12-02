@@ -120,6 +120,8 @@ test("a newly admitted different active version disables the mounted toolbar wit
   await act(async()=>document.dispatchEvent(new Event("visibilitychange")));
   await waitFor(()=>expect(ui.button).toHaveAttribute("aria-disabled","true"));
   expect(ui.button).toHaveAccessibleDescription("The Book version changed. Check the chapter before trying again.");
+  const before=ui.calls.length;await act(async()=>fireEvent.click(ui.button));
+  expect(ui.calls).toHaveLength(before);
   expect(ui.calls.filter(c=>c.method==="POST")).toHaveLength(0);
   expect(ui.view.state.doc).toBe(doc);expect(ui.view.state.selection.eq(selection)).toBe(true);expect(observed.ready).toBe(1);
 });

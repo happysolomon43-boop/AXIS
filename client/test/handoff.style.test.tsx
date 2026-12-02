@@ -32,7 +32,7 @@ function drawing(element:Element,skip?:string):unknown[] {
   const excluded=new Set(["class","id","for","aria-labelledby","aria-describedby","aria-controls","aria-owns"]);
   return [element,...element.querySelectorAll("*")].filter(el=>!skip||!el.closest(skip)).map(el=>[
     el.tagName.toLowerCase(),[...el.classList].sort(),
-    [...el.attributes].filter(a=>!excluded.has(a.name)).map(a=>[a.name,a.value]).sort((a,b)=>a[0].localeCompare(b[0])),
+    [...el.attributes].filter(a=>!excluded.has(a.name)&&!(el.getAttribute("data-part")==="draft-pull-back"&&a.name==="aria-disabled")).map(a=>[a.name,a.value]).sort((a,b)=>a[0].localeCompare(b[0])),
     [...el.childNodes].filter(n=>n.nodeType===3).map(n=>n.textContent).join("").trim(),
   ]);
 }
@@ -67,7 +67,9 @@ test("AXB-0089 AC1 hand-off draws exactly what an open draws",async()=>{
   for(const [sync,words] of [[syncDraftOnly,"Draft only"],[syncEdited,"In Book, edited since upload"],[syncRevisedSame,"Being revised, no changes yet"],[syncRevised,"Being revised"],[syncInBook,null]] as const){
     const held=deferred<Response>(), ui=await shell(sync===syncInBook?syncEdited:syncInBook,held);
     const before=drawing(ui.draft,skip), className=ui.draft.className, start=ui.calls.length;
+    expect(part(ui.draft,"draft-pull-back")).toHaveAttribute("aria-disabled","false");
     const {focused}=await press(ui);
+    expect(part(ui.draft,"draft-pull-back")).toHaveAttribute("aria-disabled","true");
     expect(drawing(ui.draft,skip)).toEqual(before);
     await act(async()=>{held.resolve(reply({sync}));});
     expect(ui.draft).toHaveAttribute("data-state","clean");expect(ui.draft.className).toBe(className);
@@ -82,15 +84,22 @@ test("AXB-0089 AC1 hand-off draws exactly what an open draws",async()=>{
     expect(ui.calls.slice(start).map(c=>c.method+" "+c.path).sort()).toEqual(["POST "+pull,"GET "+chaptersPath,"GET "+meta,"GET "+workingPath(chapterPath)].sort());
     const compare = sync === syncDraftOnly ? skip + ', [data-part="send"]' : skip;
     const drawn=drawing(ui.draft,compare);ui.unmount();
-    const fresh=await shell(sync);expect(drawing(fresh.draft,compare)).toEqual(drawn);fresh.unmount();
+    const fresh=await shell(sync);
+    if(sync.state==="in_book"||sync.state==="edited"){
+      expect(part(ui.draft,"draft-pull-back")).toHaveAttribute("aria-disabled","true");
+      expect(part(fresh.draft,"draft-pull-back")).toHaveAttribute("aria-disabled","false");
+    }
+    expect(drawing(fresh.draft,compare)).toEqual(drawn);fresh.unmount();
   }
 });
 test("AXB-0089 AC2 failed refresh draws nothing",async()=>{
   for(const result of [internalEnvelope,chapterNotFoundEnvelope,unauthorizedEnvelope,"network",reply({})] as const){
     const held=deferred<Response>(),ui=await shell(syncInBook,held);
     const before=drawing(ui.draft,skip),autosave=ui.draft.getAttribute("data-autosave");
+    expect(part(ui.draft,"draft-pull-back")).toHaveAttribute("aria-disabled","false");
     const {row,focused}=await press(ui);
     await act(async()=>{held.resolve(result);});
+    expect(part(ui.draft,"draft-pull-back")).toHaveAttribute("aria-disabled","true");
     expect(drawing(ui.draft,skip)).toEqual(before);
     expect(ui.draft).toHaveAttribute("data-state","clean");expect(ui.draft).toHaveAttribute("data-autosave",autosave!);
     for(const name of ["conflict","reload-failure","reading","version-chip"])expect(part(ui.draft,name)).toBeNull();

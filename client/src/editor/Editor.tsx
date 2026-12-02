@@ -25,19 +25,18 @@ type Props = {
   preparedIdentity?: ReturnType<typeof createParagraphIdentity>;
   preparedDocument?: Node;
   onIdentityFailure?: () => void;
-  admitPair?: (doc: Node, lineage: ParagraphLineageRecord[]) => boolean;
   editable: boolean;
   onDocChange: (doc: Node) => void;
   onReady?: (view: EditorView) => void;
   onDispose?: (view: EditorView) => void;
 };
 
-export function Editor({ blocks, editable, onDocChange, onReady, onDispose, draftIdentity, restoredDocument, preparedIdentity, preparedDocument, onIdentityFailure, restoredLineage, onLineageReader, admitPair }: Props) {
+export function Editor({ blocks, editable, onDocChange, onReady, onDispose, draftIdentity, restoredDocument, preparedIdentity, preparedDocument, onIdentityFailure, restoredLineage, onLineageReader }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const initial = useRef(blocks);
-  const callbacks = useRef({ onDocChange, onReady, onDispose, onIdentityFailure, onLineageReader, admitPair });
-  callbacks.current = { onDocChange, onReady, onDispose, onIdentityFailure, onLineageReader, admitPair };
+  const callbacks = useRef({ onDocChange, onReady, onDispose, onIdentityFailure, onLineageReader });
+  callbacks.current = { onDocChange, onReady, onDispose, onIdentityFailure, onLineageReader };
   const canEdit = useRef(editable);
   canEdit.current = editable;
 
@@ -64,9 +63,6 @@ export function Editor({ blocks, editable, onDocChange, onReady, onDispose, draf
     function changed(before:EditorState,after:EditorState){
       return !before.doc.eq(after.doc)||!sameLineage(identity.lineage(before),identity.lineage(after));
     }
-    function admitted(state:EditorState) {
-      return callbacks.current.admitPair?.(state.doc,identity.lineage(state)) ?? true;
-    }
     function reject(event:Event){
       event.preventDefault();
       callbacks.current.onIdentityFailure?.();
@@ -81,7 +77,6 @@ export function Editor({ blocks, editable, onDocChange, onReady, onDispose, draf
       try{
         const ticket=authority!.reserveTicket();
         candidate=prepareParagraphCut(prior,identity,plan);
-        if(!admitted(candidate.state)){event.preventDefault();return true;}
         const data=event.clipboardData;
         if(!data||typeof data.setData!=="function")throw new ParagraphAllocationError();
         const html=view.dom.ownerDocument.createElement("div");
@@ -126,7 +121,6 @@ export function Editor({ blocks, editable, onDocChange, onReady, onDispose, draf
       let next:EditorState;
       try{
         next=prepareParagraphMove(prior,identity,authority!,episode,generation,plan);
-        if(!admitted(next)){event.preventDefault();return true;}
         if(!editableNow(view)||view.state!==prior)throw new ParagraphAllocationError();
       }catch{return reject(event);}
       event.preventDefault();
@@ -177,7 +171,6 @@ export function Editor({ blocks, editable, onDocChange, onReady, onDispose, draf
         if (!applied.transactions.length) return;
         if(authority){
           const pairChanged=changed(prior,applied.state);
-          if(pairChanged&&!admitted(applied.state))return;
           if(pairChanged){generation++;authority.invalidate();}
           else if(transaction.getMeta("paste")===true)authority.invalidate();
           view.updateState(applied.state);
