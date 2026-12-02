@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { StrictMode } from "react";
 import { expect, test, vi } from "vitest";
 import { ComparePage } from "../src/history/ComparePage";
+import { deriveWordView, type DiffView } from "../src/history/compareWordView";
 import pageSource from "../src/history/ComparePage.tsx?raw";
 import { chapter, choices, ok, rawV1, rawV2, text, textPath, v1, v2, v3 } from "./d20Fixtures";
 import { deferred, mockApi } from "./helpers";
@@ -235,4 +236,50 @@ test("superseded and failed comparisons cancel both transports without admitting
   expect(screen.queryAllByRole("region")).toHaveLength(0);
   expect(screen.getByRole("alert")).toBeVisible();
   mounted.unmount();
+});
+
+test("obsolete worker results cannot publish and swap reuses the admitted bodies", async () => {
+  type Job = { job: number; bodyA: string; bodyB: string };
+  const workers: FakeWorker[] = [];
+  class FakeWorker {
+    onmessage: ((event: { data: { job: number; view: DiffView } }) => void) | null = null;
+    onerror: (() => void) | null = null;
+    onmessageerror: (() => void) | null = null;
+    input?: Job;
+    terminate = vi.fn();
+    constructor() { workers.push(this); }
+    postMessage(input: Job) { this.input = input; }
+    complete() {
+      const input = this.input!;
+      this.onmessage?.({ data: { job: input.job, view: deriveWordView(input.bodyA, input.bodyB) } });
+    }
+  }
+  vi.stubGlobal("Worker", FakeWorker);
+  try {
+    const api = mockApi(sources());
+    const page = mount();
+    await waitFor(() => expect(workers.at(-1)?.input).toBeDefined());
+    const first = workers.at(-1)!;
+    expect(screen.queryAllByRole("region")).toHaveLength(0);
+    fireEvent.click(button("Swap"));
+    await waitFor(() => expect(workers.at(-1)).not.toBe(first));
+    const second = workers.at(-1)!;
+    expect(first.terminate).toHaveBeenCalledTimes(1);
+    await act(async () => first.complete());
+    expect(screen.queryAllByRole("region")).toHaveLength(0);
+    await act(async () => second.complete());
+    expect(source("A").textContent).toBe("");
+    expect(source("B").textContent).toBe(rawV1);
+    expect(api.calls).toHaveLength(2);
+    fireEvent.change(screen.getByRole("combobox", { name: "Version A" }), { target: { value: v2 } });
+    await waitFor(() => expect(workers.at(-1)).not.toBe(second));
+    const third = workers.at(-1)!;
+    await act(async () => third.onerror?.());
+    expect(source("A").textContent).toBe(rawV2);
+    expect(source("B").textContent).toBe(rawV1);
+    expect(third.terminate).toHaveBeenCalledTimes(1);
+    page.unmount();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
