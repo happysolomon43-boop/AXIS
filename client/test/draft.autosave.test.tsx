@@ -270,3 +270,19 @@ test("an unchanged rejected body stays unkept without repeated PUT; a changed fi
   expect(ui.puts()).toHaveLength(2);expect(ui.puts()[1].body).toMatchObject({content:edited+"?",base_version:b,base_revision:0});
   expect(ui.root).toHaveAttribute("data-autosave","saved");expect(unloadPrevented()).toBe(false);
 });
+
+test("an edit beyond the full encoded Draft envelope is refused before mounted publication",async()=>{
+  const ui=mountDraft({put:reply(putOk(1))});
+  await ui.loaded();fakeClock();
+  const view=ui.view(), prior=view.state;
+  // Each non-NUL control scalar is escaped in both raw text and the
+  // structured document, exceeding 8 MiB despite the logical scalar bound.
+  act(()=>view.dispatch(view.state.tr.insertText("\u0001".repeat(750_000),2)));
+  expect(view.state).toBe(prior);
+  expect(ui.part("editor-capacity-failure")).toHaveTextContent("This edit exceeds the draft storage limit. No changes were applied.");
+  expect(unloadPrevented()).toBe(false);
+  await advance(60000);expect(ui.puts()).toHaveLength(0);
+  edit(view);await advance(2000);
+  expect(ui.puts()).toHaveLength(1);
+  expect(ui.part("editor-capacity-failure")).toBeNull();
+});

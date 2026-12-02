@@ -129,6 +129,10 @@ function autosavePayload(s:Ready) {
   const body=editorDraftBody(content,s.loadedVersionId,s.headRevision,document,lineage);
   return {doc,document,lineage,content,serialized:JSON.stringify(body)};
 }
+function encodedDraftSize(s:Ready) {
+  // Reserve the maximum legal coordinate width for future guarded writes.
+  return new TextEncoder().encode(autosavePayload({...s,headRevision:2147483647}).serialized).byteLength;
+}
 function locked(s: Snapshot) {
   return s.state === "ready" && (s.toolbarHold || s.capturing || s.phase !== null || s.autosaveInFlight || due(s) || (dirty(s) && !kept(s)));
 }
@@ -194,6 +198,7 @@ function fromRead(detail: EditorLineageState): Ready {
 export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefreshToken = 0, pullBackMetadataToken = syncRefreshToken, pullBackMetadataToolbarOrigin = false, onLockChange, onWritten, onEditorReady, onEditorDispose, onDocumentChange, pageOwnsText, toolbarPullBackAvailable = false, toolbarPullBackBusy = false, toolbarPullBackAutomatic = false, toolbarPullBackBookAvailable, toolbarPullBackRestoreBusy = false, toolbarPullBackAdmission, onToolbarPullBack }: Props) {
   const [snapshot, setSnapshot] = useState<Snapshot>({ state: "loading" });
   const [identityFailed, setIdentityFailed] = useState(false);
+  const [capacityRejected, setCapacityRejected] = useState(false);
   const current = useRef(snapshot);
   const [captureUI, setCaptureUI] = useState<CaptureUI>(initialCapture);
   const captureCurrent = useRef(captureUI);
@@ -311,6 +316,7 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
     captureCurrent.current = initialCapture;
     setCaptureUI(initialCapture);
     setIdentityFailed(false);
+    setCapacityRejected(false);
     update({ state: "loading" });
     try {
       const detail = await getEditorLineageState(chapterId);
@@ -607,6 +613,7 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
       const ui = captureCurrent.current;
       changeCapture({ ...initialCapture, status:ui.status, failure:ui.failure === copy["draft.snapshot.unconfirmed"] ? ui.failure : "" });
       setIdentityFailed(false);
+      setCapacityRejected(false);
       update({ ...next, editorKey: number });
     } catch {
       if (!isCurrent(number)) return;
@@ -950,6 +957,17 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
     else saveButton.current?.focus();
   });
 
+  function admitPair(doc:Node,lineage:ParagraphLineageRecord[]):boolean {
+    const s=current.current;
+    if(s.state!=="ready"||busy(s))return false;
+    const candidate=encodedDraftSize({...s,doc,lineage});
+    if(candidate<=EDITOR_DRAFT_BODY_LIMIT)return true;
+    // Existing oversize manuscripts must remain editable toward a fitting pair.
+    if(candidate<encodedDraftSize(s))return true;
+    setCapacityRejected(true);
+    return false;
+  }
+
   function docChange(doc: Node) {
     baseGeneration.current++;
     const s = current.current;
@@ -957,6 +975,7 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
     onDocumentChange?.();
     const now = Date.now();
     setIdentityFailed(false);
+    setCapacityRejected(false);
     const readLineage=lineageReader.current;
     if(!readLineage)throw new Error("Missing mounted identity reader");
     const lineage=readLineage();
@@ -1028,6 +1047,9 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
   const state = s.phase ?? (s.stopped ? "conflict" : (textDirty(s) || s.headProofRevoked) ? "unsaved" : "clean");
   const showConflict = s.stopped && (s.phase === null || s.phase === "reloading" || s.phase === "write-failed");
   const autosave = autosaveStatus(s);
+  const oversizedUnkept=autosave==="failed"&&s.rejectedAutosaveBody!==null&&
+    autosavePayload(s).serialized===s.rejectedAutosaveBody&&
+    new TextEncoder().encode(s.rejectedAutosaveBody).byteLength>EDITOR_DRAFT_BODY_LIMIT;
   const saveActive = active(s, "save");
   const sendActive = active(s, "send");
   const pullBackShown = pullBackVisible(s);
@@ -1054,7 +1076,7 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
           <span className="ax-autosave" data-part="autosave" role="status">
             {autosave !== "idle" && autosave !== "saved" &&
               <span className="ax-autosave__dot" data-part="autosave-dot" aria-hidden="true" />}
-            {autosave === "failed" ? copy["draft.autosaveFailed"] : null}
+            {autosave === "failed" ? copy[oversizedUnkept ? "draft.capacityUnkept" : "draft.autosaveFailed"] : null}
           </span>
           {pullBackShown && <button type="button" ref={attachPullBack} data-part="draft-pull-back"
             className="ax-button ax-button--quiet ax-draft__pullback" aria-disabled={pullBackBlocked}
@@ -1126,7 +1148,7 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
       </>}
       <div className="ax-draft-page" data-part="page">
         <Editor key={s.editorKey} blocks={s.blocks} draftIdentity={s.draftIdentity} preparedDocument={s.preparedDocument} restoredLineage={s.restoredLineage}
-          onLineageReader={read=>{const live=current.current;if(live.state==="ready"&&live.editorKey===s.editorKey)lineageReader.current=read;}} onIdentityFailure={() => setIdentityFailed(true)} editable={!isBusy} onDocChange={docChange} onReady={(view) => {
+          onLineageReader={read=>{const live=current.current;if(live.state==="ready"&&live.editorKey===s.editorKey)lineageReader.current=read;}} onIdentityFailure={() => setIdentityFailed(true)} admitPair={admitPair} editable={!isBusy} onDocChange={docChange} onReady={(view) => {
           editor.current = view;
           const loaded = current.current;
           if (loaded.state === "ready" && loaded.editorKey === s.editorKey) {
@@ -1143,6 +1165,7 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
           callbacks.current.onEditorDispose?.(view);
         }} />
       </div>
+      {capacityRejected && <p data-part="editor-capacity-failure" className="ax-draft__identity-failure" role="alert" aria-live="polite" aria-atomic="true">{copy["draft.capacityRejected"]}</p>}
       {identityFailed && <p data-part="editor-identity-failure" className="ax-draft__identity-failure" role="alert" aria-live="polite" aria-atomic="true">{copy["draft.identityFailed"]}</p>}
     </section>
   );
