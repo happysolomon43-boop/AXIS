@@ -19,8 +19,12 @@ type Props = {
 };
 export type ToolbarHoldOutcome = "not_dispatched" | "definite_refusal" | "possible_commit";
 export type ToolbarPullBackRequest = { bookId: string; chapterId: string; activeId: string };
+export type ToolbarAdmission = "available" | "stale_target" | "busy" | "unavailable";
+export type ToolbarDispatch = ToolbarAdmission | "hold_refused";
 export type ToolbarPullBackPort = {
   start(request: ToolbarPullBackRequest, acquireHold: () => boolean, finishHold: (outcome: ToolbarHoldOutcome) => void): boolean;
+  availability(request:ToolbarPullBackRequest):ToolbarAdmission;
+  dispatch(request:ToolbarPullBackRequest,acquireHold:()=>boolean,finishHold:(outcome:ToolbarHoldOutcome)=>void):ToolbarDispatch;
   isBusy(): boolean;
   subscribe(listener: () => void): () => void;
   isToolbarAutomatic(chapterId: string): boolean;
@@ -83,15 +87,23 @@ export function usePullBackController() {
   const pending = useRef<Attempt | null>(null);
   const published = useRef<Attempt | null>(null);
   const listeners = useRef(new Set<() => void>()).current;
-  const groups = useRef(new Map<string, {start:ToolbarPullBackPort["start"]; hasChapter:(chapterId:string)=>boolean}>()).current;
-  const port = useRef<ToolbarPullBackPort>({
+  const groups = useRef(new Map<string, {dispatch:ToolbarPullBackPort["dispatch"]; availability:ToolbarPullBackPort["availability"]; hasChapter:(chapterId:string)=>boolean}>()).current;
+  const port: ToolbarPullBackPort = useRef<ToolbarPullBackPort>({
     start(request, acquireHold, finishHold) {
-      if (!mounted.current || pending.current || typeof request.bookId !== "string" || request.bookId.length !== 15 ||
+      return port.dispatch(request,acquireHold,finishHold)==="available";
+    },
+    availability(request) {
+      if (!mounted.current || typeof request.bookId !== "string" || request.bookId.length !== 15 ||
           typeof request.chapterId !== "string" || request.chapterId.length !== 15 || typeof request.activeId !== "string" || request.activeId.length !== 16 ||
           !/^bk_[0-9a-f]{12}$/.test(request.bookId) || !/^ch_[0-9a-f]{12}$/.test(request.chapterId) ||
-          !/^ver_[0-9a-f]{12}$/.test(request.activeId)) return false;
-      for (const [bookId, group] of groups) if (bookId !== request.bookId && group.hasChapter(request.chapterId)) return false;
-      return groups.get(request.bookId)?.start(request, acquireHold, finishHold) ?? false;
+          !/^ver_[0-9a-f]{12}$/.test(request.activeId)) return "unavailable";
+      if(pending.current)return "busy";
+      for (const [bookId, group] of groups) if (bookId !== request.bookId && group.hasChapter(request.chapterId)) return "unavailable";
+      return groups.get(request.bookId)?.availability(request) ?? "unavailable";
+    },
+    dispatch(request,acquireHold,finishHold) {
+      const admission=port.availability(request);
+      return admission==="available" ? groups.get(request.bookId)?.dispatch(request,acquireHold,finishHold)??"unavailable" : admission;
     },
     isBusy: () => mounted.current && pending.current !== null,
     subscribe(listener) { if (!mounted.current) return () => {}; listeners.add(listener); return () => { listeners.delete(listener); }; },
@@ -127,7 +139,9 @@ export function usePullBackController() {
     if (mounted.current) { setAttempt(published.current); listeners.forEach(listener => listener()); }
   }
   return {
-    attempt, pending, port, groups, reserved: () => pending.current !== null && published.current === null, failure, setFailure, menuTarget: overlay.current?.phase === "open" ? overlay.current.payload : null, overlay, menu, epoch, mounted,
+    attempt, pending, port, groups,
+    notifyAvailability() { if(mounted.current && !pending.current) listeners.forEach(listener=>listener()); },
+    reserved: () => pending.current !== null && published.current === null, failure, setFailure, menuTarget: overlay.current?.phase === "open" ? overlay.current.payload : null, overlay, menu, epoch, mounted,
     openMenu(target: Target) {
       if (menu.current?.bookId === target.bookId && menu.current.chapterId === target.chapterId) return;
       epoch.current++;
@@ -381,8 +395,15 @@ export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId =
         previous.addFailed&&(old.state==="ready"?items.length<=old.items.length:items.length===0);
       if (!items.length && (rangeSection.current?.contains(document.activeElement) || rangeOpener.current === document.activeElement)) focusOrigin(false);
       rangeRef.current?.admitList(book.id,items.map(row=>row.id));
+      const openId=actions.current.openChapterId;
+      const signature=(rows:RevisionChapterListItem[]|undefined)=>{
+        const open=rows?.find(row=>row.id===openId);
+        return open ? [open.active_version_id,canPullBack(open)].join(":") : null;
+      };
+      const changed=signature(admitted.current?.items)!==signature(items);
       admitted.current={sequence:number,items};
       update({list:{state:"ready",items},adding:false,addFailed,selectedId:nextSelected});
+      if(changed)ctl.notifyAvailability();
     }else if(items===null&&visible&&(blocking||write)&&number===latestRead.current){
       const focused=document.activeElement;
       if(chapterList.current?.contains(focused))focusAfterRead.current={id:null,previous:focused};
@@ -394,7 +415,16 @@ export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId =
     }
     if(forAttempt&&liveAttempt(forAttempt)){
       const later=admitted.current;
-      finishEvidence(forAttempt,later&&later.sequence>number?later.items:items);
+      if (forAttempt.kind === "end") {
+        // Visible-list generation and command evidence have separate lifetimes.
+        // A selected settlement read survives collapsing its originating Book.
+        const usable = (sequence:number) =>
+          sequence > invalidThrough.current && sequence > forAttempt.startSequence;
+        finishEvidence(forAttempt,later && later.sequence > number && usable(later.sequence) ? later.items :
+          usable(number) ? items : null);
+      } else {
+        finishEvidence(forAttempt,later&&later.sequence>number?later.items:items);
+      }
     }
   },[book.id,update]);
 
@@ -497,14 +527,23 @@ export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId =
     else ctl.end(a);
   }
 
-  const startToolbar = useRef<ToolbarPullBackPort["start"]>(() => false);
-  startToolbar.current = (request, acquireHold, finishHold) => {
+  const toolbarAvailability=useRef<ToolbarPullBackPort["availability"]>(()=>"unavailable");
+  toolbarAvailability.current=request=>{
+    const ctl=controller.current,live=actions.current;
+    if(!mounted.current||!ctl.mounted.current||request.bookId!==book.id||
+        live.openChapterId!==request.chapterId||!["planned","drafting","complete"].includes(live.status))return "unavailable";
+    if(ctl.pending.current||liveLocked())return "busy";
+    const row=admitted.current?.items.find(x=>x.id===request.chapterId);
+    if(row&&row.active_version_id!==request.activeId)return "stale_target";
+    if(row&&!canPullBack(row))return "unavailable";
+    if(!row&&current.current.expanded)return "unavailable";
+    return "available";
+  };
+  const dispatchToolbar = useRef<ToolbarPullBackPort["dispatch"]>(()=>"unavailable");
+  dispatchToolbar.current = (request, acquireHold, finishHold) => {
     const ctl = controller.current, live = actions.current;
-    if (!mounted.current || !ctl.mounted.current || ctl.pending.current || request.bookId !== book.id ||
-        live.openChapterId !== request.chapterId || liveLocked() || live.status === "released" ||
-        !["planned","drafting","complete"].includes(live.status)) return false;
-    const row = admitted.current?.items.find(x => x.id === request.chapterId);
-    if (row && (row.active_version_id !== request.activeId || !canPullBack(row))) return false;
+    const admission=toolbarAvailability.current(request);
+    if(admission!=="available")return admission;
     const a: Attempt = {bookId:book.id,chapterId:request.chapterId,active:request.activeId,
       kind:"pull",origin:"toolbar",startSequence:latestRead.current,phase:"posting",uncertain:false,
       epoch:ctl.epoch.current,initialOpen:live.openChapterId,focusRow:false,finishHold};
@@ -514,18 +553,19 @@ export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId =
     if (!acquired || !liveAttempt(a)) {
       finishAutomatic(a,"not_dispatched");
       if (ctl.pending.current === a) ctl.pending.current = null;
-      return false;
+      return "hold_refused";
     }
     a.dispatched = true;
     ctl.setFailure(null);
     ctl.change(a);
     void dispatchPullBack(a);
-    return true;
+    return "available";
   };
   useLayoutEffect(() => {
     const groups = controller.current.groups;
-    const start: ToolbarPullBackPort["start"] = (...args) => startToolbar.current(...args);
-    const entry = {start,hasChapter:(chapterId:string)=>admitted.current?.items.some(row=>row.id===chapterId)??false};
+    const dispatch: ToolbarPullBackPort["dispatch"] = (...args) => dispatchToolbar.current(...args);
+    const availability:ToolbarPullBackPort["availability"]=request=>toolbarAvailability.current(request);
+    const entry = {dispatch,availability,hasChapter:(chapterId:string)=>admitted.current?.items.some(row=>row.id===chapterId)??false};
     groups.set(book.id,entry);
     return () => { if (groups.get(book.id) === entry) groups.delete(book.id); };
   },[book.id]);
@@ -547,7 +587,7 @@ export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId =
       const result=await endChapterRevision(a.chapterId,book.id,{expected_active_version_id:a.active,expected_revision_token:actual.revision_token});
       if(!liveAttempt(a))return;
       const currentController=controller.current;
-      invalidThrough.current=Math.max(invalidThrough.current,a.startSequence);
+      invalidThrough.current=Math.max(invalidThrough.current,latestRead.current);
       const liveList=current.current.list;
       const replace=(items:RevisionChapterListItem[])=>items.map(row=>
         row.id===a.chapterId&&row.active_version_id===a.active&&row.revision_token===a.revisionToken?
@@ -557,6 +597,11 @@ export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId =
       currentController.setFailure(null);
       applyLanding(a);
       currentController.end(a);
+      // A concurrent explicit scope refresh may have replaced the ready list
+      // with a blocking read. The completion fence invalidated that read, so
+      // replace it rather than leaving an expanded Book permanently loading.
+      // Ordinary End success with an admitted ready list still makes no GET.
+      if(current.current.expanded && current.current.list.state==="loading") void read(true);
     }catch(error){
       if(!liveAttempt(a))return;
       const currentController=controller.current;

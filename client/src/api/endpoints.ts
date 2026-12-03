@@ -61,16 +61,21 @@ export async function getEditorWorkingState(chapterId: string, bookId?: string):
   return result;
 }
 
-export async function getEditorLineageState(chapterId:string,bookId?:string):Promise<EditorLineageState> {
-  const result=await request<unknown>("GET", `/chapters/${encodeURIComponent(chapterId)}/working-state?view=editor-lineage`,undefined,200);
+export async function getEditorLineageState(chapterId:string,bookId?:string,signal?:AbortSignal):Promise<EditorLineageState> {
+  const result=await request<unknown>("GET", `/chapters/${encodeURIComponent(chapterId)}/working-state?view=editor-lineage`,undefined,200,signal);
   if(!validEditorLineageState(result,chapterId)||(bookId!==undefined&&result.chapter.book_id!==bookId))throw new ApiError(200,"unreadable");
   return result;
 }
 
+export const EDITOR_DRAFT_BODY_LIMIT = 8_388_608;
+export function editorDraftBody(content:string,baseVersion:string,baseRevision:number,document:EditorDocument,lineage?:readonly ParagraphLineageRecord[]) {
+  return {content,base_version:baseVersion,base_revision:baseRevision,editor_document:document,
+    ...(lineage===undefined?{}:{paragraph_lineage:lineage})};
+}
+
 export async function putEditorDraft(chapterId: string, bookId: string, content: string, baseVersion: string, baseRevision: number, document: EditorDocument, lineage?:readonly ParagraphLineageRecord[]): Promise<DraftWritten> {
-  const result = await request<unknown>("PUT", `/chapters/${encodeURIComponent(chapterId)}/draft`, {
-    content, base_version: baseVersion, base_revision: baseRevision, editor_document: document, ...(lineage===undefined?{}:{paragraph_lineage:lineage}),
-  }, 200);
+  const result = await request<unknown>("PUT", `/chapters/${encodeURIComponent(chapterId)}/draft`,
+    editorDraftBody(content,baseVersion,baseRevision,document,lineage),200);
   if (!exactObject(result, ["chapter","base_version","revision","sync"]) ||
       !validChapter(result.chapter, chapterId, bookId) || result.base_version !== baseVersion ||
       !integer(result.revision, 1, 2147483647) || result.revision !== baseRevision + 1 || !validSync(result.sync)) throw new ApiError(200, "unreadable");
@@ -119,9 +124,9 @@ export function validStoredContent(value: unknown): value is string {
   return true;
 }
 
-export async function getStoredText(chapterId: string, versionId: string): Promise<StoredText> {
+export async function getStoredText(chapterId: string, versionId: string, signal?: AbortSignal): Promise<StoredText> {
   const path = `/chapters/${encodeURIComponent(chapterId)}/versions/${encodeURIComponent(versionId)}/text`;
-  const result = await request<unknown>("GET", path, undefined, 200);
+  const result = await request<unknown>("GET", path, undefined, 200, signal);
   if (!exactObject(result, ["chapter_id", "version_id", "content"])
     || result.chapter_id !== chapterId || result.version_id !== versionId || !validStoredContent(result.content)) {
     throw new ApiError(200, "unreadable");

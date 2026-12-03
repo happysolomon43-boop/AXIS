@@ -7,9 +7,8 @@ import { compareChoiceIds, DRAFT_HEAD_CHOICE_ID } from "./comparePair";
 import type { VersionSource } from "../api/validation";
 import { formatVersionDate, sourceWord } from "./historyFormat";
 import { copy } from "../copy";
-import { tokenizeWords } from "./wordTokens";
-import { diffWordTokens } from "./wordDiff";
-import { changePositionLabel, changesLabel, segmentsForSide, stepChange, type DiffSegment } from "./diffView";
+import { deriveWordView, type DiffView } from "./compareWordView";
+import { changePositionLabel, changesLabel, stepChange, type DiffSegment } from "./diffView";
 
 export type CompareChoice = {
   id: string;
@@ -33,23 +32,6 @@ type Comparison = { state: "one"; a: string; b: null }
   | (Pair & ({ state: "loading" | "failed" } | { state: "ready"; sourceA: CompareSource; sourceB: CompareSource }));
 type Side = "A" | "B";
 type LabelledChoice = CompareChoice & { label: string };
-
-type DiffView = { state: "identical" | "spacing" | "too-large" | "failed" }
-  | { state: "changes"; count: number; a: DiffSegment[]; b: DiffSegment[] };
-
-function deriveWordView(bodyA: string, bodyB: string): DiffView {
-  if (bodyA === bodyB) return { state: "identical" };
-  try {
-    const a = tokenizeWords(bodyA), b = tokenizeWords(bodyB);
-    const diff = diffWordTokens(a, b);
-    if (diff.status === "too_large") return { state: "too-large" };
-    if (diff.changes.length === 0) return { state: "spacing" };
-    return { state: "changes", count: diff.changes.length,
-      a: segmentsForSide(bodyA, a, diff.changes, "a"), b: segmentsForSide(bodyB, b, diff.changes, "b") };
-  } catch {
-    return { state: "failed" };
-  }
-}
 
 function diffSummary(view: DiffView, headPair: boolean): string {
   switch (view.state) {
@@ -98,7 +80,44 @@ function TextPanel({ side, choice, source, headDescription, segments, currentCha
 export function ComparePage({ chapterId, versions, a, b, timeZone, headEnabled = false }: Props) {
   const [pair, setPair] = useState<Comparison>(() => b === null ? { state: "one", a, b } : { state: "loading", a, b });
   const headPair = pair.a === DRAFT_HEAD_CHOICE_ID || pair.b === DRAFT_HEAD_CHOICE_ID;
-  const view = useMemo(() => pair.state === "ready" ? deriveWordView(pair.sourceA.content, pair.sourceB.content) : null, [pair]);
+  // Workers keep tokenization, diffing and segment generation off the UI thread.
+  // Retain synchronous support for environments that do not provide workers.
+  const synchronous = useMemo(() => pair.state === "ready" && typeof Worker === "undefined"
+    ? deriveWordView(pair.sourceA.content, pair.sourceB.content) : null, [pair]);
+  const [computed, setComputed] = useState<{ pair: Comparison; view: DiffView } | null>(null);
+  const jobSequence = useRef(0);
+  const view = pair.state === "ready" ? synchronous ?? (computed?.pair === pair ? computed.view : null) : null;
+  const deriving = pair.state === "ready" && view === null;
+
+  useEffect(() => {
+    // Do not retain a prior pair's bodies while another pair is loading.
+    setComputed(previous => previous?.pair === pair ? previous : null);
+    if (pair.state !== "ready" || typeof Worker === "undefined") return;
+    const job = ++jobSequence.current;
+    let worker: Worker | undefined;
+    let active = true;
+    function finish(result: DiffView) {
+      if (!active) return;
+      active = false;
+      worker?.terminate();
+      setComputed({ pair, view: result });
+    }
+    try {
+      worker = new Worker(new URL("./compareWorker.ts", import.meta.url), { type: "module" });
+      worker.onmessage = (event: MessageEvent<{ job: number; view: DiffView }>) => {
+        if (event.data?.job !== job || !event.data.view) { finish({ state: "failed" }); return; }
+        finish(event.data.view);
+      };
+      worker.onerror = () => finish({ state: "failed" });
+      worker.onmessageerror = () => finish({ state: "failed" });
+      worker.postMessage({ job, bodyA: pair.sourceA.content, bodyB: pair.sourceB.content });
+    } catch {
+      finish({ state: "failed" });
+    }
+    return () => {
+      if (active) { active = false; worker?.terminate(); }
+    };
+  }, [pair]);
   const root = useRef<HTMLElement>(null);
   const [navigation, setNavigation] = useState<{ view: DiffView | null; current: number | null }>(() => ({ view, current: null }));
   // Associate the selection with the derivation so a different view cannot expose an old index,
@@ -158,12 +177,14 @@ export function ComparePage({ chapterId, versions, a, b, timeZone, headEnabled =
     if (pair.state !== "loading") return;
     const { a, b } = pair;
     let active = true;
+    const controller = new AbortController();
     let sourceA: CompareSource | undefined;
     let sourceB: CompareSource | undefined;
 
     function settle(next: Comparison) {
       if (!active) return;
       active = false;
+      if (next.state === "failed") controller.abort();
       sourceA = sourceB = undefined;
       // The loading object identifies this attempt even through a retry of the same IDs.
       setPair(current => current === pair ? next : current);
@@ -185,11 +206,12 @@ export function ComparePage({ chapterId, versions, a, b, timeZone, headEnabled =
     // Start only after the effect has survived cleanup, including a development Strict Mode replay.
     queueMicrotask(() => {
       if (!active) return;
-      void getCompareSource(chapterId, a).then(source => admit("A", source), fail);
-      void getCompareSource(chapterId, b).then(source => admit("B", source), fail);
+      void getCompareSource(chapterId, a, controller.signal).then(source => admit("A", source), fail);
+      void getCompareSource(chapterId, b, controller.signal).then(source => admit("B", source), fail);
     });
     return () => {
       active = false;
+      controller.abort();
       sourceA = sourceB = undefined;
     };
   }, [chapterId, pair]);
@@ -238,7 +260,7 @@ export function ComparePage({ chapterId, versions, a, b, timeZone, headEnabled =
     </div>;
   }
 
-  return <section ref={root} className="ax-compare" data-surface="compare" data-state={pair.state} data-diff={view?.state} data-head-pair={headPair ? "true" : undefined}>
+  return <section ref={root} className="ax-compare" data-surface="compare" data-state={deriving ? "loading" : pair.state} data-diff={view?.state} data-head-pair={headPair ? "true" : undefined}>
     <div className="ax-compare__column">
       <h2 ref={heading} data-part="heading" className="ax-compare__heading" tabIndex={-1}>{headEnabled ? copy["compare.headTitle"] : "Compare versions"}</h2>
       {pair.state !== "one" && <div data-part="controls" className="ax-compare__controls">
@@ -250,7 +272,7 @@ export function ComparePage({ chapterId, versions, a, b, timeZone, headEnabled =
         <p data-part="one-version">One version so far</p>
         <VersionChip side="A" choice={choiceA} />
       </div>}
-      {pair.state === "loading" && <div className="ax-compare__reading">
+      {(pair.state === "loading" || deriving) && <div className="ax-compare__reading">
         <p role="status" data-part="status">{headPair ? copy["compare.headLoading"] : `Diffing at ledger ${Math.max(choiceA!.l_seq, choiceB!.l_seq)}`}</p>
         <div className="ax-reading-rule" aria-hidden="true" />
       </div>}
@@ -285,7 +307,7 @@ export function ComparePage({ chapterId, versions, a, b, timeZone, headEnabled =
           }}>{copy["compare.refreshHead"]}</button>
       </div>}
     </div>}
-    {pair.state === "ready" && <div data-part="panels" className="ax-compare__panels">
+    {pair.state === "ready" && view !== null && <div data-part="panels" className="ax-compare__panels">
       <TextPanel side="A" choice={choiceA} source={pair.sourceA} headDescription={headDescription} segments={view?.state === "changes" ? view.a : undefined} currentChange={currentChange} />
       <TextPanel side="B" choice={choiceB} source={pair.sourceB} headDescription={headDescription} segments={view?.state === "changes" ? view.b : undefined} currentChange={currentChange} />
     </div>}

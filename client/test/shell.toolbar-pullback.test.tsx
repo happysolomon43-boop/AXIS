@@ -43,7 +43,7 @@ test("AXB-0192 AC2 exact lineage-only kept proof is revoked before notice; sched
   await act(async()=>post.resolve(reply(success)));
   expect(view.editable).toBe(true);expect(unload()).toBe(true);
   expect(ui.root).toHaveAttribute("data-autosave","pending");
-  expect(ui.calls.filter(c=>c.path===workingPath(chapterPath))).toHaveLength(1);
+  expect(ui.calls.filter(c=>c.path===workingPath(chapterPath))).toHaveLength(2);
   expect(ui.calls.filter(c=>c.path===meta)).toHaveLength(1);
   expect(ui.calls.filter(c=>c.method==="PUT")).toHaveLength(1);
   await advance(4999);expect(ui.calls.filter(c=>c.method==="PUT")).toHaveLength(1);
@@ -52,7 +52,7 @@ test("AXB-0192 AC2 exact lineage-only kept proof is revoked before notice; sched
   expect(ui.root).toHaveAttribute("data-state","conflict");expect(ui.root).toHaveAttribute("data-autosave","stopped");
   expect(ui.part("reload-latest")).not.toBeNull();expect(ui.part("keep-mine")).not.toBeNull();
   expect(view.state.doc).toBe(doc);expect(view.state.selection.eq(selection)).toBe(true);expect(undoDepth(view.state)).toBe(depth);expect(observed.ready).toBe(1);
-  expect(ui.calls.filter(c=>c.path===workingPath(chapterPath))).toHaveLength(2);
+  expect(ui.calls.filter(c=>c.path===workingPath(chapterPath))).toHaveLength(3);
   expect(ui.calls.filter(c=>c.method==="POST")).toHaveLength(1);
 });
 test("AXB-0192 AC3 definite refusal preserves exact kept proof and original clock",async()=>{
@@ -86,4 +86,61 @@ test("AXB-0192 AC4 late toolbar result after workspace disposal cannot touch a l
   const replacement=await mountShell(reply(success)),doc=replacement.view.state.doc;
   await act(async()=>post.resolve(reply(success)));
   expect(replacement.view.state.doc).toBe(doc);expect(replacement.view.editable).toBe(true);expect(replacement.calls.filter(c=>c.method==="POST")).toHaveLength(0);
+});
+
+test.each([false,true])("Binder Pull back invalidates a cleared acknowledged structured pair (menu=%s)",async(fromMenu)=>{
+  const ui=await mountShell(reply(success),{put:(_,n)=>n===0?ack(2):stale});
+  vi.spyOn(globalThis.crypto,"randomUUID").mockReturnValue(P.slice(3) as ReturnType<Crypto["randomUUID"]>);
+  fakeClock();splitJoin(ui.view);await advance(2000);
+  const doc=ui.view.state.doc,selection=ui.view.state.selection,depth=undoDepth(ui.view.state);
+  expect(unload()).toBe(false);
+  const target=ui.container.querySelector('[data-chapter-id="'+A+'"]')!;
+  if(fromMenu){
+    fireEvent.click(part(target,"chapter-menu-trigger"));
+    await act(async()=>fireEvent.click(target.querySelector('[role="menuitem"]:last-child')!));
+  }else await act(async()=>fireEvent.click(part(target,"chapter-pull-back")));
+  expect(unload()).toBe(true);
+  expect(ui.root).toHaveAttribute("data-autosave","pending");
+  const other=Array.from(ui.container.querySelectorAll<HTMLElement>('[data-part="chapter-open"]')).find(x=>x.closest('[data-chapter-id]')?.getAttribute("data-chapter-id")!==A)!;
+  expect(other).toHaveAttribute("aria-disabled","true");fireEvent.click(other);
+  expect(observed.ready).toBe(1);expect(ui.view.state.doc).toBe(doc);
+  await advance(5000);
+  expect(ui.calls.filter(c=>c.method==="PUT").map(c=>c.body)).toEqual([
+    {content:"River.",base_version:V,base_revision:1,editor_document:initial.editor_document,paragraph_lineage:[{kind:"merge",old_id:P,new_id:O}]},
+    {content:"River.",base_version:V,base_revision:2,editor_document:initial.editor_document,paragraph_lineage:[{kind:"merge",old_id:P,new_id:O}]}
+  ]);
+  expect(ui.root).toHaveAttribute("data-state","conflict");expect(ui.view.state.doc).toBe(doc);
+  expect(ui.view.state.selection.eq(selection)).toBe(true);expect(undoDepth(ui.view.state)).toBe(depth);
+});
+
+test("a newly admitted different active version disables the mounted toolbar with the existing reason",async()=>{
+  const changed={chapters:[list.chapters[0],{...list.chapters[1],version_id:V2,active_version_id:V2}]};
+  const ui=await mountShell(reply(success),{list:(_,n)=>select(n?changed:list)});
+  const doc=ui.view.state.doc,selection=ui.view.state.selection;
+  await act(async()=>document.dispatchEvent(new Event("visibilitychange")));
+  await waitFor(()=>expect(ui.button).toHaveAttribute("aria-disabled","true"));
+  expect(ui.button).toHaveAccessibleDescription("The Book version changed. Check the chapter before trying again.");
+  const before=ui.calls.length;await act(async()=>fireEvent.click(ui.button));
+  expect(ui.calls).toHaveLength(before);
+  expect(ui.calls.filter(c=>c.method==="POST")).toHaveLength(0);
+  expect(ui.view.state.doc).toBe(doc);expect(ui.view.state.selection.eq(selection)).toBe(true);expect(observed.ready).toBe(1);
+});
+
+test("an exact preserved structured pair on the new base repairs toolbar proof without remount or stale PUT",async()=>{
+  const post=deferred<ReturnType<typeof reply>>();
+  const lineage=[{kind:"merge",old_id:P,new_id:O}];
+  const preserved={...after,draft:{base_version:V2,revision:1,content:"River.",blocks:initial.draft!.blocks},
+    editor_document:initial.editor_document,paragraph_lineage:lineage};
+  const ui=await mountShell(()=>post.promise,{read:(_,n)=>reply(n?preserved:initial),put:()=>ack(2)});
+  vi.spyOn(globalThis.crypto,"randomUUID").mockReturnValue(P.slice(3) as ReturnType<Crypto["randomUUID"]>);
+  fakeClock();splitJoin(ui.view);await advance(2000);
+  const doc=ui.view.state.doc,selection=ui.view.state.selection,depth=undoDepth(ui.view.state);
+  fireEvent.click(ui.button);expect(unload()).toBe(true);
+  await act(async()=>post.resolve(reply(success)));
+  expect(unload()).toBe(false);
+  expect(ui.view.state.doc).toBe(doc);expect(ui.view.state.selection.eq(selection)).toBe(true);
+  expect(undoDepth(ui.view.state)).toBe(depth);expect(observed.ready).toBe(1);
+  await advance(30000);
+  expect(ui.calls.filter(c=>c.method==="PUT")).toHaveLength(1);
+  expect(ui.calls.filter(c=>c.path===workingPath(chapterPath))).toHaveLength(2);
 });

@@ -8,7 +8,7 @@ import {workingRead,workingPath} from "./writeFixtures";
 import {detail as initialDetail,rowA,head as initialHead} from "./d18Fixtures";
 import userEvent from "@testing-library/user-event";
 import {deferred,mockApi,internalError} from "./helpers";
-import {tree,C,Y,V,T2,list,clear,guards,success,listPath,endPath,ok,rowC,rowY} from "./revisionFixtures";
+import {tree,B,C,Y,V,T2,list,clear,guards,success,listPath,endPath,ok,rowC,rowY} from "./revisionFixtures";
 const part=(root:ParentNode,name:string)=>root.querySelector<HTMLElement>('[data-part="'+name+'"]')!;
 const command=(root:ParentNode)=>{fireEvent.click(part(root,"chapter-menu-trigger"));return screen.getByRole("menuitem",{name:"End revision without sending"})};
 test("one guarded end, no settlement GET or navigation for matching success",async()=>{
@@ -44,6 +44,20 @@ test("failed evidence stays accessible collapsed and Check again does one GET",a
   act(()=>check.focus());fireEvent.click(check);fireEvent.click(check);expect(check).toHaveAttribute("aria-disabled","true");
   expect(calls.map(c=>c.method)).toEqual(["GET","POST","GET","GET"]);
   await act(async()=>retry.resolve(ok(clear)));expect(notice.mock.calls).toEqual([[C]]);expect(check).not.toBeInTheDocument();expect(part(ui.container,"book-toggle")).toHaveFocus();
+});
+
+test("an in-flight selected End evidence read still settles after collapse",async()=>{
+  const evidence=deferred<ReturnType<typeof ok>>(),notice=vi.fn();
+  const {calls}=mockApi([{method:"GET",path:listPath,reply:(_,n)=>n?evidence.promise:ok(list)},{method:"POST",path:endPath,reply:"network"}]);
+  const ui=render(<Binder tree={tree} onChapterRevisionEnded={notice}/>);
+  await screen.findByRole("button",{name:"Open Chapter 1"});fireEvent.click(command(ui.container));
+  await waitFor(()=>expect(calls.map(c=>c.method)).toEqual(["GET","POST","GET"]));
+  fireEvent.click(part(ui.container,"book-toggle"));
+  await act(async()=>evidence.resolve(ok(clear)));
+  expect(notice.mock.calls).toEqual([[C]]);
+  expect(part(ui.container,"pull-back-check")).toBeNull();
+  expect(part(ui.container,"pull-back-failure")).toBeNull();
+  expect(calls.map(c=>c.method)).toEqual(["GET","POST","GET"]);
 });
 
 const editor=vi.hoisted(()=>({view:null as EditorView|null}));
@@ -143,4 +157,54 @@ test("AC1/AC4 Shell routes end only to the current Draft sync, without editor or
     expect(part(draft,"version-chip")).toHaveTextContent(result===internalError?"Being revised":"In Book, edited since upload");
     expect(part(ui.container,"chapter-open")).toHaveFocus();ui.unmount();
   }
+});
+
+test("a list initiated during End Revision cannot restore the ended token after success",async()=>{
+  const precommit=deferred<ReturnType<typeof ok>>(),post=deferred<ReturnType<typeof ok>>();
+  const {calls}=mockApi([{method:"GET",path:listPath,reply:(_,n)=>n===0?ok(list):n===1?precommit.promise:ok(clear)},{method:"POST",path:endPath,reply:()=>post.promise}]);
+  const element=(refreshToken:number)=><Binder tree={tree} refreshToken={refreshToken}/>;
+  const ui=render(element(0));await screen.findByRole("button",{name:"Open Chapter 1"});
+  fireEvent.click(command(ui.container));ui.rerender(element(1));
+  expect(calls.map(c=>c.method)).toEqual(["GET","POST","GET"]);
+  await act(async()=>post.resolve(ok(success)));
+  await act(async()=>precommit.resolve(ok(list)));
+  expect(part(ui.container,"chip")).not.toHaveTextContent("Being revised");
+  fireEvent.click(part(ui.container,"chapter-menu-trigger"));
+  expect(screen.queryByRole("menuitem",{name:"End revision without sending"})).toBeNull();
+  expect(calls.map(c=>c.method)).toEqual(["GET","POST","GET"]);
+  ui.rerender(element(2));await act(async()=>{});
+  expect(calls.map(c=>c.method)).toEqual(["GET","POST","GET","GET"]);
+  expect(part(ui.container,"chip")).not.toHaveTextContent("Being revised");
+});
+
+test("an explicit blocking scope refresh overlapping End Revision is replaced after the completion fence",async()=>{
+  const precommit=deferred<ReturnType<typeof ok>>(),post=deferred<ReturnType<typeof ok>>(),fresh=deferred<ReturnType<typeof ok>>();
+  const scopePath="/api/books/"+B+"/book-scope";
+  const {calls}=mockApi([
+    {method:"GET",path:listPath,reply:(_,n)=>n===0?ok(list):n===1?precommit.promise:fresh.promise},
+    {method:"GET",path:scopePath,reply:ok({scope:{books:[B]},chapter_ids:[C]})},
+    {method:"POST",path:endPath,reply:()=>post.promise}
+  ]);
+  const notice=vi.fn();
+  const ui=render(<Binder tree={tree} onChapterRevisionEnded={notice}/>);
+  fireEvent.click(await screen.findByRole("button",{name:"Select Book"}));
+  fireEvent.click(screen.getByRole("button",{name:"Confirm Book"}));
+  const refresh=await screen.findByRole("button",{name:"Refresh chapters"});
+  fireEvent.click(command(ui.container));
+  fireEvent.click(refresh);
+  expect(part(ui.container,"chapters")).toHaveAttribute("data-state","loading");
+  expect(calls.map(c=>c.path)).toEqual([listPath,scopePath,endPath,listPath]);
+  await act(async()=>post.resolve(ok(success)));
+  expect(calls.map(c=>c.path)).toEqual([listPath,scopePath,endPath,listPath,listPath]);
+  expect(notice.mock.calls).toEqual([[C]]);
+  await act(async()=>precommit.resolve(ok(list)));
+  expect(part(ui.container,"chapters")).toHaveAttribute("data-state","loading");
+  await act(async()=>fresh.resolve(ok(clear)));
+  await screen.findByRole("button",{name:"Open Chapter 1"});
+  expect(part(ui.container,"chapters")).toHaveAttribute("data-state","ready");
+  expect(part(ui.container,"chip")).not.toHaveTextContent("Being revised");
+  expect(screen.queryByRole("region",{name:"Whole Book"})).toBeNull();
+  fireEvent.click(part(ui.container,"chapter-menu-trigger"));
+  expect(screen.queryByRole("menuitem",{name:"End revision without sending"})).toBeNull();
+  expect(calls.map(c=>c.path)).toEqual([listPath,scopePath,endPath,listPath,listPath]);
 });

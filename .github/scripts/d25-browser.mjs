@@ -160,8 +160,21 @@ async function settlement(browser,kind,touch){
     const after=await request(kind,"GET",f.path+"/working-state?view=editor-lineage",200);
     const history=await request(kind,"GET",f.path+"/history",200);
     assert.equal(history.active_version_id,f.V);assert.equal(history.versions.length,beforeHistory.versions.length+(kind==="refusal"?0:1));
+    assert.deepEqual(after.editor_document,f.before.editor_document);
+    assert.deepEqual(after.paragraph_lineage,f.before.paragraph_lineage);
     if(kind==="refusal"){assert.deepEqual(after.draft,f.before.draft);assert.equal(after.version.id,f.V);}
-    else{assert.equal(after.draft,null);assert.notEqual(after.version.id,f.V);assert.equal(after.version.content,"River.");assert.equal(after.sync.state,"being_revised");}
+    else{
+      assert.notEqual(after.version.id,f.V);
+      assert.equal(after.version.content,"River.");
+      assert.equal(after.sync.state,"being_revised");
+      // A successful Pull back retains the acknowledged structured head on the new base.
+      // Draft blocks are a projection of the new immutable base, not the
+      // preserved editor identity. Assert both projections independently.
+      const blocks=after.blocks.map(({ordinal,kind,text,block_uid})=>({
+        ordinal,kind,text,block_uid:kind==="paragraph"?block_uid:null,
+      }));
+      assert.deepEqual(after.draft,{...f.before.draft,base_version:after.version.id,revision:1,blocks});
+    }
     assert.equal(ledger()-beforeLedger,kind==="refusal"?0:1);
     assert.equal(pending.size,0);
     console.log("D25 endpoint "+kind,JSON.stringify({posts:posts.length,reads:reads.length,metadata:working.length,notices:meta.length,versionDelta:history.versions.length-beforeHistory.versions.length}));

@@ -257,3 +257,40 @@ test.each(["save", "send"])("%s waits for a failing autosave and leaves the inte
   expect(ui.onEditorReady).toHaveBeenCalledTimes(1);
   expect(view.state.doc).toBe(doc);
 });
+
+test("an unchanged rejected body stays unkept without repeated PUT; a changed fitting body can be acknowledged",async()=>{
+  const rejected=reply({error:{code:"payload_too_large",message:"Request body too large",details:null}},413);
+  const ui=mountDraft({put:(_,n)=>n===0?rejected:reply(putOk(1))});
+  await ui.loaded();fakeClock();edit(ui.view());await advance(2000);
+  expect(ui.puts()).toHaveLength(1);
+  expect(ui.root).toHaveAttribute("data-autosave","failed");expect(unloadPrevented()).toBe(true);
+  const doc=ui.view().state.doc;
+  await advance(60000);expect(ui.puts()).toHaveLength(1);expect(ui.view().state.doc).toBe(doc);
+  edit(ui.view(),"?");await advance(5000);
+  expect(ui.puts()).toHaveLength(2);expect(ui.puts()[1].body).toMatchObject({content:edited+"?",base_version:b,base_revision:0});
+  expect(ui.root).toHaveAttribute("data-autosave","saved");expect(unloadPrevented()).toBe(false);
+});
+
+test.each([["encoded", "\u0001", 750_000], ["logical", "x", 1_000_001]] as const)(
+  "a draft exceeding the %s save envelope stays mounted and unkept until reduced",
+  async (_kind, scalar, count) => {
+    const ui=mountDraft({put:reply(putOk(1))});
+    await ui.loaded();fakeClock();
+    const view=ui.view(), prior=view.state.doc;
+    act(()=>view.dispatch(view.state.tr.insertText(scalar.repeat(count),2)));
+    const oversized=view.state.doc;
+    expect(oversized.eq(prior)).toBe(false);
+    expect(unloadPrevented()).toBe(true);
+    await advance(2000);
+    expect(ui.root).toHaveAttribute("data-autosave","failed");
+    expect(ui.part("autosave")).toHaveTextContent("This draft exceeds the storage limit. Your changes are still here. Reduce the draft size before trying again.");
+    await advance(60000);
+    expect(ui.puts()).toHaveLength(0);expect(view.state.doc).toBe(oversized);
+    act(()=>view.dispatch(view.state.tr.delete(2,2+count)));
+    expect(view.state.doc.eq(prior)).toBe(true);
+    edit(view);
+    await advance(30000);
+    expect(ui.puts()).toHaveLength(1);expect(ui.root).toHaveAttribute("data-autosave","saved");
+    expect(unloadPrevented()).toBe(false);
+  },
+);

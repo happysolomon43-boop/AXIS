@@ -1,7 +1,8 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { StrictMode } from "react";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { ComparePage } from "../src/history/ComparePage";
+import { deriveWordView, type DiffView } from "../src/history/compareWordView";
 import pageSource from "../src/history/ComparePage.tsx?raw";
 import { chapter, choices, ok, rawV1, rawV2, text, textPath, v1, v2, v3 } from "./d20Fixtures";
 import { deferred, mockApi } from "./helpers";
@@ -209,4 +210,76 @@ test("AC5 binds each state to its exact markup, child order, focus targets and l
   expect(textB().nextElementSibling).toHaveClass("ax-compare__empty");
   expect(textB()).toHaveAccessibleDescription("Empty version");
   expect(pageSource).toContain('import "../styles/compare.css"');
+});
+
+test("superseded and failed comparisons cancel both transports without admitting obsolete text", async () => {
+  const oldA = deferred<ReturnType<typeof ok>>();
+  const oldB = deferred<ReturnType<typeof ok>>();
+  const nextB = deferred<ReturnType<typeof ok>>();
+  const api = mockApi([
+    { method: "GET", path: textPath(v1), reply: () => oldA.promise },
+    { method: "GET", path: textPath(v3), reply: (_, n) => n === 0 ? oldB.promise : nextB.promise },
+    { method: "GET", path: textPath(v2), reply: { status: 500, body: null } },
+  ]);
+  const mounted = mount();
+  await waitFor(() => expect(api.calls).toHaveLength(2));
+  const signal = (index: number) => vi.mocked(fetch).mock.calls[index]![1]!.signal!;
+  expect(signal(0)).toBe(signal(1));
+  expect(signal(0).aborted).toBe(false);
+  fireEvent.change(screen.getByRole("combobox", { name: "Version A" }), { target: { value: v2 } });
+  await screen.findByRole("alert");
+  expect(api.calls).toHaveLength(4);
+  expect(signal(0).aborted).toBe(true);
+  expect(signal(2)).toBe(signal(3));
+  expect(signal(2).aborted).toBe(true);
+  await act(async () => { oldA.resolve(ok(text(v1))); oldB.resolve(ok(text(v3))); nextB.resolve(ok(text(v3))); });
+  expect(screen.queryAllByRole("region")).toHaveLength(0);
+  expect(screen.getByRole("alert")).toBeVisible();
+  mounted.unmount();
+});
+
+test("obsolete worker results cannot publish and swap reuses the admitted bodies", async () => {
+  type Job = { job: number; bodyA: string; bodyB: string };
+  const workers: FakeWorker[] = [];
+  class FakeWorker {
+    onmessage: ((event: { data: { job: number; view: DiffView } }) => void) | null = null;
+    onerror: (() => void) | null = null;
+    onmessageerror: (() => void) | null = null;
+    input?: Job;
+    terminate = vi.fn();
+    constructor() { workers.push(this); }
+    postMessage(input: Job) { this.input = input; }
+    complete() {
+      const input = this.input!;
+      this.onmessage?.({ data: { job: input.job, view: deriveWordView(input.bodyA, input.bodyB) } });
+    }
+  }
+  vi.stubGlobal("Worker", FakeWorker);
+  try {
+    const api = mockApi(sources());
+    const page = mount();
+    await waitFor(() => expect(workers.at(-1)?.input).toBeDefined());
+    const first = workers.at(-1)!;
+    expect(screen.queryAllByRole("region")).toHaveLength(0);
+    fireEvent.click(button("Swap"));
+    await waitFor(() => expect(workers.at(-1)).not.toBe(first));
+    const second = workers.at(-1)!;
+    expect(first.terminate).toHaveBeenCalledTimes(1);
+    await act(async () => first.complete());
+    expect(screen.queryAllByRole("region")).toHaveLength(0);
+    await act(async () => second.complete());
+    expect(source("A").textContent).toBe("");
+    expect(source("B").textContent).toBe(rawV1);
+    expect(api.calls).toHaveLength(2);
+    fireEvent.change(screen.getByRole("combobox", { name: "Version A" }), { target: { value: v2 } });
+    await waitFor(() => expect(workers.at(-1)).not.toBe(second));
+    const third = workers.at(-1)!;
+    await act(async () => third.onerror?.());
+    expect(source("A").textContent).toBe(rawV2);
+    expect(source("B").textContent).toBe(rawV1);
+    expect(third.terminate).toHaveBeenCalledTimes(1);
+    page.unmount();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
