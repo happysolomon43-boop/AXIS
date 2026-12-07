@@ -148,3 +148,11 @@ export type ChapterRange = {
 };
 
 export type BookScope = { scope: { books: [string] }; chapter_ids: string[] };
+
+export type PartRow = { id: string; name: string; first_chapter_id: string; last_chapter_id: string; collapsed: boolean };
+export type PartCatalogue = { book_id: string; chapter_ids: string[]; token: string; parts: PartRow[] };
+export type PartChange =
+  | { base_token: string; action: "create"; name: string; first_chapter_id: string; last_chapter_id: string }
+  | { base_token: string; action: "rename"; part_id: string; name: string }
+  | { base_token: string; action: "set_collapsed"; part_id: string; collapsed: boolean }
+  | { base_token: string; action: "ungroup"; part_id: string };

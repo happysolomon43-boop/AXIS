@@ -1,5 +1,5 @@
 import { ApiError, request } from "./http";
-import { validBookScope, validChapterRange, validRevisionChapters, validEndRevision, exactObject, integer, orderedBlocks, revision, uuidV4, validChapter, validChapterDetail, validSync, validVersionRow, validWorkingState, validEditorWorkingState, validEditorLineageState, versionId } from "./validation";
+import { validPartCatalogue, validBookScope, validChapterRange, validRevisionChapters, validEndRevision, exactObject, integer, orderedBlocks, revision, uuidV4, validChapter, validChapterDetail, validSync, validVersionRow, validWorkingState, validEditorWorkingState, validEditorLineageState, versionId } from "./validation";
 import type { RevisionChapterListItem, EndRevisionRequest, EndRevisionWritten, SnapshotLifecycle, SnapshotLabelAction, SnapshotLabelResult, CaptureRequest, CaptureResult, ChapterCreated, ChapterDetail, ChapterHistory, ChapterListItem, ChapterSync, NamedSnapshot, DraftDetail, DraftWritten, PullBackRequest, PullBackWritten, SeriesRow, SeriesTree, VersionText, EditorDocument, EditorWorkingState, EditorLineageState, ParagraphLineageRecord, WorkingState, WriteOperation, WriteRequest, WriteResult } from "./types";
 
 export function listSeries(): Promise<SeriesRow[]>;
@@ -294,5 +294,17 @@ export async function getChapterRange(bookId: string, startId: string, endId: st
 export async function getBookScope(bookId: string): Promise<import("./types").BookScope> {
   const result = await request<unknown>("GET", `/books/${encodeURIComponent(bookId)}/book-scope`, undefined, 200);
   if (!validBookScope(result, bookId)) throw new ApiError(200, "unreadable");
+  return result;
+}
+
+export async function getPartCatalogue(bookId: string): Promise<import("./types").PartCatalogue> {
+  const result = await request<unknown>("GET", `/books/${encodeURIComponent(bookId)}/binder-groups`, undefined, 200);
+  if (!validPartCatalogue(result, bookId)) throw new ApiError(200, "unreadable");
+  return result;
+}
+
+export async function changePartCatalogue(bookId: string, change: import("./types").PartChange): Promise<import("./types").PartCatalogue> {
+  const result = await request<unknown>("PUT", `/books/${encodeURIComponent(bookId)}/binder-groups`, change, 200);
+  if (!validPartCatalogue(result, bookId)) throw new ApiError(200, "unreadable");
   return result;
 }
