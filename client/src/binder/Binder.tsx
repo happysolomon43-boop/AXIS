@@ -5,6 +5,7 @@ import "../styles/binder-menu.css";
 import "../styles/binder-menu-motion.css";
 import "../styles/binder-pullback-check.css";
 import "../styles/binder-range.css";
+import "../styles/binder-parts.css";
 import { ChapterRangeContext, useChapterRange } from "./chapterRange";
 import { useEffect, useLayoutEffect, useRef, type MutableRefObject } from "react";
 import type { SeriesTree } from "../api/types";
@@ -41,7 +42,7 @@ export function Binder({ tree, openChapterId = null, locked = false, isLocked, v
         <PullBackContext.Provider value={pullBack}>
           <ChapterRangeContext.Provider value={chapterRange}>
           {tree.books.map((book, index) => (
-            <BookGroup key={book.id} book={book} initiallyExpanded={index === 0} refreshers={refreshers}
+            <BookGroup key={book.id} book={book} seriesId={tree.series.id} ownerId={tree.series.owner_id} visible={visible} initiallyExpanded={index === 0} refreshers={refreshers}
               openChapterId={openChapterId} locked={locked} isLocked={isLocked} onOpenChapter={onOpenChapter} onChapterPullBackLanded={onChapterPullBackLanded} onChapterRevisionEnded={onChapterRevisionEnded} refreshToken={refreshToken} />
           ))}
           </ChapterRangeContext.Provider>

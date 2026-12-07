@@ -1,0 +1,50 @@
+.ax-parts, .ax-part {
+  --ax-focus-gap: var(--ax-color-surface-shell);
+  min-inline-size: 0; max-inline-size: 100%; box-sizing: border-box;
+  color: var(--ax-color-text-primary);
+}
+.ax-parts__form, .ax-parts__retained, .ax-parts .ax-field {
+  display:grid; grid-template-columns:minmax(0,1fr); gap:var(--ax-space-3);
+  min-inline-size:0; max-inline-size:100%; box-sizing:border-box;
+}
+.ax-parts__reason, .ax-parts__retained-value, .ax-parts .ax-field-message {
+  margin:0; overflow-wrap:anywhere; font-family:var(--ax-type-family-chrome);
+}
+.ax-parts__reason, .ax-parts .ax-field-message {
+  font-size:.75rem; line-height:1rem; font-weight:400; letter-spacing:.01em;
+  color:var(--ax-color-text-secondary);
+}
+.ax-parts__retained-value {
+  font-size:.875rem; line-height:1.25rem; white-space:pre-wrap;
+}
+.ax-parts .ax-input {
+  box-sizing:border-box; inline-size:100%; min-inline-size:32px; max-inline-size:100%;
+  min-block-size:var(--ax-size-row); block-size:auto;
+  padding:var(--ax-space-2) var(--ax-space-4); border:1px solid var(--ax-color-border-control);
+  border-radius:var(--ax-radius-2); background:var(--ax-color-surface-raised);
+  color:var(--ax-color-text-primary); caret-color:var(--ax-color-text-primary);
+  font:400 .875rem/1.25rem var(--ax-type-family-chrome);
+}
+.ax-parts .ax-input:focus {
+  outline:2px solid var(--ax-color-focus); outline-offset:2px;
+  box-shadow:0 0 0 2px var(--ax-focus-gap);
+}
+.ax-parts, .ax-parts *, .ax-part, .ax-part * {
+  transition:none; animation:none;
+}
+@media(max-width:1023px){
+  .ax-binder-region .ax-parts,.ax-binder-region .ax-part{--ax-focus-gap:var(--ax-color-surface-raised);}
+}
+@media(max-width:767px){
+  .ax-parts .ax-input{font-size:1rem;line-height:1.5rem;}
+  .ax-parts__retained-value{font-size:.9375rem;line-height:1.375rem;}
+}
+@media(pointer:coarse){
+  .ax-parts .ax-input{min-inline-size:var(--ax-size-hit-touch);min-block-size:var(--ax-size-hit-touch);}
+}
+@media(forced-colors:active){
+  .ax-parts__reason,.ax-parts__retained-value,.ax-parts .ax-field-message{color:CanvasText;}
+  .ax-parts .ax-input{color:CanvasText;background:Canvas;border-color:ButtonText;caret-color:CanvasText;}
+  .ax-parts .ax-input:focus{outline:2px solid Highlight;outline-offset:2px;}
+  .ax-parts .ax-glyph-square{color:CanvasText;}
+}

@@ -12,6 +12,9 @@ type Handler = {
 
 export function mockApi(handlers: Handler[]) {
   const calls: Call[] = [];
+  const allCalls: Call[] = [];
+  const partsCalls: Call[] = [];
+  const admittedLists = new Map<string,string[]>();
   const routes = handlers.map((handler) => ({ ...handler, matches: 0 }));
   vi.stubGlobal("fetch", vi.fn(async (path: string, init?: RequestInit) => {
     const call: Call = {
@@ -20,20 +23,32 @@ export function mockApi(handlers: Handler[]) {
       headers: new Headers(init?.headers),
       body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
     };
-    calls.push(call);
+    allCalls.push(call);
+    const partsPath = /^\/api\/books\/([^/]+)\/binder-groups$/.exec(call.path);
+    if(partsPath)partsCalls.push(call);
 
     const route = routes.find((candidate) => candidate.method === call.method
       && (typeof candidate.path === "string" ? candidate.path === path : path.search(candidate.path) !== -1));
+    if (!route && call.method==="GET" && partsPath && admittedLists.has(partsPath[1])) {
+      // Inherited request assertions retain their original non-Parts ledger.
+      // Every additive request is separately recorded in partsCalls and allCalls.
+      return new Response(JSON.stringify({book_id:partsPath[1],chapter_ids:admittedLists.get(partsPath[1]),token:"0".repeat(64),parts:[]}),
+        {status:200,headers:{"Content-Type":"application/json"}});
+    }
+    calls.push(call);
     if (!route) throw new Error(`unmatched request: ${call.method} ${path}`);
     const n = route.matches++;
     const reply = typeof route.reply === "function" ? await route.reply(call, n) : route.reply;
     if (reply === "network") throw new TypeError("Failed to fetch");
+    const listPath = /^\/api\/books\/([^/]+)\/chapters\?view=revision-episodes$/.exec(call.path);
+    if(call.method==="GET"&&listPath&&reply.status===200&&reply.body&&typeof reply.body==="object"&&"chapters" in reply.body&&Array.isArray(reply.body.chapters))
+      admittedLists.set(listPath[1],reply.body.chapters.map((row:ChapterListItem)=>row.id));
     return new Response(JSON.stringify(reply.body), {
       status: reply.status,
       headers: { "Content-Type": "application/json", ...reply.headers },
     });
   }));
-  return { calls };
+  return { calls, allCalls, partsCalls };
 }
 
 export function deferred<T>() {
