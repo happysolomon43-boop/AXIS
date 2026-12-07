@@ -289,7 +289,8 @@ export function BookGroup({ book, seriesId, ownerId, visible, initiallyExpanded,
   }, [activeRange]);
   useLayoutEffect(() => () => {
     if (rangeSection.current?.contains(document.activeElement) || rangeOpener.current === document.activeElement ||
-        bookSection.current?.contains(document.activeElement) || bookOpener.current === document.activeElement)
+        bookSection.current?.contains(document.activeElement) || bookOpener.current === document.activeElement ||
+        (group.current?.contains(document.activeElement)&&document.activeElement?.closest('[data-part="parts"],[data-part="part"]')))
       document.querySelector<HTMLButtonElement>('[data-part="binder-door"]')?.focus();
     rangeRef.current?.clear(book.id);
   }, [book.id]);
@@ -373,7 +374,7 @@ export function BookGroup({ book, seriesId, ownerId, visible, initiallyExpanded,
     const number=++latestRead.current;
     const cut=generation.current;
     if(blocking){
-      if(group.current?.querySelector('[data-part="parts"]')?.contains(document.activeElement)) toggleButton.current?.focus();
+      if(group.current?.contains(document.activeElement)&&document.activeElement?.closest('[data-part="parts"],[data-part="part"]')) toggleButton.current?.focus();
       clearRangeForList();update({list:{state:"loading"}});
     }
     let items:RevisionChapterListItem[]|null=null;
@@ -412,7 +413,8 @@ export function BookGroup({ book, seriesId, ownerId, visible, initiallyExpanded,
       if(changed)ctl.notifyAvailability();
     }else if(items===null&&visible&&(blocking||write)&&number===latestRead.current){
       const focused=document.activeElement;
-      if(chapterList.current?.contains(focused))focusAfterRead.current={id:null,previous:focused};
+      if(group.current?.contains(focused)&&focused?.closest('[data-part="parts"],[data-part="part"]'))toggleButton.current?.focus();
+      else if(chapterList.current?.contains(focused))focusAfterRead.current={id:null,previous:focused};
       if(ctl.overlay.current?.payload.bookId===book.id)ctl.disposeMenu();
       clearRangeForList();
       update({list:{state:"failed"},adding:false,addFailed:false,selectedId:null});

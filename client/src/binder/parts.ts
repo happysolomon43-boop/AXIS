@@ -75,9 +75,9 @@ export function usePartCatalogue(options:Options){
   function focus(target:string,partId?:string,origin:HTMLElement|null=document.activeElement instanceof HTMLElement?document.activeElement:null){
     pendingFocus.current={origin,target,partId};
   }
-  function settleFocus(target:string,partId?:string){
+  function settleFocus(target:string,partId?:string,includeForm=true){
     const root=opts.current.root.current, el=document.activeElement;
-    if(el instanceof HTMLElement&&root?.contains(el)&&el.closest('[data-part="part"],[data-part="part-form"],[data-part="part-create"]'))focus(target,partId,el);
+    if(el instanceof HTMLElement&&root?.contains(el)&&el.closest(includeForm?'[data-part="part"],[data-part="part-form"],[data-part="part-create"]':'[data-part="part"],[data-part="part-create"]'))focus(target,partId,el);
   }
   function statusFor(cat:PartCatalogue){return copy["binder.parts.count"](cat.parts.length);}
   function clearForm(restore:boolean){
@@ -90,7 +90,7 @@ export function usePartCatalogue(options:Options){
     const s=current.current;
     if(s.form&&retain){settleFocus("refresh");update({phase,catalogue:null,alert:true,message:phase==="changed"?changed:unconfirmed,
       vectorChanged,retained:draftOf(s.form),form:null});}
-    else{settleFocus("refresh");update({phase,catalogue:null,alert:true,message:phase==="changed"?changed:unconfirmed,vectorChanged,
+    else{settleFocus("refresh",undefined,false);update({phase,catalogue:null,alert:true,message:phase==="changed"?changed:unconfirmed,vectorChanged,
       form:s.form?{...s.form,invalidated:true}:null});}
   }
   async function read(){
@@ -129,7 +129,7 @@ export function usePartCatalogue(options:Options){
   },[options.seriesId,options.ownerId,options.bookId,options.active,options.ids===null?null:JSON.stringify(options.ids)]);
   useLayoutEffect(()=>{
     const s=current.current, f=s.form;
-    if(f&&s.phase!=="writing"&&!f.invalidated&&(!usable(s)||f.token!==s.catalogue?.token||
+    if(options.ids!==null&&f&&s.phase!=="writing"&&!f.invalidated&&(!usable(s)||f.token!==s.catalogue?.token||
         (f.kind==="create"&&!sameRange(f.range,s.catalogue?confirmed(opts.current,s.catalogue):null))||
         (f.kind==="rename"&&!s.catalogue?.parts.some(p=>p.id===f.partId))))
       update({form:{...f,invalidated:true}});
@@ -185,7 +185,7 @@ export function usePartCatalogue(options:Options){
     const s=current.current, cat=s.catalogue!, retained=s.retained;
     const range=kind==="create"?confirmed(opts.current,cat):null;
     const origin=originElement??(document.activeElement instanceof HTMLElement?document.activeElement:null);
-    focus("input",undefined,origin);
+    focus("input");
     update({form:{kind,partId,token:cat.token,value:retained?retained.value:kind==="create"?"":cat.parts.find(p=>p.id===partId)!.name,
       range:range?{scope:{books:[range.scope.books[0]],chapters:{...range.scope.chapters}},chapter_ids:[...range.chapter_ids]}:undefined,
       origin,invalid:false,invalidated:false},retained:null,message:statusFor(cat),alert:false});
