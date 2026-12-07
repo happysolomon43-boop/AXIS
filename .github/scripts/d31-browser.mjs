@@ -46,7 +46,21 @@ async function keyboardFocus(page,l){
   await focus(l);await page.keyboard.press("Tab");await page.keyboard.press("Shift+Tab");
   assert.ok(await l.evaluate(e=>document.activeElement===e&&e.matches(":focus-visible")));
 }
-const report={checkout:execFileSync("git",["rev-parse","HEAD"],{encoding:"utf8"}).trim(),matrix:[],zoom:[],requests:[],focus:[],protectedStateUnchanged:false};
+const report={checkout:execFileSync("git",["rev-parse","HEAD"],{encoding:"utf8"}).trim(),matrix:[],zoom:[],requests:[],focus:[],layoutBaseline:[],layoutFailures:[],protectedStateUnchanged:false};
+async function layoutEvidence(page){
+  return page.locator('[data-region="binder"]').evaluate(host=>{
+    const box=e=>{
+      const r=e.getBoundingClientRect(),s=getComputedStyle(e);
+      return {part:e.getAttribute("data-part"),className:typeof e.className==="string"?e.className:"",left:r.left,right:r.right,
+        width:r.width,clientWidth:e.clientWidth,scrollWidth:e.scrollWidth,scrollLeft:e.scrollLeft,
+        minInlineSize:s.minInlineSize,gridTemplateColumns:s.gridTemplateColumns,columnGap:s.columnGap,
+        paddingInlineStart:s.paddingInlineStart,paddingInlineEnd:s.paddingInlineEnd,overflowX:s.overflowX};
+    };
+    const books=host.querySelector(".ax-binder-books");
+    return {viewport:innerWidth,host:box(host),books:books?box(books):null,rows:[...host.querySelectorAll(".ax-binder-chapter:not([hidden])")]
+      .map(row=>({row:box(row),member:row.getAttribute("data-part-member")==="true",children:[...row.children].map(box)}))};
+  });
+}
 const native=(...args)=>execFileSync("xdotool",args,{encoding:"utf8",timeout:5000}).trim();
 async function desktopZoom(page,cdp,touch){
   await page.bringToFront();
@@ -96,7 +110,9 @@ async function measure(page,origin,entry,touch){
     });
     assert.ok(g.width>=(touch?44:32)-.1&&g.height>=(touch?44:32)-.1,JSON.stringify(g));
     if(!(g.left>=g.hostLeft+3&&g.right<=g.hostRight-3)){
-      console.error("D31 geometry",JSON.stringify({case:entry,control:await c.getAttribute("data-part"),geometry:g}));
+      const failure={case:entry,control:await c.getAttribute("data-part"),geometry:g,layout:await layoutEvidence(page)};
+      report.layoutFailures.push(failure);
+      console.error("D31 geometry",JSON.stringify(failure));
       console.error("D31 Binder dimensions",await binder.evaluate(e=>({width:e.clientWidth,scrollWidth:e.scrollWidth,scrollLeft:e.scrollLeft,list:[...e.querySelectorAll(".ax-binder-books,.ax-part,.ax-parts,.ax-binder-chapter")].map(n=>({className:n.className,width:n.clientWidth,scrollWidth:n.scrollWidth,scrollLeft:n.scrollLeft}))})));
       await section.screenshot({path:join(output,"focus-clipping.png"),animations:"disabled"});
     }
@@ -134,6 +150,11 @@ async function exercise(browser,touch,generated){
     await part(book(page,K2),"book-toggle").click();
     await row(book(page,K2),generated).locator('[data-part="chapter-open"]').press("Enter");
     await part(page,"editor").waitFor();await part(book(page,K2),"book-toggle").click();
+    // Collect the inherited, ungrouped row geometry before any Part is created.
+    // Diagnostic only: do not change layout, scroll position, or any acceptance threshold.
+    const baseline=await layoutEvidence(page);
+    report.layoutBaseline.push({touch,...baseline});
+    console.log("D31 pre-group layout",JSON.stringify(baseline));
     await part(origin,"select-range").click();await part(origin,"range-start").selectOption(B);await part(origin,"range-end").selectOption(A);
     await part(origin,"range-confirm").click();await exact(part(origin,"range-status"),"2 chapters selected.");
     await part(origin,"part-create").click();const input=part(origin,"part-name");assert.ok(await input.evaluate(e=>document.activeElement===e));
