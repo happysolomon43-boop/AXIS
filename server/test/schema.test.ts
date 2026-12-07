@@ -61,6 +61,7 @@ test("AC1 creates the exact container columns and defaults", async () => {
     status: "drafting",
     author_id: "usr_alice",
     language: "English",
+    parts_revision: expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/),
   });
 
   const { rows } = await pool.query(
@@ -72,7 +73,7 @@ test("AC1 creates the exact container columns and defaults", async () => {
   expect(rows).toEqual([
     {
       table_name: "books",
-      columns: ["id", "series_id", "title", "ordinal", "label", "status", "author_id", "language"],
+      columns: ["id", "series_id", "title", "ordinal", "label", "status", "author_id", "language", "parts_revision"],
     },
     {
       table_name: "series",
