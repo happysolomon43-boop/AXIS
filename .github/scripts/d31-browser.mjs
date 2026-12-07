@@ -124,6 +124,9 @@ async function measure(page,origin,entry,touch){
     if(await c.isVisible())floor(entry,"count/reason/glyph",await css(c,"color"),fill,await c.evaluate(e=>e.classList.contains("ax-chevron"))?3:4.5);
   }
   assert.ok(await binder.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
+  const layout=await layoutEvidence(page);
+  assert.ok(layout.books.scrollWidth<=layout.books.clientWidth+1,"Binder chapter list horizontal overflow");
+  for(const {row} of layout.rows)if(row.width>0)assert.ok(row.scrollWidth<=row.clientWidth+1,"Chapter row horizontal overflow");
   assert.ok(await section.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
 }
@@ -155,6 +158,8 @@ async function exercise(browser,touch,generated){
     const baseline=await layoutEvidence(page);
     report.layoutBaseline.push({touch,...baseline});
     console.log("D31 pre-group layout",JSON.stringify(baseline));
+    assert.ok(baseline.books.scrollWidth<=baseline.books.clientWidth+1,"Ungrouped Binder horizontal overflow");
+    for(const {row} of baseline.rows)if(row.width>0)assert.ok(row.scrollWidth<=row.clientWidth+1,"Ungrouped chapter horizontal overflow");
     await part(origin,"select-range").click();await part(origin,"range-start").selectOption(B);await part(origin,"range-end").selectOption(A);
     await part(origin,"range-confirm").click();await exact(part(origin,"range-status"),"2 chapters selected.");
     await part(origin,"part-create").click();const input=part(origin,"part-name");assert.ok(await input.evaluate(e=>document.activeElement===e));

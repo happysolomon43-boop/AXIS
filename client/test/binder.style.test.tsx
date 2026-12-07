@@ -122,3 +122,11 @@ test("AXB-0074 AC2 uses the specified drawing rules and meets every contrast flo
     expect(contrast(primary, pencil), theme).toBeGreaterThanOrEqual(7);
   }
 });
+
+test("D31 authorized inherited layout correction gives titleless Pull Back the same shrinkable second row", () => {
+  const command = syncLayoutCss.match(/\.ax-binder-chapter > \.ax-binder__pullback\s*\{([^}]+)\}/)?.[1];
+  expect(command).toBeDefined();
+  for (const declaration of ["grid-column: 2 / -1;", "grid-row: 2;", "justify-self: end;", "min-inline-size: 0;", "inline-size: min(17ch, 100%);", "max-inline-size: 100%;", "block-size: auto;", "min-block-size: var(--ax-size-row);", "white-space: normal;", "overflow-wrap: anywhere;"]) expect(command).toContain(declaration);
+  expect(syncLayoutCss).toMatch(/@media\s*\(pointer: coarse\)\s*\{\s*\.ax-binder-chapter > \.ax-binder__pullback\s*\{\s*min-block-size: var\(--ax-size-hit-touch\);/);
+  expect(syncLayoutCss).not.toMatch(/overflow(?:-x)?:\s*(hidden|clip)/);
+});
