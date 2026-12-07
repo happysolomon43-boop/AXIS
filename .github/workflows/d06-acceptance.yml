@@ -341,3 +341,80 @@ jobs:
           name: d30-native-evidence
           path: ${{ runner.temp }}/axis-d30-native
           if-no-files-found: error
+
+  d31-parts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: axis
+          POSTGRES_PASSWORD: axis_test_only
+          POSTGRES_DB: axis_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U axis -d axis_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 15
+    env:
+      AXIS_TEST_DATABASE_URL: postgresql://axis:axis_test_only@localhost:5432/axis_test
+      DATABASE_URL: postgresql://axis:axis_test_only@localhost:5432/axis_test
+      VITE_AXIS_USER: usr_aa
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Pin checkout and install
+        run: |
+          git rev-parse HEAD
+          node --version
+          psql "$DATABASE_URL" -Atc 'SHOW server_version; SHOW server_encoding'
+          npm --prefix server ci --no-audit --no-fund
+          npm --prefix client ci --no-audit --no-fund
+      - name: Server and client builds and typecheck
+        run: |
+          npm --prefix server run build
+          npm --prefix client run typecheck
+          npm --prefix client run build
+      - name: D31 isolated migration and repository/API acceptance including rollback proof
+        working-directory: server
+        run: npm test -- binder-groups.schema.test.ts binder-groups.test.ts binder-groups-repo.test.ts binder-groups.api.test.ts proof.binder-groups.test.ts
+      - name: D31 strict client transport, lifecycle, projection, focus and scoped design acceptance
+        working-directory: client
+        run: npm test -- binder-groups-endpoint.test.ts binder.parts-controls.test.tsx binder.parts-projection.test.tsx binder-parts.design.test.ts binder-parts.a11y.test.tsx
+      - name: Record exact migration inventory
+        run: |
+          npm --prefix server run migrate
+          psql "$DATABASE_URL" -Atc 'SELECT filename FROM schema_migrations ORDER BY filename'
+          test "$(psql "$DATABASE_URL" -Atc 'SELECT count(*) FROM schema_migrations')" = 20
+      - name: Install isolated browser and desktop tooling
+        run: |
+          npm install --prefix "$RUNNER_TEMP/axis-browser" --no-audit --no-fund playwright@1.51.1
+          if browser=$(command -v google-chrome || command -v chromium || command -v chromium-browser); then
+            echo "AXIS_BROWSER_EXECUTABLE=$browser" >> "$GITHUB_ENV"
+          else
+            "$RUNNER_TEMP/axis-browser/node_modules/.bin/playwright" install --with-deps chromium
+          fi
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends xvfb xauth xdotool openbox
+      - name: DV31-6 actual isolated Parts browser and native desktop zoom acceptance
+        env:
+          AXIS_BROWSER_MODULE: ${{ runner.temp }}/axis-browser/node_modules/playwright/index.mjs
+        run: |
+          xvfb-run -a -s '-screen 0 1600x1000x24' bash -ec '
+            openbox > "$RUNNER_TEMP/d31-openbox.log" 2>&1 &
+            wm=$!
+            trap "kill $wm 2>/dev/null || true" EXIT
+            node .github/scripts/d31-browser.mjs
+          '
+      - name: Retain actual D31 evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: d31-browser-evidence
+          path: ${{ runner.temp }}/axis-d31-browser
+          if-no-files-found: error
