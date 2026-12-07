@@ -70,3 +70,82 @@ test("uncertain write preserves exact raw name, explicit read cannot infer settl
   expect(region().getByLabelText("Part name")).toHaveValue("  Unapplied  ");
   expect(api.partsCalls.map(c=>c.method)).toEqual(["GET","PUT","GET"]);
 });
+
+const refusalCases=[
+  error(400,"validation_failed","Request validation failed",{errors:[{path:"name",message:"bad"}]}),
+  error(400,"validation_failed","Request could not be parsed"),
+  error(401,"auth_required","Missing or invalid X-Axis-User header"),
+  error(413,"payload_too_large","Request body too large"),
+  error(415,"unsupported_media_type","Content-Type must be application/json"),
+];
+const changedCases=[
+  ...["catalogue_changed","overlap","invalid_bounds"].map(reason=>error(409,"binder_group_conflict","Part change could not be applied",{reason})),
+  ...["Book not found","Chapter not found","Part not found"].map(message=>error(404,"not_found",message)),
+];
+const uncertainCases=[
+  error(500,"internal","Internal error"),
+  error(409,"binder_group_conflict","Part change could not be applied",{reason:"catalogue_changed",extra:true}),
+  error(404,"not_found","Unknown resource"),
+  error(400,"validation_failed","Request validation failed",{errors:[{path:"name",message:4}]}),
+  reply(created), // unchanged token and row
+  reply({...created,token:"c".repeat(64)}), // changed token without expected rename
+  reply({...created,token:"c".repeat(64),parts:[{...created.parts[0],name:"Different"}]}),
+  reply({...created,token:"c".repeat(64),parts:[{...created.parts[0],name:"Edited"}]},201),
+];
+test.each([
+  ...refusalCases.map(response=>({response,state:"refused"})),
+  ...changedCases.map(response=>({response,state:"changed"})),
+  ...uncertainCases.map(response=>({response,state:"unconfirmed"})),
+])("rename exact settlement matrix: $state / $response.status",async({response,state})=>{
+  const pending=deferred<ReturnType<typeof reply>>();
+  const api=mockApi([{method:"GET",path:listPath(),reply:reply({chapters:rows})},
+    {method:"GET",path,reply:reply(created)},{method:"PUT",path,reply:()=>pending.promise}]);
+  render(<Binder tree={tree}/>);
+  const rename=await screen.findByRole("button",{name:"Rename Part One"});
+  fireEvent.click(rename);const input=region().getByLabelText("Part name");
+  fireEvent.change(input,{target:{value:"  Edited  "}});fireEvent.submit(input.closest("form")!);
+  expect(input).toHaveAttribute("readonly");
+  fireEvent.keyDown(input,{key:"Escape"});expect(input).toBeInTheDocument();
+  fireEvent.click(region().getByRole("button",{name:"Refresh Parts"}));
+  expect(api.partsCalls.map(c=>c.method)).toEqual(["GET","PUT"]);
+  await act(async()=>pending.resolve(response));
+  const expected=state==="refused"?"The Part change was refused.":state==="changed"?"The chapter list or Parts changed. Refresh Parts.":"The Part change could not be confirmed. Refresh Parts.";
+  expect(await screen.findByText(expected)).toHaveAttribute("role","alert");
+  if(state==="refused"){
+    expect(input).toHaveValue("  Edited  ");expect(input).not.toHaveAttribute("readonly");
+    expect(rename).toBeInTheDocument();
+    fireEvent.click(region().getByRole("button",{name:"Cancel"}));expect(rename).toHaveFocus();
+  }else{
+    expect(input).not.toBeInTheDocument();expect(rename).not.toBeInTheDocument();
+    expect(region().getByText("Unapplied Part name")).toBeInTheDocument();
+    expect(region().getByText("Edited",{normalizer:s=>s.trim()})).toBeInTheDocument();
+    expect(region().queryByRole("button",{name:"Refresh chapters"})).not.toBeInTheDocument();
+  }
+  fireEvent.click(region().getByRole("button",{name:"Refresh Parts"}));await screen.findByText("1 Part.");
+  expect(screen.queryByText("Part renamed.")).not.toBeInTheDocument();
+  if(state!=="refused"){
+    fireEvent.click(region().getByRole("button",{name:"Discard name"}));
+    fireEvent.click(screen.getByRole("button",{name:"Rename Part One"}));
+    expect(region().getByLabelText("Part name")).toHaveValue("Part One");
+  }
+  expect(api.partsCalls.map(c=>c.method)).toEqual(["GET","PUT","GET"]);
+});
+test("unchanged normalized rename is local and owner switch fences a pending mutation",async()=>{
+  const pending=deferred<ReturnType<typeof reply>>();
+  const api=mockApi([{method:"GET",path:listPath(),reply:reply({chapters:rows})},{method:"GET",path,reply:reply(created)},
+    {method:"PUT",path,reply:()=>pending.promise}]);
+  const {rerender}=render(<Binder tree={tree}/>);
+  let rename=await screen.findByRole("button",{name:"Rename Part One"});
+  fireEvent.click(rename);let input=region().getByLabelText("Part name");
+  fireEvent.change(input,{target:{value:" Part One "}});fireEvent.submit(input.closest("form")!);
+  expect(input).not.toBeInTheDocument();expect(rename).toHaveFocus();expect(api.partsCalls.map(c=>c.method)).toEqual(["GET"]);
+  fireEvent.click(rename);input=region().getByLabelText("Part name");fireEvent.change(input,{target:{value:"Old owner"}});
+  fireEvent.submit(input.closest("form")!);
+  rerender(<Binder tree={{...tree,series:{...tree.series,owner_id:"usr_bb"}}}/>);
+  await screen.findByText("1 Part.");
+  const newRename=screen.getByRole("button",{name:"Rename Part One"});newRename.focus();
+  await act(async()=>pending.resolve(reply({...created,token:"c".repeat(64),parts:[{...created.parts[0],name:"Old owner"}]})));
+  expect(newRename).toHaveFocus();expect(screen.queryByText("Part renamed.")).not.toBeInTheDocument();
+  expect(screen.queryByLabelText("Part name")).not.toBeInTheDocument();
+  expect(api.partsCalls.map(c=>c.method)).toEqual(["GET","PUT","GET"]);
+});
