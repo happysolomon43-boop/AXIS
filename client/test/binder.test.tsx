@@ -210,16 +210,29 @@ test("AXB-0032 AC4 reconciles failed writes and applies only the latest visibili
     await act(async () => latest.resolve(chapters([chapterA])));
     await act(async () => older.resolve(chapters(fixtures)));
     expect(chapterRows(view.list)).toHaveLength(1);
+    // The accepted vector changed; the stale read cannot restore the old Parts admission.
+    expect(screen.getByRole("alert")).toHaveAttribute("data-part", "parts-status");
+    expect(screen.getByRole("alert")).toHaveTextContent("The chapter list or Parts changed. Refresh Parts.");
+    expect(api.partsCalls.map(({method,path})=>({method,path}))).toEqual([
+      {method:"GET",path:`/api/books/${bookA.id}/binder-groups`},
+    ]);
 
     dispatchVisibility("visible");
     await act(async()=>{});
-    expect(screen.queryByRole("alert")).toBeNull();
+    // The unsuccessful silent read must not replace the admitted chapter list or
+    // erase its independent, already-required Parts invalidation message.
+    expect(screen.getByRole("alert")).toHaveAttribute("data-part", "parts-status");
+    expect(screen.getByRole("alert")).toHaveTextContent("The chapter list or Parts changed. Refresh Parts.");
+    expect(view.list.querySelector('[data-part="read-failure"]')).toBeNull();
+    expect(view.list.querySelector('[data-part="add-failure"]')).toBeNull();
     expect(view.list).toHaveAttribute("data-state", "ready");
     expect(chapterRows(view.list)).toHaveLength(1);
     expect(api.calls).toHaveLength(4);
+    expect(api.partsCalls).toHaveLength(1);
     view.unmount();
     dispatchVisibility("visible");
     expect(api.calls).toHaveLength(4);
+    expect(api.partsCalls).toHaveLength(1);
   } finally {
     if (visibility) Object.defineProperty(document, "visibilityState", visibility);
     else Reflect.deleteProperty(document, "visibilityState");
