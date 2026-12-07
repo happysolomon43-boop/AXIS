@@ -53,8 +53,8 @@ test("failed, explicit retry, changed clear/reopen and explicit refresh are sepa
   expect(screen.getByText("Checking chapter range…")).toBeInTheDocument();
   expect(rangeCalls(api)).toHaveLength(4);
   await act(async()=>{old.resolve(reply(dto(B,C,[B,C])));});
-  expect(await screen.findByRole("button",{name:"Refresh chapters"})).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button",{name:"Refresh chapters"}));
+  expect(await within(screen.getByRole("region",{name:"Chapter range"})).findByRole("button",{name:"Refresh chapters"})).toBeInTheDocument();
+  fireEvent.click(within(screen.getByRole("region",{name:"Chapter range"})).getByRole("button",{name:"Refresh chapters"}));
   expect(screen.getByRole("button",{name:"K"})).toHaveFocus();
   fireEvent.click(await screen.findByRole("button",{name:"Select range"}));
   expect(screen.getByLabelText("Start chapter")).toHaveFocus();selectBounds(B,C);

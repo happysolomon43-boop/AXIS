@@ -35,7 +35,7 @@ function refusal(e:unknown):"changed"|"refused"|"unconfirmed"{
   if(!(e instanceof ApiError))return "unconfirmed";
   const {status,code,message,details}=e;
   if(status===409&&code==="binder_group_conflict"&&message==="Part change could not be applied"&&exactObject(details,["reason"])&&
-      ["catalogue_changed","overlap","invalid_bounds"].includes(String(details.reason)))return "changed";
+      typeof details.reason==="string"&&["catalogue_changed","overlap","invalid_bounds"].includes(details.reason))return "changed";
   if(status===404&&code==="not_found"&&details===null&&["Book not found","Chapter not found","Part not found"].includes(message))return "changed";
   if(status===400&&code==="validation_failed"&&((message==="Request could not be parsed"&&details===null)||
       (message==="Request validation failed"&&exactObject(details,["errors"])&&Array.isArray(details.errors)&&
@@ -77,7 +77,7 @@ export function usePartCatalogue(options:Options){
   }
   function settleFocus(target:string,partId?:string){
     const root=opts.current.root.current, el=document.activeElement;
-    if(el instanceof HTMLElement&&root?.contains(el)&&el.closest('[data-part="parts"],[data-part="part"]'))focus(target,partId,el);
+    if(el instanceof HTMLElement&&root?.contains(el)&&el.closest('[data-part="part"],[data-part="part-form"],[data-part="part-create"]'))focus(target,partId,el);
   }
   function statusFor(cat:PartCatalogue){return copy["binder.parts.count"](cat.parts.length);}
   function clearForm(restore:boolean){
@@ -155,7 +155,7 @@ export function usePartCatalogue(options:Options){
         f.target==="part"?Array.from(root?.querySelectorAll<HTMLElement>('[data-part="part"]')??[]).find(el=>el.dataset.partId===f.partId)?.querySelector<HTMLElement>('[data-part="part-toggle"]'):
         null;
       (target??options.bookToggle.current)?.focus();
-    }else if(lastFocus.current&&!lastFocus.current.isConnected&&document.activeElement===document.body){
+    }else if(state.phase!=="loading"&&lastFocus.current&&!lastFocus.current.isConnected&&document.activeElement===document.body){
       (root?.querySelector<HTMLElement>('[data-part="parts-refresh"]')??options.bookToggle.current)?.focus();
       lastFocus.current=null;
     }
@@ -180,11 +180,11 @@ export function usePartCatalogue(options:Options){
     if(action==="set_collapsed"&&opts.current.scopeActive)return copy["binder.parts.clearScope"];
     return action==="rename"?retainedReason("rename",partId):null;
   }
-  function open(kind:Kind,partId?:string){
+  function open(kind:Kind,partId?:string,originElement?:HTMLElement){
     if(kind==="create"?createReason():!partId||partReason(partId,"rename"))return;
     const s=current.current, cat=s.catalogue!, retained=s.retained;
     const range=kind==="create"?confirmed(opts.current,cat):null;
-    const origin=document.activeElement instanceof HTMLElement?document.activeElement:null;
+    const origin=originElement??(document.activeElement instanceof HTMLElement?document.activeElement:null);
     focus("input",undefined,origin);
     update({form:{kind,partId,token:cat.token,value:retained?retained.value:kind==="create"?"":cat.parts.find(p=>p.id===partId)!.name,
       range:range?{scope:{books:[range.scope.books[0]],chapters:{...range.scope.chapters}},chapter_ids:[...range.chapter_ids]}:undefined,
@@ -238,7 +238,7 @@ export function usePartCatalogue(options:Options){
     (state.phase==="ready"||state.phase==="writing")&&state.catalogue&&same(state.catalogue.chapter_ids,options.ids)?state.catalogue:null;
   const refreshAllowed=()=>live()&&opts.current.ids!==null&&!current.current.form&&["ready","failed","changed","unconfirmed"].includes(current.current.phase);
   return {state: options.active&&lifetime.current.key===identity(options)?state:idle(),catalogue:admitted,
-    scopeActive:options.scopeActive,busy:options.busy,createReason:createReason(),partReason,openCreate:()=>open("create"),openRename:(id:string)=>open("rename",id),
+    scopeActive:options.scopeActive,busy:options.busy,createReason:createReason(),partReason,openCreate:(origin?:HTMLElement)=>open("create",undefined,origin),openRename:(id:string,origin?:HTMLElement)=>open("rename",id,origin),
     refresh:()=>{if(refreshAllowed())void read();},refreshAllowed:refreshAllowed(),
     canRefreshChapters:()=>live()&&opts.current.ids!==null&&current.current.phase==="changed"&&current.current.vectorChanged&&!current.current.form,
     apply,cancel:()=>{if(current.current.phase!=="writing")clearForm(true);},

@@ -14,7 +14,8 @@ test("native controls, exact DOM order and marker association, focusable inert c
   expect(opener).toHaveAttribute("aria-controls",section.id);expect(opener).toHaveAttribute("aria-expanded","true");
   expect(opener.previousElementSibling).toHaveAttribute("data-part","select-range");
   expect(Array.from(section.children).map(x=>x.tagName)).toEqual(["H3","P","DIV"]);
-  expect(section.nextElementSibling).toHaveAttribute("data-part","chapter-list");
+  expect(section.nextElementSibling).toHaveAttribute("data-part","parts");
+  expect(section.nextElementSibling?.nextElementSibling).toHaveAttribute("data-part","chapter-list");
   const confirm=within(section).getByRole("button",{name:"Confirm Book"}),clear=within(section).getByRole("button",{name:"Clear Book"});
   expect(confirm).toHaveFocus();expect(confirm.nextElementSibling).toBe(clear);expect(confirm).toHaveAttribute("type","button");
   for(const id of ids){
@@ -47,9 +48,9 @@ test("changed moves removed control focus only; surviving Clear and outside focu
     fireEvent.click(confirm);
     const target=focus==="confirm"?confirm:focus==="clear"?screen.getByRole("button",{name:"Clear Book"}):screen.getByRole("button",{name:"K"});
     target.focus();await act(async()=>{pending.resolve(reply(dto([B])));});
-    expect(screen.getByRole("alert")).toHaveTextContent("The chapter list changed. Select the Book again.");
+    expect(within(screen.getByRole("region",{name:"Whole Book"})).getByRole("alert")).toHaveTextContent("The chapter list changed. Select the Book again.");
     expect(screen.queryByRole("button",{name:"Confirm Book"})).not.toBeInTheDocument();
-    expect(focus==="confirm"?screen.getByRole("button",{name:"Refresh chapters"}):target).toHaveFocus();
+    expect(focus==="confirm"?within(screen.getByRole("region",{name:"Whole Book"})).getByRole("button",{name:"Refresh chapters"}):target).toHaveFocus();
     fireEvent.click(screen.getByRole("button",{name:"Clear Book"}));expect(screen.getByRole("button",{name:"Select Book"})).toHaveFocus();unmount();
   }
 });

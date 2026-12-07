@@ -707,7 +707,7 @@ export function BookGroup({ book, seriesId, ownerId, visible, initiallyExpanded,
       <div className="ax-part__actions">
         <button type="button" className={action} data-part="part-rename" aria-label={"Rename "+p.name}
           aria-disabled={!!renameReason||undefined} aria-describedby={renameReason===copy["binder.parts.discardFirst"]?discardReasonId:undefined}
-          onClick={()=>parts.openRename(p.id)}>{copy["binder.parts.rename"]}</button>
+          onClick={e=>parts.openRename(p.id,e.currentTarget)}>{copy["binder.parts.rename"]}</button>
         <button type="button" className={action} data-part="part-ungroup" aria-label={"Ungroup "+p.name}
           aria-disabled={!!ungroupReason||undefined} onClick={()=>parts.ungroup(p.id)}>{copy["binder.parts.ungroup"]}</button>
       </div>

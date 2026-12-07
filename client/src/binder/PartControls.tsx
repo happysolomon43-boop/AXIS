@@ -21,13 +21,13 @@ export function PartControls({parts,onRefreshChapters,collapseReasonId,discardRe
         aria-disabled={!parts.canRefreshChapters()||undefined} onClick={onRefreshChapters}>{copy["binder.parts.refreshChapters"]}</button>}
       {canCreate&&<>
         <button type="button" data-part="part-create" className={action+" ax-button--quiet"} aria-disabled={!!createReason||undefined} aria-describedby={createReason?reason:undefined}
-          onClick={parts.openCreate}>{copy["binder.parts.create"]}</button>
+          onClick={e=>parts.openCreate(e.currentTarget)}>{copy["binder.parts.create"]}</button>
         {createReason&&<p id={reason} className="ax-parts__reason">{createReason}</p>}
       </>}
       {parts.scopeActive&&!!parts.catalogue?.parts.length&&<p data-part="parts-collapse-reason" id={collapseReasonId} className="ax-parts__reason">{copy["binder.parts.clearScope"]}</p>}
     </div>
     {s.retained&&<div className="ax-parts__retained">
-      <p id={discardReasonId} className="ax-parts__reason">{copy["binder.parts.discardFirst"]}</p>
+      {parts.catalogue?.parts.some(p=>parts.partReason(p.id,"rename")===copy["binder.parts.discardFirst"])&&<p id={discardReasonId} className="ax-parts__reason">{copy["binder.parts.discardFirst"]}</p>}
       <p className="ax-parts__reason">{copy["binder.parts.retained"]}</p>
       <p className="ax-parts__retained-value"><bdi dir="auto">{s.retained.value}</bdi></p>
       <button type="button" className={action+" ax-button--quiet"} onClick={parts.discard}>{copy["binder.parts.discard"]}</button>
