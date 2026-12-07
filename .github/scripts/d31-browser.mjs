@@ -95,6 +95,11 @@ async function measure(page,origin,entry,touch){
       return {width:r.width,height:r.height,left:r.left,right:r.right,hostLeft:b.left,hostRight:b.right,outline:s.outlineWidth,offset:s.outlineOffset,color:s.outlineColor,transition:s.transitionDuration,animation:s.animationName};
     });
     assert.ok(g.width>=(touch?44:32)-.1&&g.height>=(touch?44:32)-.1,JSON.stringify(g));
+    if(!(g.left>=g.hostLeft+3&&g.right<=g.hostRight-3)){
+      console.error("D31 geometry",JSON.stringify({case:entry,control:await c.getAttribute("data-part"),geometry:g}));
+      console.error("D31 Binder dimensions",await binder.evaluate(e=>({width:e.clientWidth,scrollWidth:e.scrollWidth,scrollLeft:e.scrollLeft,list:[...e.querySelectorAll(".ax-binder-books,.ax-part,.ax-parts,.ax-binder-chapter")].map(n=>({className:n.className,width:n.clientWidth,scrollWidth:n.scrollWidth,scrollLeft:n.scrollLeft}))})));
+      await section.screenshot({path:join(output,"focus-clipping.png"),animations:"disabled"});
+    }
     assert.ok(g.left>=g.hostLeft+3&&g.right<=g.hostRight-3,JSON.stringify(g));
     assert.equal(g.outline,"2px");assert.equal(g.offset,"2px");assert.equal(g.transition,"0s");assert.equal(g.animation,"none");
     floor(entry,"focus",g.color,fill,3);entry.controls.push(g);
