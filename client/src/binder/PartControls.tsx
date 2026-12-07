@@ -2,7 +2,7 @@ import { useId } from "react";
 import { copy } from "../copy";
 import type { PartController } from "./parts";
 
-export function PartControls({parts,onRefreshChapters}:{parts:PartController;onRefreshChapters:()=>void}){
+export function PartControls({parts,onRefreshChapters,collapseReasonId,discardReasonId}:{parts:PartController;onRefreshChapters:()=>void;collapseReasonId:string;discardReasonId:string}){
   const section=useId(),heading=useId(),name=useId(),reason=useId(),formMessage=useId();
   const s=parts.state,form=s.form,writing=s.phase==="writing";
   const showReady=s.phase==="ready"||writing;
@@ -24,9 +24,10 @@ export function PartControls({parts,onRefreshChapters}:{parts:PartController;onR
           onClick={parts.openCreate}>{copy["binder.parts.create"]}</button>
         {createReason&&<p id={reason} className="ax-parts__reason">{createReason}</p>}
       </>}
-      {parts.scopeActive&&!!parts.catalogue?.parts.length&&<p data-part="parts-collapse-reason" id={section+"-collapse"} className="ax-parts__reason">{copy["binder.parts.clearScope"]}</p>}
+      {parts.scopeActive&&!!parts.catalogue?.parts.length&&<p data-part="parts-collapse-reason" id={collapseReasonId} className="ax-parts__reason">{copy["binder.parts.clearScope"]}</p>}
     </div>
     {s.retained&&<div className="ax-parts__retained">
+      <p id={discardReasonId} className="ax-parts__reason">{copy["binder.parts.discardFirst"]}</p>
       <p className="ax-parts__reason">{copy["binder.parts.retained"]}</p>
       <p className="ax-parts__retained-value"><bdi dir="auto">{s.retained.value}</bdi></p>
       <button type="button" className={action+" ax-button--quiet"} onClick={parts.discard}>{copy["binder.parts.discard"]}</button>
