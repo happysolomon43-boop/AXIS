@@ -78,7 +78,8 @@ test("AXB-0074 AC1 draws the sync chips, quiet buttons and inline failure status
   }
 
   await act(async () => { post.resolve(internalEnvelope); });
-  const status = screen.getByRole("status");
+  const status = container.querySelector('[data-part="pull-back-failure"]');
+  expect(status).toHaveAttribute("role","status");
   expect(status).toHaveClass("ax-binder__pullback-failure");
   expect(status.previousElementSibling).toBe(container.querySelector('[data-part="chapters"]'));
   expect(container.querySelector("[style]")).toBeNull();

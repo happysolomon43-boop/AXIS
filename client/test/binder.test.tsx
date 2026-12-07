@@ -108,7 +108,7 @@ test("AXB-0032 AC2 blocks the first read, handles failure and silently refreshes
   expect(view.list).not.toHaveAttribute("hidden");
   expect(view.list).toHaveAttribute("data-state", "ready");
   expect(chapterRows(view.list)).toHaveLength(4);
-  expect(screen.queryByRole("status")).toBeNull();
+  expect(screen.queryAllByRole("status").filter(el=>el.getAttribute("data-part")!=="parts-status")).toHaveLength(0);
   expect(calls.map(({ path }) => path)).toEqual([chaptersPath, secondPath, chaptersPath]);
   await act(async () => refresh.resolve(chapters([chapterA])));
   expect(chapterRows(view.list)).toHaveLength(1);
@@ -149,7 +149,8 @@ test("AXB-0032 AC4 reconciles failed writes and applies only the latest visibili
   fireEvent.click(await addButton());
   expect(await screen.findByRole("listitem", { name: "Chapter 1" })).toBeInTheDocument();
   expect(api.calls.map(({ method }) => method)).toEqual(["GET", "POST", "GET"]);
-  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByRole("alert")).toHaveTextContent("The chapter list or Parts changed. Refresh Parts.");
+  expect(screen.getByRole("alert")).toHaveAttribute("data-part","parts-status");
   expect(screen.queryByRole("button", { name: "Add the first scene" })).toBeNull();
   cleanup();
 

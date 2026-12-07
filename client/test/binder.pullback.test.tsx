@@ -125,7 +125,7 @@ test("AXB-0072 AC3 settles errors once, discovers a landed write and allows manu
     const row = active.parentElement!;
     active.focus();
     fireEvent.click(active);
-    const message = await screen.findByRole("status");
+    const message = await screen.findByText(failureText);
     expect(message).toHaveAttribute("data-part", "pull-back-failure");
     expect(message).toHaveTextContent(failureText);
     expect(message.previousElementSibling).toBe(part(container, "chapters"));

@@ -19,7 +19,7 @@ const STYLESHEETS = [
   "../src/editor/editor.css","../src/history/compare-action.css","../src/history/compare-head-action.css","../src/history/history.css","../src/history/restore.css","../src/history/snapshot-lifecycle.css","../src/history/snapshots.css",
   "../src/onboarding/onboarding.css","../src/shell/drawer.css","../src/shell/shell.css",
   "../src/styles/base.css","../src/styles/binder-sync.css","../src/styles/compare.css","../src/styles/compare-diff.css","../src/styles/compare-head.css",
-  "../src/styles/binder-menu.css","../src/styles/binder-menu-motion.css","../src/styles/binder-pullback-check.css","../src/styles/binder-range.css","../src/styles/draft-identity.css","../src/styles/draft-pullback.css","../src/styles/draft-snapshot.css","../src/styles/page.css","../src/styles/opening.css","../src/styles/tokens.css",
+  "../src/styles/binder-menu.css","../src/styles/binder-menu-motion.css","../src/styles/binder-parts.css","../src/styles/binder-pullback-check.css","../src/styles/binder-range.css","../src/styles/draft-identity.css","../src/styles/draft-pullback.css","../src/styles/draft-snapshot.css","../src/styles/page.css","../src/styles/opening.css","../src/styles/tokens.css",
 ].sort();
 const unauthorizedEnvelope={status:401,body:{error:{code:"auth_required",message:"Missing or invalid X-Axis-User header",details:null}}};
 const A=chapterA.id, meta=draftPath+"?view=sync", pull=chapterPath+"/pull-back";
@@ -116,7 +116,7 @@ test("AXB-0089 AC3 Binder retains the D10 drawing and focus rule",async()=>{
   button.focus();fireEvent.click(button);
   expect(button).toHaveTextContent("Pulling back...");expect(button).toHaveAttribute("aria-disabled","true");
   expect(button).toHaveClass("ax-button","ax-button--quiet","ax-binder__pullback");
-  expect(binder.querySelector('[role="status"],[role="alert"]')).toBeNull();expect(spy).not.toHaveBeenCalled();
+  expect(binder.querySelector('[role="status"]:not([data-part="parts-status"]),[role="alert"]:not([data-part="parts-status"])')).toBeNull();expect(spy).not.toHaveBeenCalled();
   await act(async()=>{post.resolve(postA);});
   expect(spy.mock.calls).toEqual([[A]]);
   expect(part(row,"chapter-pull-back")).toBeNull();expect(part(row,"chip")).toHaveClass("ax-binder__sync");

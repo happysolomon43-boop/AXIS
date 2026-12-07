@@ -39,7 +39,7 @@ test("AXB-0211 AC2 one delayed obsolete head reply cannot publish, move the Draf
     fireEvent.click(screen.getByRole("button", { name: "Compare with Draft head" }));
     await waitFor(() => expect(calls.slice(start).map(c => c.path)).toEqual([textPath(v1), path]));
     expect(pending).toBe(1);
-    expect(screen.queryAllByRole("region")).toHaveLength(0);
+    expect(screen.queryAllByRole("region").filter(el=>el.getAttribute("data-part")!=="parts")).toHaveLength(0);
     fireEvent.change(screen.getByLabelText("Version A"), { target: { value: v2 } });
     await screen.findByRole("region", { name: "Text A" });
     const verify = () => {
