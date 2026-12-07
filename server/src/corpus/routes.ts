@@ -15,6 +15,8 @@ import { checkContent } from "./validate.js";
 import { isRangeBookId, isRangeChapterId } from "./chapter-range.js";
 import { readOwnedChapterRange } from "./chapter-range-repo.js";
 import { readOwnedBookScope } from "./book-scope-repo.js";
+import { validatePartChange } from "./binder-groups.js";
+import { readOwnedPartCatalogue, changeOwnedPartCatalogue, type PartResult } from "./binder-groups-repo.js";
 
 type CreateChapterBody = { content: string; source?: "draft_edit" | "import" };
 
@@ -209,6 +211,41 @@ export function registerCorpusRoutes(app: FastifyInstance, { pool }: Deps): void
     const result = await readOwnedBookScope(pool, ownerId, id);
     if (result.kind === "book_not_found") throw bookNotFound();
     return reply.header("Cache-Control", "no-store").code(200).send(result.selection);
+  });
+
+  const partPath = bookChaptersPath.replace("/chapters", "/binder-groups");
+  const checkPartTarget = (id: string, url: string) => {
+    if (!isRangeBookId(id)) throw bookNotFound();
+    const separator = url.indexOf("?");
+    const query = new URLSearchParams(separator === -1 ? "" : url.slice(separator + 1));
+    let entries = 0;
+    query.forEach(() => { entries++; });
+    if (entries !== 0) throw new AppError(400, "validation_failed", "Request validation failed", {
+      errors: [{ path: "", message: "must not contain query parameters" }],
+    });
+  };
+  const partCatalogue = (result: PartResult) => {
+    if (result.kind === "book_not_found") throw bookNotFound();
+    if (result.kind === "chapter_not_found") throw chapterNotFound();
+    if (result.kind === "part_not_found") throw new AppError(404, "not_found", "Part not found");
+    if (result.kind === "conflict") throw new AppError(409, "binder_group_conflict", "Part change could not be applied", { reason: result.reason });
+    return result.catalogue;
+  };
+  app.get<{ Params: ChapterParams }>(partPath, async (request, reply) => {
+    const ownerId = requireUser(request);
+    const { id } = request.params;
+    checkPartTarget(id, request.raw.url ?? "");
+    const result = await readOwnedPartCatalogue(pool, ownerId, id);
+    return reply.header("Cache-Control", "no-store").code(200).send(partCatalogue(result));
+  });
+  app.put<{ Params: ChapterParams; Body: unknown }>(partPath, async (request, reply) => {
+    const ownerId = requireUser(request);
+    const { id } = request.params;
+    checkPartTarget(id, request.raw.url ?? "");
+    const validated = validatePartChange(request.body);
+    if (validated.kind === "invalid") throw new AppError(400, "validation_failed", "Request validation failed", { errors: [validated.error] });
+    const result = await changeOwnedPartCatalogue(pool, ownerId, id, validated.change);
+    return reply.header("Cache-Control", "no-store").code(200).send(partCatalogue(result));
   });
 
   app.get<{ Params: ChapterParams }>(chapterPath + "/history", async (request, reply) => {
