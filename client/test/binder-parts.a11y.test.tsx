@@ -1,0 +1,51 @@
+import {act,fireEvent,render,screen,within} from "@testing-library/react";
+import {expect,test,vi} from "vitest";
+import {Binder} from "../src/binder/Binder";
+import {deferred,mockApi} from "./helpers";
+import {A,B,K,tree,rows,ids,listPath,reply} from "./chapterRangeFixtures";
+const path="/api/books/"+K+"/binder-groups";
+const p={id:"part_000000000001",name:"Opening",first_chapter_id:B,last_chapter_id:A,collapsed:false};
+const cat={book_id:K,chapter_ids:ids,token:"a".repeat(64),parts:[p]};
+const part=(root:ParentNode,name:string)=>root.querySelector<HTMLElement>('[data-part="'+name+'"]')!;
+test("native header and form roles, member IDs, focus and keyboard cancellation",async()=>{
+  const api=mockApi([{method:"GET",path:listPath(),reply:reply({chapters:rows})},{method:"GET",path,reply:reply(cat)}]);
+  const {container}=render(<Binder tree={tree}/>);
+  const toggle=await screen.findByRole("button",{name:"Collapse Opening"});
+  expect(toggle.tagName).toBe("BUTTON");expect(toggle).toHaveAttribute("aria-expanded","true");
+  const header=toggle.closest("li")!, list=part(container,"chapter-list"), section=screen.getByRole("region",{name:"Parts"});
+  expect(header.parentElement).toBe(list);expect(section.nextElementSibling).toBe(list);
+  expect(section).toHaveAttribute("aria-labelledby",section.querySelector("h3")!.id);
+  expect(toggle.getAttribute("aria-controls")!.split(" ").map(id=>document.getElementById(id)?.dataset.chapterId)).toEqual([B,A]);
+  const rename=screen.getByRole("button",{name:"Rename Opening"});rename.focus();fireEvent.click(rename);
+  const input=within(section).getByLabelText("Part name");expect(input).toHaveFocus();expect(input).toHaveAttribute("type","text");
+  fireEvent.keyDown(input,{key:"Escape",shiftKey:true});expect(input).toBeInTheDocument();
+  fireEvent.keyDown(input,{key:"Escape"});expect(rename).toHaveFocus();expect(input).not.toBeInTheDocument();
+  expect(api.partsCalls.map(c=>c.method)).toEqual(["GET"]);
+});
+test("late read cannot restore old lifetime or steal outside focus",async()=>{
+  const old=deferred<ReturnType<typeof reply>>();
+  const api=mockApi([{method:"GET",path:listPath(),reply:reply({chapters:rows})},{method:"GET",path,reply:(_c,n)=>n===0?old.promise:reply(cat)}]);
+  const {rerender}=render(<Binder tree={tree}/>);
+  await screen.findByText("Reading Parts…");const outside=screen.getByRole("button",{name:"K"});
+  outside.focus();rerender(<Binder tree={tree} visible={false}/>);
+  await act(async()=>{old.resolve(reply({...cat,parts:[]}));});
+  expect(screen.queryByRole("region",{name:"Parts"})).not.toBeInTheDocument();
+  rerender(<Binder tree={tree} visible/>);await screen.findByText("1 Part.");
+  expect(outside).toHaveFocus();expect(api.partsCalls.map(c=>c.method)).toEqual(["GET","GET"]);
+});
+test("collapse disposes open member menu and moves owned focus before native hidden",async()=>{
+  const pending=deferred<ReturnType<typeof reply>>();
+  const api=mockApi([{method:"GET",path:listPath(),reply:reply({chapters:rows})},{method:"GET",path,reply:reply(cat)},
+    {method:"PUT",path,reply:()=>pending.promise}]);
+  const open=vi.fn();const {container}=render(<Binder tree={tree} openChapterId={A} onOpenChapter={open}/>);
+  const toggle=await screen.findByRole("button",{name:"Collapse Opening"});
+  const member=container.querySelector<HTMLElement>('[data-chapter-id="'+B+'"]')!;
+  fireEvent.click(part(member,"chapter-menu-trigger"));expect(part(member,"chapter-menu")).toBeInTheDocument();
+  const menuFocus=document.activeElement;
+  fireEvent.click(toggle);expect(menuFocus).toHaveFocus();expect(member).not.toHaveAttribute("hidden");
+  await act(async()=>{pending.resolve(reply({...cat,token:"b".repeat(64),parts:[{...p,collapsed:true}]}));});
+  expect(toggle).toHaveFocus();expect(toggle).toHaveAttribute("aria-expanded","false");
+  expect(member).toHaveAttribute("hidden");expect(member).toHaveAttribute("inert");
+  expect(member.querySelector('[data-part="chapter-menu"]')).toBeNull();
+  expect(open).not.toHaveBeenCalled();expect(api.partsCalls.map(c=>c.method)).toEqual(["GET","PUT"]);
+});

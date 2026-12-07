@@ -3,10 +3,31 @@
   grid-template-columns: var(--ax-size-binder-numeral) minmax(0, 1fr) auto fit-content(45%);
 }
 
-.ax-binder-chapter:has(> .ax-binder-chapter-title, > .ax-binder__sync) > .ax-binder__pullback {
+/* The titleless active chapter needs the same second-row command placement.
+ * D31 authorized inherited-layout correction: keep the original tracks and
+ * member indent; let the command shrink and wrap inside its allocated area. */
+.ax-binder-chapter > .ax-binder__pullback {
   grid-column: 2 / -1;
   grid-row: 2;
   justify-self: end;
+  min-inline-size: 0;
+  inline-size: min(17ch, 100%);
+  max-inline-size: 100%;
+  block-size: auto;
+  min-block-size: var(--ax-size-row);
+  padding-block: var(--ax-space-2);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.ax-binder-chapter > .ax-binder-count,
+.ax-binder-chapter > .ax-binder__sync {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+@media (pointer: coarse) {
+  .ax-binder-chapter > .ax-binder__pullback {
+    min-block-size: var(--ax-size-hit-touch);
+  }
 }
 
 .ax-binder__pullback {

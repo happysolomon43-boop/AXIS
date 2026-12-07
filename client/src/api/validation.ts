@@ -230,3 +230,33 @@ export function validBookScope(value: unknown, expectedBook: string): value is i
     Array.isArray(value.chapter_ids) && Array.from(value.chapter_ids).every(chapterId) &&
     new Set(value.chapter_ids).size === value.chapter_ids.length;
 }
+
+export function normalizedPartName(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const name = value.trim();
+  return name.length && [...name].length <= 200 && !/[\u0000\r\n\uD800-\uDFFF]/u.test(name) ? name : null;
+}
+
+export function validPartCatalogue(value: unknown, expectedBook: string): value is import("./types").PartCatalogue {
+  if (!bookId(expectedBook) || !exactObject(value, ["book_id","chapter_ids","token","parts"]) ||
+      value.book_id !== expectedBook || !hash(value.token) || !Array.isArray(value.chapter_ids) ||
+      !Array.isArray(value.parts)) return false;
+  const positions = new Map<string, number>();
+  for (const id of value.chapter_ids) {
+    if (!chapterId(id) || positions.has(id)) return false;
+    positions.set(id, positions.size);
+  }
+  const partIds = new Set<string>();
+  let previousLast = -1;
+  for (const part of value.parts) {
+    if (!exactObject(part, ["id","name","first_chapter_id","last_chapter_id","collapsed"]) ||
+        !matches(part.id, /^part_[0-9a-f]{12}$/, 17) || partIds.has(part.id) ||
+        normalizedPartName(part.name) === null || normalizedPartName(part.name) !== part.name ||
+        typeof part.collapsed !== "boolean" || !chapterId(part.first_chapter_id) || !chapterId(part.last_chapter_id)) return false;
+    const first = positions.get(part.first_chapter_id), last = positions.get(part.last_chapter_id);
+    if (first === undefined || last === undefined || first > last || first <= previousLast) return false;
+    previousLast = last;
+    partIds.add(part.id);
+  }
+  return true;
+}

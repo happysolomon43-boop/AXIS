@@ -147,7 +147,7 @@ test("AC4 an accepted chapter switch discards the read and leaves the next chapt
   const { container } = render(<Shell tree={treeA} />);
   const old = await openDraft(container);
   fireEvent.click(await compareEntry(container));
-  await screen.findByRole("status");
+  expect(await screen.findByText("Diffing at ledger 43")).toHaveAttribute("role","status");
   await waitFor(() => expect(calls.some(call => call.path === textPath(v1))).toBe(true));
   fireEvent.click(screen.getByRole("button", { name: /Open Chapter 2/ }));
   await screen.findByRole("textbox", { name: "Chapter text" });

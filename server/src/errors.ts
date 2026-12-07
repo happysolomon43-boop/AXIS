@@ -9,6 +9,7 @@ export type ErrorCode =
   | "write_conflict"
   | "not_in_book"
   | "pull_back_conflict"
+  | "binder_group_conflict"
   | "end_revision_conflict"
   | "internal";
 

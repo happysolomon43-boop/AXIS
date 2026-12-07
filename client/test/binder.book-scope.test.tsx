@@ -47,7 +47,7 @@ test("explicit retry, changed Clear and Refresh, no automatic reopening",async()
   expect(api.calls).toHaveLength(before);
   fireEvent.click(confirm());fireEvent.click(confirm());expect(screen.getByText("Checking Book selection…")).toBeInTheDocument();
   await act(async()=>{pending.resolve(reply(scope([B,C])));});
-  const refresh=await screen.findByRole("button",{name:"Refresh chapters"});expect(refresh).toHaveFocus();
+  const refresh=await within(screen.getByRole("region",{name:"Whole Book"})).findByRole("button",{name:"Refresh chapters"});expect(refresh).toHaveFocus();
   fireEvent.click(refresh);expect(screen.getByRole("button",{name:"K"})).toHaveFocus();
   await screen.findByRole("button",{name:"Select Book"});expect(screen.queryByRole("region",{name:"Whole Book"})).not.toBeInTheDocument();
   fireEvent.click(opener());expect(screen.getByText("5 chapters in this Book.")).toBeInTheDocument();
@@ -87,7 +87,7 @@ test("silent admitted catalogue changes include empty transitions",async()=>{
   await screen.findByText("Book selected. 4 chapters.");
   rerender(<Binder tree={tree} refreshToken={1}/>);
   expect(await screen.findByText("The chapter list changed. Select the Book again.")).toBeInTheDocument();
-  expect(screen.getByRole("button",{name:"Refresh chapters"})).toHaveFocus();
+  expect(within(screen.getByRole("region",{name:"Whole Book"})).getByRole("button",{name:"Refresh chapters"})).toHaveFocus();
   expect(screen.getByRole("button",{name:"Add the first scene"})).toBeInTheDocument();
   expect(screen.queryAllByText("In selected Book")).toHaveLength(0);
   expect(api.calls.filter(c=>c.path===path())).toHaveLength(1);
@@ -112,7 +112,7 @@ test("first scene reconciles an active empty Book scope with the actual admitted
     await act(async()=>{reread.resolve(reply({chapters:[{...rows[1],order_key:"0000001000"}]}));});
     expect(await screen.findByText("The chapter list changed. Select the Book again.")).toHaveAttribute("role","alert");
     expect(screen.queryAllByText("In selected Book")).toHaveLength(0);
-    expect(screen.getByRole("button",{name:"Refresh chapters"})).toHaveFocus();
+    expect(within(screen.getByRole("region",{name:"Whole Book"})).getByRole("button",{name:"Refresh chapters"})).toHaveFocus();
     expect(api.calls.map(c=>[c.method,c.path])).toEqual([["GET",listPath()],["GET",path()],["POST",`/api/books/${K}/chapters`],["GET",listPath()]]);
     expect(onOpen.mock.calls).toEqual(lost?[]:[[A]]);
     unmount();

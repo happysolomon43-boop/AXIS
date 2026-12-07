@@ -30,7 +30,7 @@ test("AC1 and AC2: legacy mark pairs, generation rules and reversible token-only
   await pool.query(await down());
   try {
     const beforeRegistrations = await registrations();
-    expect(beforeRegistrations).toHaveLength(18);
+    expect(beforeRegistrations).toHaveLength(19);
     await pool.query("INSERT INTO chapter_pullbacks(chapter_id,book_version) VALUES($1,$2),($3,$4)", [a.chapter.id,a.version.id,b.chapter.id,b.version.id]);
     const legacy = await rows();
     expect(await runMigrations(pool,dir)).toEqual([migration]);

@@ -14,7 +14,8 @@ export function canEndRevision(item:ChapterListItem):item is RevisionChapterList
 }
 
 export function ChapterRow({ item, position, current = false, locked = false, onOpen, onPullBack, onEndRevision, pendingPullBack, operationPending = false,
-  selected = false, menuOpen = false, menuInstance, attachExitElement, released = false, onSelect, onMenu, onDismiss, onMove, rangeMember, scopeKind = "range" }: {
+  selected = false, menuOpen = false, menuInstance, attachExitElement, released = false, onSelect, onMenu, onDismiss, onMove, rangeMember, scopeKind = "range", rowId, partMember=false, partHidden=false }: {
+  rowId?: string; partMember?: boolean; partHidden?: boolean;
   rangeMember?: "proposed" | "confirmed";
   scopeKind?: "range" | "book";
   item: ChapterListItem; position: number; current?: boolean; locked?: boolean; onOpen?: () => void;
@@ -58,11 +59,19 @@ export function ChapterRow({ item, position, current = false, locked = false, on
     if (document.activeElement === document.body) menu.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus();
   }, [eligible, endEligible, menuOpen, roving]);
 
+  useLayoutEffect(()=>{
+    if(!row.current)return;
+    row.current.inert=partHidden;
+    if(partHidden)row.current.setAttribute("inert","");else row.current.removeAttribute("inert");
+  },[partHidden]);
+
   function openMenu() {
+    if(partHidden)return;
     onSelect?.();
     if (!menuOpen) onMenu?.();
   }
   function navigate() {
+    if(partHidden)return;
     onSelect?.();
     if (locked || current) return;
     if(menuOpen)opener.current?.focus();
@@ -92,7 +101,7 @@ export function ChapterRow({ item, position, current = false, locked = false, on
     }
   }
   return (
-    <li ref={row} className="ax-binder-chapter ax-binder__selectable" data-part="chapter" data-chapter-id={item.id}
+    <li ref={row} id={rowId} hidden={partHidden} data-part-member={partMember?"true":undefined} className="ax-binder-chapter ax-binder__selectable" data-part="chapter" data-chapter-id={item.id}
       data-selected={selected ? "true" : "false"} data-range-member={rangeMember} aria-label={name}
       onContextMenu={event => { if((event.target as Element).closest('[data-part="chapter-menu"]'))return; event.preventDefault(); openMenu(); }}
       onClick={event => { if (event.button === 0 && !(event.target as Element).closest('button,[data-part="chapter-menu"]')) navigate(); }}>

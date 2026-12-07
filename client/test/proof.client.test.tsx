@@ -32,7 +32,8 @@ test("AXB-0034 AC2 recovers a lost chapter response without writing a second cha
     expect(within(rows[0]).getByText("0")).toHaveAttribute("data-part", "count");
     expect(within(rows[0]).getByText("Draft only")).toHaveAttribute("data-part", "chip");
     expect(screen.queryByRole("button", { name: "Add the first scene" })).toBeNull();
-    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("alert")).toHaveAttribute("data-part","parts-status");
+    expect(screen.getByRole("alert")).toHaveTextContent("The chapter list or Parts changed. Refresh Parts.");
     expect(stored).toEqual([chapterA]);
     expect(calls.filter(({ method }) => method === "POST")).toHaveLength(1);
     expect(calls.slice(-2).map(({ method, path }) => [method, path]))

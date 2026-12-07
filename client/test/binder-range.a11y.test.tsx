@@ -44,9 +44,9 @@ test("changed removes native fields and recovers disappearing focus without stea
     const target=outside?screen.getByRole("button",{name:"K"}):end;
     target.focus();
     await act(async()=>{pending.resolve(reply(dto(B,C,[B,C])));});
-    expect(screen.getByRole("alert")).toHaveTextContent("The chapter list changed. Select the range again.");
+    expect(within(screen.getByRole("region",{name:"Chapter range"})).getByRole("alert")).toHaveTextContent("The chapter list changed. Select the range again.");
     expect(screen.queryByLabelText("End chapter")).not.toBeInTheDocument();
-    expect(outside?target:screen.getByRole("button",{name:"Refresh chapters"})).toHaveFocus();
+    expect(outside?target:within(screen.getByRole("region",{name:"Chapter range"})).getByRole("button",{name:"Refresh chapters"})).toHaveFocus();
     fireEvent.click(screen.getByRole("button",{name:"Clear range"}));expect(screen.getByRole("button",{name:"Select range"})).toHaveFocus();unmount();
   }
 });

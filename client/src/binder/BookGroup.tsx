@@ -1,7 +1,7 @@
-import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createChapter, listRevisionChapters, pullBackChapter, endChapterRevision } from "../api/endpoints";
 import { ApiError } from "../api/http";
-import type { BookRow, RevisionChapterListItem } from "../api/types";
+import type { BookRow, RevisionChapterListItem, PartRow } from "../api/types";
 import { copy } from "../copy";
 import { AxisMotif, ChevronGlyph } from "../glyphs";
 import { canPullBack, canEndRevision, ChapterRow } from "./ChapterRow";
@@ -9,11 +9,13 @@ import { useOverlayExit } from "../shell/useOverlayExit";
 import { fadeOutDriver } from "../shell/overlayExitMotion";
 import { ChapterRangeContext } from "./chapterRange";
 import { chapterRowName } from "./format";
+import { usePartCatalogue } from "./parts";
+import { PartControls } from "./PartControls";
 
 type ChapterList = { state: "loading" | "failed" } | { state: "ready"; items: RevisionChapterListItem[] };
 type GroupState = { list: ChapterList; expanded: boolean; adding: boolean; addFailed: boolean; selectedId: string | null };
 type Props = {
-  book: BookRow; initiallyExpanded: boolean; refreshers: Set<() => void>;
+  book: BookRow; seriesId: string; ownerId: string; visible: boolean; initiallyExpanded: boolean; refreshers: Set<() => void>;
   openChapterId?: string | null; locked?: boolean; isLocked?: () => boolean; onOpenChapter?: (chapterId: string) => void;
   onChapterPullBackLanded?: (chapterId: string) => void; onChapterRevisionEnded?: (chapterId:string)=>void; refreshToken?: number;
 };
@@ -155,7 +157,7 @@ export function usePullBackController() {
 }
 export const PullBackContext = createContext<ReturnType<typeof usePullBackController> | null>(null);
 
-export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId = null, locked = false, isLocked, onOpenChapter, onChapterPullBackLanded = () => {}, onChapterRevisionEnded = () => {}, refreshToken = 0 }: Props) {
+export function BookGroup({ book, seriesId, ownerId, visible, initiallyExpanded, refreshers, openChapterId = null, locked = false, isLocked, onOpenChapter, onChapterPullBackLanded = () => {}, onChapterRevisionEnded = () => {}, refreshToken = 0 }: Props) {
   const pullBack = useContext(PullBackContext);
   if (!pullBack) throw new Error("BookGroup requires its Binder controller");
   const controller = useRef(pullBack); controller.current = pullBack;
@@ -177,6 +179,7 @@ export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId =
   const chapterList = useRef<HTMLOListElement>(null);
   const toggleButton = useRef<HTMLButtonElement>(null);
   const focusAfterRead = useRef<{id:string|null; previous:Element|null} | null>(null);
+  const partRowId = useId(), collapseReasonId = useId(), discardReasonId = useId();
   const rangeId = useId(), rangeHeadingId = useId(), rangeStartId = useId(), rangeEndId = useId();
   const rangeOpener = useRef<HTMLButtonElement>(null);
   const rangeSection = useRef<HTMLElement>(null);
@@ -286,7 +289,8 @@ export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId =
   }, [activeRange]);
   useLayoutEffect(() => () => {
     if (rangeSection.current?.contains(document.activeElement) || rangeOpener.current === document.activeElement ||
-        bookSection.current?.contains(document.activeElement) || bookOpener.current === document.activeElement)
+        bookSection.current?.contains(document.activeElement) || bookOpener.current === document.activeElement ||
+        (group.current?.contains(document.activeElement)&&document.activeElement?.closest('[data-part="parts"],[data-part="part"]')))
       document.querySelector<HTMLButtonElement>('[data-part="binder-door"]')?.focus();
     rangeRef.current?.clear(book.id);
   }, [book.id]);
@@ -295,7 +299,7 @@ export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId =
   function rowOpen(id: string | null) {
     if (id === null || !current.current.expanded) return null;
     return Array.from(chapterList.current?.querySelectorAll<HTMLButtonElement>('[data-part="chapter-open"]') ?? [])
-      .find(button => button.parentElement?.dataset.chapterId === id) ?? null;
+      .find(button => button.parentElement?.dataset.chapterId === id && !button.closest("[hidden]")) ?? null;
   }
   useLayoutEffect(() => {
     const target = focusAfterRead.current; focusAfterRead.current = null;
@@ -369,7 +373,10 @@ export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId =
   const read = useCallback(async (blocking:boolean,write?:{failed:boolean;previousCount:number},forAttempt?:Attempt) => {
     const number=++latestRead.current;
     const cut=generation.current;
-    if(blocking){clearRangeForList();update({list:{state:"loading"}});}
+    if(blocking){
+      if(group.current?.contains(document.activeElement)&&document.activeElement?.closest('[data-part="parts"],[data-part="part"]')) toggleButton.current?.focus();
+      clearRangeForList();update({list:{state:"loading"}});
+    }
     let items:RevisionChapterListItem[]|null=null;
     try{items=(await listRevisionChapters(book.id)).chapters;}catch{/* Preserve last admitted rows for a silent read. */}
     if(!mounted.current)return;
@@ -406,7 +413,8 @@ export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId =
       if(changed)ctl.notifyAvailability();
     }else if(items===null&&visible&&(blocking||write)&&number===latestRead.current){
       const focused=document.activeElement;
-      if(chapterList.current?.contains(focused))focusAfterRead.current={id:null,previous:focused};
+      if(group.current?.contains(focused)&&focused?.closest('[data-part="parts"],[data-part="part"]'))toggleButton.current?.focus();
+      else if(chapterList.current?.contains(focused))focusAfterRead.current={id:null,previous:focused};
       if(ctl.overlay.current?.payload.bookId===book.id)ctl.disposeMenu();
       clearRangeForList();
       update({list:{state:"failed"},adding:false,addFailed:false,selectedId:null});
@@ -648,6 +656,80 @@ export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId =
   const rangeMemberIds = new Set(visibleRange?.phase === "confirmed" ? visibleRange.confirmed?.chapter_ids
     : visibleRange?.phase === "changed" ? [] : visibleRange?.expectedIds);
   const pending=pullBack.attempt;
+  const parts = usePartCatalogue({bookId:book.id, seriesId, ownerId, active:visible&&expanded,
+    ids:list.state==="ready"?list.items.map(row=>row.id):null,
+    busy:adding||locked||pending!==null,
+    isBusy:()=>liveLocked()||current.current.adding||controller.current.pending.current!==null,
+    getRange:()=>rangeRef.current?.getConfirmed()??null,
+    scopeActive:!!(visibleRange||visibleBook), root:group, bookToggle:toggleButton});
+  const memberPart = new Map<string,PartRow>();
+  const partMembers = new Map<string,RevisionChapterListItem[]>();
+  const firstParts = new Map<string,PartRow>();
+  if(parts.catalogue&&list.state==="ready"){
+    for(const p of parts.catalogue.parts){
+      const first=parts.catalogue.chapter_ids.indexOf(p.first_chapter_id),last=parts.catalogue.chapter_ids.indexOf(p.last_chapter_id);
+      const members=list.items.slice(first,last+1);
+      firstParts.set(p.first_chapter_id,p);partMembers.set(p.id,members);
+      for(const item of members)memberPart.set(item.id,p);
+    }
+  }
+  const desiredHidden=new Set<string>();
+  if(!parts.scopeActive)for(const [id,part] of memberPart)if(part.collapsed)desiredHidden.add(id);
+  const [admittedHidden,setAdmittedHidden]=useState<Set<string>>(()=>new Set());
+  const desiredKey=JSON.stringify([...desiredHidden]);
+  const hidden=(id:string)=>desiredHidden.has(id)&&admittedHidden.has(id);
+  function partToggle(id:string){
+    return Array.from(chapterList.current?.querySelectorAll<HTMLElement>('[data-part="part"]')??[])
+      .find(el=>el.dataset.partId===id)?.querySelector<HTMLButtonElement>('[data-part="part-toggle"]')??null;
+  }
+  function focusVisible(direction:number,index:number){
+    if(list.state!=="ready")return;
+    for(let n=index+direction;n>=0&&n<list.items.length;n+=direction){
+      const candidate=rowOpen(list.items[n].id);
+      if(candidate){candidate.focus();return;}
+    }
+  }
+  function renderPart(p:PartRow):ReactNode{
+    const members=partMembers.get(p.id)!;
+    const collapsed=desiredHidden.has(p.first_chapter_id);
+    const toggleReason=parts.partReason(p.id,"set_collapsed");
+    const renameReason=parts.partReason(p.id,"rename");
+    const ungroupReason=parts.partReason(p.id,"ungroup");
+    const action="ax-button ax-button--quiet ax-part__action";
+    return <li key={p.id} id={partRowId+"-"+p.id} data-part="part" data-part-id={p.id} className="ax-part">
+      <button type="button" data-part="part-toggle" className={action+" ax-part__toggle"} aria-expanded={!collapsed}
+        aria-controls={members.map(item=>partRowId+"-"+item.id).join(" ")} aria-label={(collapsed?"Expand ":"Collapse ")+p.name}
+        aria-disabled={!!toggleReason||undefined} aria-describedby={parts.scopeActive?collapseReasonId:undefined}
+        onClick={()=>parts.toggle(p.id)}>
+        {collapsed?<span className="ax-part__chevron" aria-hidden="true"><span className="ax-part__ltr"><ChevronGlyph direction="right"/></span><span className="ax-part__rtl"><ChevronGlyph direction="left"/></span></span>:<ChevronGlyph direction="down"/>}
+        <bdi dir="auto">{p.name}</bdi>
+      </button>
+      <div className="ax-part__counts"><span>{copy["binder.parts.chapters"](members.length)}</span>
+        <span>{copy["binder.parts.words"](members.reduce((sum,item)=>sum+BigInt(item.word_count),0n))}</span></div>
+      <div className="ax-part__actions">
+        <button type="button" className={action} data-part="part-rename" aria-label={"Rename "+p.name}
+          aria-disabled={!!renameReason||undefined} aria-describedby={renameReason===copy["binder.parts.discardFirst"]?discardReasonId:undefined}
+          onClick={e=>parts.openRename(p.id,e.currentTarget)}>{copy["binder.parts.rename"]}</button>
+        <button type="button" className={action} data-part="part-ungroup" aria-label={"Ungroup "+p.name}
+          aria-disabled={!!ungroupReason||undefined} onClick={()=>parts.ungroup(p.id)}>{copy["binder.parts.ungroup"]}</button>
+      </div>
+    </li>;
+  }
+  useLayoutEffect(()=>{
+    // Stage hiding until after the stable header is present. A following
+    // synchronous layout render sets native hidden/inert on those same rows.
+    const newlyHidden=[...desiredHidden].filter(id=>!admittedHidden.has(id));
+    const target=controller.current.overlay.current?.payload;
+    if(target?.bookId===book.id&&newlyHidden.includes(target.chapterId))controller.current.disposeMenu();
+    const focused=document.activeElement;
+    const row=focused?.closest<HTMLElement>('[data-part="chapter"]');
+    const id=row?.dataset.chapterId;
+    if(id&&chapterList.current?.contains(row!)&&newlyHidden.includes(id)){
+      const p=memberPart.get(id);
+      (p?partToggle(p.id)??toggleButton.current:toggleButton.current)?.focus();
+    }
+    if(admittedHidden.size!==desiredHidden.size||newlyHidden.length)setAdmittedHidden(new Set(desiredHidden));
+  },[desiredKey,admittedHidden]);
   const unsettled=pending?.bookId===book.id&&(pending.phase==="unsettled"||pending.phase==="checking");
   const status=pullBack.failure?.bookId===book.id?pullBack.failure.message:null;
   return (
@@ -746,8 +828,12 @@ export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId =
               onClick={()=>clearBook()}>{copy["binder.bookScope.clear"]}</button>
           </div>
         </section>}
+        {visible&&expanded&&list.state==="ready"&&parts.state.phase!=="idle"&&<PartControls parts={parts} collapseReasonId={collapseReasonId} discardReasonId={discardReasonId} onRefreshChapters={()=>{if(parts.canRefreshChapters()){toggleButton.current?.focus();void read(true);}}}/>}
         {list.state==="ready"&&state!=="empty"&&<ol ref={chapterList} className="ax-binder-chapter-list" data-part="chapter-list">
-          {list.items.map((item,index)=><ChapterRow key={item.id} item={item} position={index+1} current={item.id===openChapterId}
+          {list.items.flatMap((item,index)=>{
+            const p=firstParts.get(item.id);
+            const chapter=<ChapterRow key={item.id} item={item} position={index+1} current={item.id===openChapterId}
+            rowId={partRowId+"-"+item.id} partMember={memberPart.has(item.id)} partHidden={hidden(item.id)}
             scopeKind={visibleBook ? "book" : "range"}
             rangeMember={bookMemberIds.has(item.id) ? visibleBook?.phase === "confirmed" ? "confirmed" : "proposed"
               : rangeMemberIds.has(item.id) ? visibleRange?.phase === "confirmed" ? "confirmed" : "proposed" : undefined}
@@ -756,10 +842,12 @@ export function BookGroup({ book, initiallyExpanded, refreshers, openChapterId =
             attachExitElement={pullBack.overlay.attachExitElement}
             released={book.status==="released"} locked={locked} onSelect={()=>choose(item.id)}
             onMenu={()=>pullBack.openMenu({bookId:book.id,chapterId:item.id})} onDismiss={pullBack.closeMenu}
-            onMove={direction=>rowOpen(list.items[index+direction]?.id??item.id)?.focus()}
+            onMove={direction=>focusVisible(direction,index)}
             onOpen={()=>navigate(item.id)} onPullBack={fromMenu=>{void pullBackItem(item,fromMenu);}}
             onEndRevision={()=>{void endRevisionItem(item);}}
-            operationPending={pending!==null} pendingPullBack={pending?.kind==="pull"?pending.chapterId:null}/>)}
+            operationPending={pending!==null} pendingPullBack={pending?.kind==="pull"?pending.chapterId:null}/>;
+            return p?[renderPart(p),chapter]:[chapter];
+          })}
         </ol>}
         {state==="ready"&&<>
           <button type="button" data-part="add-chapter" className="ax-button ax-button--secondary" aria-disabled={adding||locked} onClick={()=>{void addChapter(false);}}>

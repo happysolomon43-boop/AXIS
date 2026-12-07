@@ -108,7 +108,7 @@ test("AXB-0032 AC2 blocks the first read, handles failure and silently refreshes
   expect(view.list).not.toHaveAttribute("hidden");
   expect(view.list).toHaveAttribute("data-state", "ready");
   expect(chapterRows(view.list)).toHaveLength(4);
-  expect(screen.queryByRole("status")).toBeNull();
+  expect(screen.queryAllByRole("status").filter(el=>el.getAttribute("data-part")!=="parts-status")).toHaveLength(0);
   expect(calls.map(({ path }) => path)).toEqual([chaptersPath, secondPath, chaptersPath]);
   await act(async () => refresh.resolve(chapters([chapterA])));
   expect(chapterRows(view.list)).toHaveLength(1);
@@ -149,7 +149,8 @@ test("AXB-0032 AC4 reconciles failed writes and applies only the latest visibili
   fireEvent.click(await addButton());
   expect(await screen.findByRole("listitem", { name: "Chapter 1" })).toBeInTheDocument();
   expect(api.calls.map(({ method }) => method)).toEqual(["GET", "POST", "GET"]);
-  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByRole("alert")).toHaveTextContent("The chapter list or Parts changed. Refresh Parts.");
+  expect(screen.getByRole("alert")).toHaveAttribute("data-part","parts-status");
   expect(screen.queryByRole("button", { name: "Add the first scene" })).toBeNull();
   cleanup();
 
@@ -209,16 +210,29 @@ test("AXB-0032 AC4 reconciles failed writes and applies only the latest visibili
     await act(async () => latest.resolve(chapters([chapterA])));
     await act(async () => older.resolve(chapters(fixtures)));
     expect(chapterRows(view.list)).toHaveLength(1);
+    // The accepted vector changed; the stale read cannot restore the old Parts admission.
+    expect(screen.getByRole("alert")).toHaveAttribute("data-part", "parts-status");
+    expect(screen.getByRole("alert")).toHaveTextContent("The chapter list or Parts changed. Refresh Parts.");
+    expect(api.partsCalls.map(({method,path})=>({method,path}))).toEqual([
+      {method:"GET",path:`/api/books/${bookA.id}/binder-groups`},
+    ]);
 
     dispatchVisibility("visible");
     await act(async()=>{});
-    expect(screen.queryByRole("alert")).toBeNull();
+    // The unsuccessful silent read must not replace the admitted chapter list or
+    // erase its independent, already-required Parts invalidation message.
+    expect(screen.getByRole("alert")).toHaveAttribute("data-part", "parts-status");
+    expect(screen.getByRole("alert")).toHaveTextContent("The chapter list or Parts changed. Refresh Parts.");
+    expect(view.list.querySelector('[data-part="read-failure"]')).toBeNull();
+    expect(view.list.querySelector('[data-part="add-failure"]')).toBeNull();
     expect(view.list).toHaveAttribute("data-state", "ready");
     expect(chapterRows(view.list)).toHaveLength(1);
     expect(api.calls).toHaveLength(4);
+    expect(api.partsCalls).toHaveLength(1);
     view.unmount();
     dispatchVisibility("visible");
     expect(api.calls).toHaveLength(4);
+    expect(api.partsCalls).toHaveLength(1);
   } finally {
     if (visibility) Object.defineProperty(document, "visibilityState", visibility);
     else Reflect.deleteProperty(document, "visibilityState");
