@@ -35,8 +35,12 @@ export async function verifyD41Pad({browser,output,series,bookId,chapterId,deskt
     if(await toggle.getAttribute("aria-expanded")==="false")await toggle.click();
     await book.locator(`[data-chapter-id="${chapterId}"] [data-part="chapter-open"]`).press("Enter");
     await editor.waitFor();
+    const leaf=page.locator(".ax-leaf");
+    assert.equal(await leaf.count(),1,"the closed Pad cannot register as an editor leaf");
+    assert.equal(await leaf.getAttribute("data-part"),"leaf");
     const editorText=await editor.textContent();
     await door.click();
+    assert.equal(await leaf.count(),1,"the open Pad cannot register as an editor leaf");
     await field.fill("  A lantern at sea 🦋\nNo change to Draft.  ");
     let drop=true;
     await page.route("**"+path,async route=>{

@@ -13,7 +13,7 @@ export function Pad({ seriesId,id,open,onClose,theme }:
   const pending = model.writeState === "pending", sending = model.writeState === "sending";
   const readMessage = model.listState === "loading" ? "Loading Scraps…" :
     model.listState === "loaded" && !model.rows.length ? "Nothing set down yet" : null;
-  return <aside id={id} ref={panel} className="ax-pad ax-leaf" data-theme={theme} data-region="pad"
+  return <aside id={id} ref={panel} className="ax-pad" data-theme={theme} data-region="pad"
     aria-label="The Pad" tabIndex={-1} hidden={!open} onKeyDown={ev=>{
       if (ev.key !== "Escape" || ev.nativeEvent.isComposing || composing || ev.defaultPrevented) return;
       ev.preventDefault(); ev.stopPropagation(); onClose();
