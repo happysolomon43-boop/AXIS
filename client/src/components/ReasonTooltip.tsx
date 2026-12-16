@@ -2,15 +2,16 @@ import "./reason-tooltip.css";
 import { useLayoutEffect, useRef, type RefObject, type ReactElement } from "react";
 import { createPortal } from "react-dom";
 
-type Props = { anchor: RefObject<HTMLElement>; active: boolean; reason: string; descriptionId: string };
+type Props = { anchor: RefObject<HTMLElement>; active: boolean; reason: string; descriptionId: string; group?: string };
+const visibleGroups = new Map<string, () => void>();
 
-export function ReasonTooltip({ anchor, active, reason, descriptionId }: Props): ReactElement | null {
+export function ReasonTooltip({ anchor, active, reason, descriptionId, group }: Props): ReactElement | null {
   const tipRef = useRef<HTMLDivElement>(null);
   const reposition = useRef<() => void>(() => {});
-  const binding = useRef<{ el: HTMLElement; tip: HTMLDivElement; id: string; cleanup: () => void } | null>(null);
+  const binding = useRef<{ el: HTMLElement; tip: HTMLDivElement; id: string; group?: string; cleanup: () => void } | null>(null);
   useLayoutEffect(() => {
     const el = anchor.current, tip = tipRef.current;
-    if (binding.current && (!active || binding.current.el !== el || binding.current.tip !== tip || binding.current.id !== descriptionId)) {
+    if (binding.current && (!active || binding.current.el !== el || binding.current.tip !== tip || binding.current.id !== descriptionId || binding.current.group !== group)) {
       binding.current.cleanup(); binding.current = null;
     }
     if (!active || !el || !tip || binding.current) return;
@@ -34,9 +35,13 @@ export function ReasonTooltip({ anchor, active, reason, descriptionId }: Props):
     };
     const cancelDwell = () => { window.clearTimeout(dwell); dwell = undefined; };
     const cancelGrace = () => { window.clearTimeout(grace); grace = undefined; };
+    function hide() {
+      if (group !== undefined && visibleGroups.get(group) === dismiss) visibleGroups.delete(group);
+      tip!.hidden = true;
+    }
     function dismiss() {
       cancelDwell(); cancelGrace(); touch = null; held = false; touchFocus = false; dismissed = true; triggerHover = false; tipHover = false;
-      tip!.hidden = true;
+      hide();
     }
     function place() {
       const v = window.visualViewport;
@@ -69,6 +74,11 @@ export function ReasonTooltip({ anchor, active, reason, descriptionId }: Props):
     function show() {
       cancelDwell(); cancelGrace();
       if (dismissed) return;
+      if (group !== undefined) {
+        const previous = visibleGroups.get(group);
+        if (previous && previous !== dismiss) previous();
+        visibleGroups.set(group, dismiss);
+      }
       tip!.hidden = false;
       place();
     }
@@ -83,7 +93,7 @@ export function ReasonTooltip({ anchor, active, reason, descriptionId }: Props):
     function maybeLeave() {
       if (held || focused || triggerHover || tipHover) return;
       cancelDwell(); cancelGrace();
-      grace = window.setTimeout(() => { grace = undefined; if (!held && !focused && !triggerHover && !tipHover) tip!.hidden = true; },
+      grace = window.setTimeout(() => { grace = undefined; if (!held && !focused && !triggerHover && !tipHover) hide(); },
         duration("--ax-dur-hover", 120));
     }
     const coarse = (e: PointerEvent) => e.pointerType === "touch" || e.pointerType === "pen" ||
@@ -115,7 +125,7 @@ export function ReasonTooltip({ anchor, active, reason, descriptionId }: Props):
       if (!coarse(e)) { touchFocus = false; return; }
       if (e.button !== 0) return;
       touch = e.pointerId; held = false; dismissed = false; touchFocus = true;
-      tip!.hidden = true;
+      hide();
       startDwell();
     }
     function move(e: PointerEvent) {
@@ -176,7 +186,7 @@ export function ReasonTooltip({ anchor, active, reason, descriptionId }: Props):
       window.removeEventListener("scroll", place, true);
       window.visualViewport?.removeEventListener("resize", place); window.visualViewport?.removeEventListener("scroll", place);
     };
-    binding.current = { el, tip, id: descriptionId, cleanup };
+    binding.current = { el, tip, id: descriptionId, group, cleanup };
     if (focused) show();
     else if (window.matchMedia?.("(hover: hover) and (pointer: fine)").matches && el.matches(":hover")) {
       triggerHover = true; startDwell();

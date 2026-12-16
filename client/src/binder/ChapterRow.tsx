@@ -3,6 +3,8 @@ import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "re
 import { copy } from "../copy";
 import type { ChapterListItem, RevisionChapterListItem } from "../api/types";
 import { OverflowGlyph } from "../glyphs";
+import { ReasonTooltip } from "../components/ReasonTooltip";
+import { chapterMenuReasons } from "./chapterMenuReason";
 import { chapterRowName, formatWordCount, syncChip } from "./format";
 
 export function canPullBack(item: ChapterListItem): boolean {
@@ -23,6 +25,10 @@ export function ChapterRow({ item, position, current = false, locked = false, on
   onSelect?: () => void; onMenu?: () => void; onDismiss?: () => void; onMove?: (direction: number) => void;
 }) {
   const rangeMarkerId = useId();
+  const menuReasonGroup = useId();
+  const openAction = useRef<HTMLButtonElement>(null);
+  const pullBackAction = useRef<HTMLButtonElement>(null);
+  const endAction = useRef<HTMLButtonElement>(null);
   const chip = syncChip(item);
   const name = chapterRowName(position, item.title);
   const menuLabel = copy["binder.menuPrefix"] + name;
@@ -39,6 +45,9 @@ export function ChapterRow({ item, position, current = false, locked = false, on
   const command = useRef({eligible,endEligible,pullBackInert,current,locked});
   if(menuOpen)command.current={eligible,endEligible,pullBackInert,current,locked};
   const displayed = exiting ? command.current : {eligible,endEligible,pullBackInert,current,locked};
+  const reasons = chapterMenuReasons({ live: menuOpen && !partHidden, current, locked,
+    pending: operationPending || Boolean(pendingPullBack), canPullBack: eligible, canEnd: endEligible });
+  const description = (action: keyof typeof reasons) => reasons[action] ? menuReasonGroup + "-" + action : undefined;
   function attach(node: HTMLDivElement|null) {
     menu.current=node;
     if(node){
@@ -109,7 +118,7 @@ export function ChapterRow({ item, position, current = false, locked = false, on
       : scopeKind === "part" ? rangeMember === "proposed" ? "binder.partScope.proposedMember" : "binder.partScope.confirmedMember"
       : rangeMember === "proposed" ? "binder.range.proposedMember" : "binder.range.confirmedMember"]}
   </> : null;
-  return (
+  return <>
     <li ref={row} id={rowId} hidden={partHidden} data-part-member={partMember?"true":undefined} className="ax-binder-chapter ax-binder__selectable" data-part="chapter" data-chapter-id={item.id}
       data-selected={selected ? "true" : "false"} data-range-member={scopeKind === "part" ? undefined : rangeMember} aria-label={name}
       onContextMenu={event => { if((event.target as Element).closest('[data-part="chapter-menu"]'))return; event.preventDefault(); openMenu(); }}
@@ -126,12 +135,12 @@ export function ChapterRow({ item, position, current = false, locked = false, on
         onClick={openMenu}><OverflowGlyph /></button>
       {shown && <div key={menuInstance??0} ref={attach} className="ax-binder__menu" data-part="chapter-menu" role={menuOpen?"menu":undefined} aria-label={menuOpen?menuLabel:undefined} aria-hidden={exiting?true:undefined}
         onKeyDown={menuOpen?menuKey:undefined}>
-        <button type="button" className="ax-binder__menu-item" role={menuOpen?"menuitem":undefined} tabIndex={menuOpen&&roving === 0 ? 0 : -1}
+        <button ref={openAction} type="button" className="ax-binder__menu-item" aria-describedby={description("open")} role={menuOpen?"menuitem":undefined} tabIndex={menuOpen&&roving === 0 ? 0 : -1}
           aria-disabled={displayed.current || displayed.locked || undefined} onFocus={menuOpen?()=>setRoving(0):undefined} onClick={menuOpen?navigate:undefined}>{copy["binder.menuOpen"]}</button>
-        {displayed.eligible && <button type="button" className="ax-binder__menu-item" role={menuOpen?"menuitem":undefined} tabIndex={menuOpen&&roving === 1 ? 0 : -1}
+        {displayed.eligible && <button ref={pullBackAction} type="button" className="ax-binder__menu-item" aria-describedby={description("pullBack")} role={menuOpen?"menuitem":undefined} tabIndex={menuOpen&&roving === 1 ? 0 : -1}
           aria-disabled={displayed.pullBackInert || undefined} onFocus={menuOpen?()=>setRoving(1):undefined}
           onClick={menuOpen?()=> { if (!pullBackInert) onPullBack?.(true); }:undefined}>{copy["binder.menuPullBack"]}</button>}
-        {displayed.endEligible && <button type="button" className="ax-binder__menu-item" data-part="chapter-end-revision"
+        {displayed.endEligible && <button ref={endAction} type="button" className="ax-binder__menu-item" aria-describedby={description("end")} data-part="chapter-end-revision"
           role={menuOpen?"menuitem":undefined} tabIndex={menuOpen&&roving===1?0:-1}
           aria-disabled={displayed.pullBackInert||undefined} onFocus={menuOpen?()=>setRoving(1):undefined}
           onClick={menuOpen?()=>{if(!pullBackInert)onEndRevision?.();}:undefined}>{copy["binder.endRevision"]}</button>}
@@ -161,5 +170,11 @@ export function ChapterRow({ item, position, current = false, locked = false, on
         ? <span id={rangeMarkerId} data-part-member={rangeMember} data-part="part-member" className="ax-range__member ax-part-scope__member">{marker}</span>
         : <span id={rangeMarkerId} data-part="range-member" className="ax-range__member">{marker}</span>)}
     </li>
-  );
+    {reasons.open && <ReasonTooltip anchor={openAction} active reason={copy[reasons.open]}
+      descriptionId={menuReasonGroup + "-open"} group={menuReasonGroup} />}
+    {reasons.pullBack && <ReasonTooltip anchor={pullBackAction} active reason={copy[reasons.pullBack]}
+      descriptionId={menuReasonGroup + "-pullBack"} group={menuReasonGroup} />}
+    {reasons.end && <ReasonTooltip anchor={endAction} active reason={copy[reasons.end]}
+      descriptionId={menuReasonGroup + "-end"} group={menuReasonGroup} />}
+  </>;
 }
