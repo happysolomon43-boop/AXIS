@@ -43,6 +43,9 @@ jobs:
       - name: Install server
         working-directory: server
         run: npm ci --no-audit --no-fund
+      - name: D50 strict length framing, authorized handles and bounded reply states
+        working-directory: server
+        run: npm test -- prompt-data.test.ts
       - name: D49 immutable scene extraction schema and guarded rollback
         working-directory: server
         run: npm test -- scene-extractions.schema.test.ts
