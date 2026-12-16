@@ -1,7 +1,8 @@
 import "prosemirror-view/style/prosemirror.css";
 import "../styles/page.css";
 import "./editor.css";
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, type CSSProperties } from "react";
+import type { AppliedTheme } from "../settings/deviceAppearance";
 import { DOMSerializer, type Node } from "prosemirror-model";
 import { EditorState, Plugin, type Transaction } from "prosemirror-state";
 import { EditorView } from "prosemirror-view";
@@ -18,6 +19,8 @@ import { paragraphIds, sameLineage } from "./paragraphLineage";
 
 type Props = {
   blocks: EditorBlock[];
+  appearanceTheme?: AppliedTheme;
+  appearanceSize?: number;
   draftIdentity?: DraftIdentityOptions;
   restoredDocument?: EditorDocument | null;
   restoredLineage?:readonly ParagraphLineageRecord[];
@@ -31,7 +34,7 @@ type Props = {
   onDispose?: (view: EditorView) => void;
 };
 
-export function Editor({ blocks, editable, onDocChange, onReady, onDispose, draftIdentity, restoredDocument, preparedIdentity, preparedDocument, onIdentityFailure, restoredLineage, onLineageReader }: Props) {
+export function Editor({ blocks, editable, onDocChange, onReady, onDispose, draftIdentity, restoredDocument, preparedIdentity, preparedDocument, onIdentityFailure, restoredLineage, onLineageReader, appearanceTheme = "light", appearanceSize }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const initial = useRef(blocks);
@@ -197,7 +200,8 @@ export function Editor({ blocks, editable, onDocChange, onReady, onDispose, draf
   }, [editable]);
 
   return (
-    <div className="ax-leaf" data-part="leaf" data-profile="literary" data-theme="light">
+    <div className="ax-leaf" data-part="leaf" data-profile="literary" data-theme={appearanceTheme}
+      style={appearanceSize === undefined ? undefined : { "--ax-page-size": appearanceSize + "px" } as CSSProperties}>
       <span className="ax-leaf-edge ax-leaf-edge--start" data-part="leaf-edge" aria-hidden="true" />
       <div data-part="editor-host" className="ax-column" ref={host} />
       <span className="ax-leaf-edge ax-leaf-edge--end" data-part="leaf-edge" aria-hidden="true" />

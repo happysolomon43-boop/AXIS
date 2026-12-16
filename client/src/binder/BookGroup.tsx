@@ -18,7 +18,7 @@ type ChapterList = { state: "loading" | "failed" } | { state: "ready"; items: Re
 type GroupState = { list: ChapterList; expanded: boolean; adding: boolean; addFailed: boolean; selectedId: string | null };
 type Props = {
   book: BookRow; seriesId: string; ownerId: string; visible: boolean; initiallyExpanded: boolean; refreshers: Set<() => void>;
-  openChapterId?: string | null; locked?: boolean; isLocked?: () => boolean; onOpenChapter?: (chapterId: string) => void;
+  openChapterId?: string | null; locked?: boolean; isLocked?: () => boolean; onOpenChapter?: (chapterId: string, title?: string) => void; includeOpenChapterTitle?: boolean;
   onChapterPullBackLanded?: (chapterId: string) => void; onChapterRevisionEnded?: (chapterId:string)=>void; refreshToken?: number;
 };
 export type ToolbarHoldOutcome = "not_dispatched" | "definite_refusal" | "possible_commit";
@@ -159,7 +159,7 @@ export function usePullBackController() {
 }
 export const PullBackContext = createContext<ReturnType<typeof usePullBackController> | null>(null);
 
-export function BookGroup({ book, seriesId, ownerId, visible, initiallyExpanded, refreshers, openChapterId = null, locked = false, isLocked, onOpenChapter, onChapterPullBackLanded = () => {}, onChapterRevisionEnded = () => {}, refreshToken = 0 }: Props) {
+export function BookGroup({ book, seriesId, ownerId, visible, initiallyExpanded, refreshers, openChapterId = null, locked = false, isLocked, onOpenChapter, includeOpenChapterTitle = false, onChapterPullBackLanded = () => {}, onChapterRevisionEnded = () => {}, refreshToken = 0 }: Props) {
   const pullBack = useContext(PullBackContext);
   if (!pullBack) throw new Error("BookGroup requires its Binder controller");
   const controller = useRef(pullBack); controller.current = pullBack;
@@ -325,7 +325,10 @@ export function BookGroup({ book, seriesId, ownerId, visible, initiallyExpanded,
     const a=actions.current;
     if (liveLocked() || controller.current.reserved() || a.openChapterId === chapterId || !a.onOpenChapter) return;
     controller.current.epoch.current++;
-    a.onOpenChapter(chapterId);
+    if (!includeOpenChapterTitle) { a.onOpenChapter(chapterId); return; }
+    const list = current.current.list;
+    const title = list.state === "ready" ? list.items.find(item => item.id === chapterId)?.title : null;
+    a.onOpenChapter(chapterId, title?.trim() || undefined);
   }
 
   function applyLanding(a: Attempt) {
