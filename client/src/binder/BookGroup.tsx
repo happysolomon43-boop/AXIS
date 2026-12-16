@@ -189,6 +189,9 @@ export function BookGroup({ book, seriesId, ownerId, visible, initiallyExpanded,
   const lastRangeFocus = useRef<HTMLElement|null>(null);
   const activeRange = range?.state?.bookId === book.id ? range.state : null;
 
+  const partScopeId=useId(), partHeadingId=useId();
+  const partClear=useRef<HTMLButtonElement>(null);
+  const confirmPartFocused=useRef(false);
   const bookScopeId = useId(), bookHeadingId = useId();
   const bookOpener = useRef<HTMLButtonElement>(null);
   const bookSection = useRef<HTMLElement>(null);
@@ -662,6 +665,33 @@ export function BookGroup({ book, seriesId, ownerId, visible, initiallyExpanded,
     isBusy:()=>liveLocked()||current.current.adding||controller.current.pending.current!==null,
     getRange:()=>rangeRef.current?.getConfirmed()??null,
     scopeActive:!!(visibleRange||visibleBook), root:group, bookToggle:toggleButton});
+  const visiblePart=visible && expanded && range?.scopeVisible && range.partState?.bookId === book.id
+    ? range.partState : null;
+  const partStatus=visiblePart === null ? null : visiblePart.phase === "editing"
+    ? copy["binder.partScope.candidateCount"](visiblePart.expectedIds.length)
+    : visiblePart.phase === "confirmed"
+      ? copy["binder.partScope.selectedCount"](visiblePart.confirmed!.chapter_ids.length)
+      : copy[`binder.partScope.${visiblePart.phase}`];
+  const catalogue=parts.catalogue;
+  const partMemberIds=new Set(visiblePart?.phase === "changed" ? [] : visiblePart?.expectedIds);
+  useLayoutEffect(()=>{
+    if (!visible || !expanded || list.state !== "ready" || !catalogue) return;
+    rangeRef.current?.admitPartCatalogue(book.id,list.items.map(item=>item.id),catalogue);
+  },[visible,expanded,book.id,list,catalogue]);
+  useLayoutEffect(()=>{
+    if (visiblePart?.phase === "changed" && confirmPartFocused.current) {
+      confirmPartFocused.current=false;
+      if (document.activeElement === document.body) partClear.current?.focus();
+    } else if (!visiblePart) confirmPartFocused.current=false;
+  },[visiblePart?.phase]);
+  function clearPart(partId:string) {
+    const header=Array.from(chapterList.current?.querySelectorAll<HTMLElement>('[data-part="part"]')??[])
+      .find(el=>el.dataset.partId===partId);
+    const opener=header?.querySelector<HTMLButtonElement>('[data-part="select-part"]');
+    rangeRef.current?.clear(book.id);
+    (opener?.isConnected ? opener : toggleButton.current)?.focus();
+  }
+
   const memberPart = new Map<string,PartRow>();
   const partMembers = new Map<string,RevisionChapterListItem[]>();
   const firstParts = new Map<string,PartRow>();
@@ -707,6 +737,12 @@ export function BookGroup({ book, seriesId, ownerId, visible, initiallyExpanded,
       <div className="ax-part__counts"><span>{copy["binder.parts.chapters"](members.length)}</span>
         <span>{copy["binder.parts.words"](members.reduce((sum,item)=>sum+BigInt(item.word_count),0n))}</span></div>
       <div className="ax-part__actions">
+        <button type="button" className={action} data-part="select-part" aria-label={copy["binder.partScope.openName"](p.name)}
+          aria-expanded={visiblePart?.partId === p.id} aria-controls={visiblePart?.partId === p.id ? partScopeId : undefined}
+          onClick={()=>{
+            const ids=currentBookIds();
+            if (ids && catalogue) rangeRef.current?.openPart(book.id,p.id,ids,catalogue);
+          }}>{copy["binder.partScope.open"]}</button>
         <button type="button" className={action} data-part="part-rename" aria-label={"Rename "+p.name}
           aria-disabled={!!renameReason||undefined} aria-describedby={renameReason===copy["binder.parts.discardFirst"]?discardReasonId:undefined}
           onClick={e=>parts.openRename(p.id,e.currentTarget)}>{copy["binder.parts.rename"]}</button>
@@ -828,14 +864,35 @@ export function BookGroup({ book, seriesId, ownerId, visible, initiallyExpanded,
               onClick={()=>clearBook()}>{copy["binder.bookScope.clear"]}</button>
           </div>
         </section>}
+        {visiblePart && <section id={partScopeId} data-part="part-scope"
+          className="ax-range ax-part-scope" data-state={visiblePart.phase} aria-labelledby={partHeadingId}>
+          <h3 className="ax-range__heading" id={partHeadingId}>{copy["binder.partScope.label"]}<bdi dir="auto">{visiblePart.name}</bdi></h3>
+          <p className="ax-range__status" data-part="part-scope-status"
+            role={visiblePart.phase === "changed" || visiblePart.phase === "failed" ? "alert" : "status"}>{partStatus}</p>
+          <div className="ax-range__actions">
+            {visiblePart.phase !== "changed" && <button type="button" data-part="part-scope-confirm"
+              className="ax-button ax-button--secondary ax-range__action"
+              onFocus={()=>{confirmPartFocused.current=true;}}
+              onBlur={()=>{confirmPartFocused.current=false;}}
+              aria-disabled={visiblePart.phase === "checking" || visiblePart.phase === "confirmed" || undefined}
+              onClick={()=>{
+                const ids=currentBookIds();
+                if (ids && catalogue) void rangeRef.current?.confirmPart(book.id,ids,catalogue);
+              }}>{copy[visiblePart.phase === "failed" ? "binder.partScope.retry" : "binder.partScope.confirm"]}</button>}
+            <button ref={partClear} type="button" data-part="part-scope-clear"
+              className="ax-button ax-button--quiet ax-range__action"
+              onClick={()=>clearPart(visiblePart.partId)}>{copy["binder.partScope.clear"]}</button>
+          </div>
+        </section>}
         {visible&&expanded&&list.state==="ready"&&parts.state.phase!=="idle"&&<PartControls parts={parts} collapseReasonId={collapseReasonId} discardReasonId={discardReasonId} onRefreshChapters={()=>{if(parts.canRefreshChapters()){toggleButton.current?.focus();void read(true);}}}/>}
         {list.state==="ready"&&state!=="empty"&&<ol ref={chapterList} className="ax-binder-chapter-list" data-part="chapter-list">
           {list.items.flatMap((item,index)=>{
             const p=firstParts.get(item.id);
             const chapter=<ChapterRow key={item.id} item={item} position={index+1} current={item.id===openChapterId}
             rowId={partRowId+"-"+item.id} partMember={memberPart.has(item.id)} partHidden={hidden(item.id)}
-            scopeKind={visibleBook ? "book" : "range"}
-            rangeMember={bookMemberIds.has(item.id) ? visibleBook?.phase === "confirmed" ? "confirmed" : "proposed"
+            scopeKind={visiblePart ? "part" : visibleBook ? "book" : "range"}
+            rangeMember={partMemberIds.has(item.id) && !hidden(item.id) ? visiblePart?.phase === "confirmed" ? "confirmed" : "proposed"
+              : bookMemberIds.has(item.id) ? visibleBook?.phase === "confirmed" ? "confirmed" : "proposed"
               : rangeMemberIds.has(item.id) ? visibleRange?.phase === "confirmed" ? "confirmed" : "proposed" : undefined}
             selected={selectedId===item.id} menuOpen={pullBack.menuTarget?.bookId===book.id&&pullBack.menuTarget.chapterId===item.id}
             menuInstance={pullBack.overlay.current?.payload.bookId===book.id&&pullBack.overlay.current.payload.chapterId===item.id?pullBack.overlay.current.instance:undefined}

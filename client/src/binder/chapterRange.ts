@@ -1,7 +1,7 @@
 import { createContext, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { getChapterRange, getBookScope } from "../api/endpoints";
+import { getChapterRange, getBookScope, getPartCatalogue } from "../api/endpoints";
 import { ApiError } from "../api/http";
-import { validBookScope } from "../api/validation";
+import { validBookScope, validPartCatalogue } from "../api/validation";
 import type { ChapterRange, BookScope } from "../api/types";
 
 export type RangeState = null | {
@@ -15,7 +15,13 @@ export type BookState = null | {
   phase: "editing" | "checking" | "confirmed" | "failed" | "changed";
   confirmed: BookScope | null;
 };
-type Slot = null | {kind:"range"; value:NonNullable<RangeState>} | {kind:"book"; value:NonNullable<BookState>};
+import { resolvePartScope } from "./partScope";
+export type PartState = null | {
+  bookId: string; partId: string; name: string; expectedIds: string[];
+  phase: "editing" | "checking" | "confirmed" | "failed" | "changed";
+  confirmed: ChapterRange | null;
+};
+type Slot = null | {kind:"range"; value:NonNullable<RangeState>} | {kind:"book"; value:NonNullable<BookState>} | {kind:"part"; value:NonNullable<PartState>};
 
 const canonical = (id: unknown, regex: RegExp): id is string =>
   typeof id === "string" && id.length === 15 && regex.test(id);
@@ -70,6 +76,12 @@ export function useChapterRange(seriesId: string, ownerId: string, visible: bool
     const publishBook = (next: NonNullable<BookState>) => publishSlot({kind:"book", value:next});
     const currentRange = () => current.current?.kind === "range" ? current.current.value : null;
     const currentBook = () => current.current?.kind === "book" ? current.current.value : null;
+    const currentPart = () => current.current?.kind === "part" ? current.current.value : null;
+    const publishPart = (next: NonNullable<PartState>) => publishSlot({kind:"part",value:next});
+    const changedPart = (old: NonNullable<PartState>) => {
+      epoch.current++;
+      publishPart({...old,phase:"changed",confirmed:null});
+    };
     const changedBook = (old: NonNullable<BookState>) => {
       epoch.current++;
       publishBook({...old, phase:"changed", confirmed:null});
@@ -151,8 +163,57 @@ export function useChapterRange(seriesId: string, ownerId: string, visible: bool
           else publishBook({...checking, phase:"failed", confirmed:null});
         }
       },
+      openPart(bookId: string, partId: string, ids: readonly string[], catalogue: unknown) {
+        if (!live()) return;
+        const old=currentPart();
+        if (old?.bookId === bookId && old.partId === partId && old.phase !== "changed") return;
+        const next=resolvePartScope(bookId,ids,catalogue,partId);
+        if (!next) return;
+        epoch.current++;
+        publishPart({bookId,partId,name:next.name,expectedIds:next.range.chapter_ids,phase:"editing",confirmed:null});
+      },
+      async confirmPart(bookId: string, ids: readonly string[], catalogue: unknown) {
+        const old=currentPart();
+        if (!live() || old?.bookId !== bookId || (old.phase !== "editing" && old.phase !== "failed")) return;
+        const candidate=resolvePartScope(bookId,ids,catalogue,old.partId);
+        if (!candidate || !equal(candidate.range.chapter_ids,old.expectedIds)) {changedPart(old);return;}
+        const attempt=++epoch.current;
+        const checking: NonNullable<PartState>={...old,phase:"checking",confirmed:null};
+        publishPart(checking);
+        const admitted=()=>live() && epoch.current === attempt &&
+          currentPart()?.bookId === bookId && currentPart()?.partId === old.partId && currentPart()?.phase === "checking";
+        try {
+          const fresh=await getPartCatalogue(bookId);
+          if (!admitted()) return;
+          if (!validPartCatalogue(fresh,bookId)) throw new ApiError(200,"unreadable");
+          const next=resolvePartScope(bookId,fresh.chapter_ids,fresh,old.partId);
+          if (!next || !equal(next.range.chapter_ids,old.expectedIds)) {changedPart(currentPart()!);return;}
+          publishPart({...checking,name:next.name,phase:"confirmed",confirmed:clone(next.range)});
+        } catch(error) {
+          if (!admitted()) return;
+          const active=currentPart()!;
+          if(error instanceof ApiError && error.status === 404 && error.code === "not_found" &&
+             error.details === null && error.message === "Book not found") changedPart(active);
+          else publishPart({...active,phase:"failed",confirmed:null});
+        }
+      },
+      admitPartCatalogue(bookId:string, ids:readonly string[], catalogue:unknown) {
+        const old=currentPart();
+        if (!live() || old?.bookId !== bookId || old.phase === "changed") return;
+        if (!validPartCatalogue(catalogue,bookId) || !equal(catalogue.chapter_ids,ids)) return;
+        const part=resolvePartScope(bookId,ids,catalogue,old.partId);
+        if (!part || !equal(part.range.chapter_ids,old.expectedIds)) changedPart(old);
+        else if (part.name !== old.name) publishPart({...old,name:part.name});
+      },
       admitList(bookId: string, orderedIds: readonly string[]) {
         if (!live()) return;
+        const part=currentPart();
+        if (part?.bookId === bookId && part.phase !== "changed") {
+          const first=orderedIds.indexOf(part.expectedIds[0]!);
+          if (!validCatalogue(orderedIds) || first < 0 ||
+              !equal(orderedIds.slice(first,first+part.expectedIds.length),part.expectedIds)) changedPart(part);
+          return;
+        }
         const book = currentBook();
         if (book?.bookId === bookId && book.phase !== "changed") {
           if (!validCatalogue(orderedIds) || !equal(orderedIds,book.expectedIds)) changedBook(book);
@@ -178,7 +239,7 @@ export function useChapterRange(seriesId: string, ownerId: string, visible: bool
         if (!live()) return null;
         const active = current.current;
         if (!active || active.value.phase !== "confirmed") return null;
-        if (active.kind === "range") return active.value.confirmed ? clone(active.value.confirmed) : null;
+        if (active.kind === "range" || active.kind === "part") return active.value.confirmed ? clone(active.value.confirmed) : null;
         return active.value.confirmed ? cloneBook(active.value.confirmed) : null;
       },
     };
@@ -187,6 +248,7 @@ export function useChapterRange(seriesId: string, ownerId: string, visible: bool
   return {
     state: scopeVisible && slot?.kind === "range" ? slot.value : null,
     bookState: scopeVisible && slot?.kind === "book" ? slot.value : null,
+    partState: scopeVisible && slot?.kind === "part" ? slot.value : null,
     scopeVisible: visible,
     ...methods,
   };
