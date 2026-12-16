@@ -92,7 +92,8 @@
   outline-offset: 2px;
   box-shadow: 0 0 0 2px var(--ax-focus-gap);
 }
-.ax-binder-chapter[data-range-member] > .ax-range__member {
+.ax-binder-chapter[data-range-member] > .ax-range__member,
+.ax-binder-chapter > .ax-part-scope__member[data-part-member] {
   grid-column: 1 / -1;
   min-inline-size: 0;
   padding-block: var(--ax-space-2);
@@ -143,3 +144,5 @@
     outline-offset: 2px;
   }
 }
+
+.ax-part-scope .ax-range__heading bdi { overflow-wrap: anywhere; white-space: normal; }

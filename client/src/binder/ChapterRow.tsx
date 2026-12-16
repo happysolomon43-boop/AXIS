@@ -17,7 +17,7 @@ export function ChapterRow({ item, position, current = false, locked = false, on
   selected = false, menuOpen = false, menuInstance, attachExitElement, released = false, onSelect, onMenu, onDismiss, onMove, rangeMember, scopeKind = "range", rowId, partMember=false, partHidden=false }: {
   rowId?: string; partMember?: boolean; partHidden?: boolean;
   rangeMember?: "proposed" | "confirmed";
-  scopeKind?: "range" | "book";
+  scopeKind?: "range" | "book" | "part";
   item: ChapterListItem; position: number; current?: boolean; locked?: boolean; onOpen?: () => void;
   onPullBack?: (fromMenu: boolean) => void; onEndRevision?:()=>void; operationPending?:boolean; pendingPullBack?: string | null; selected?: boolean; menuOpen?: boolean; menuInstance?:number; attachExitElement?:(element:HTMLElement|null)=>void; released?: boolean;
   onSelect?: () => void; onMenu?: () => void; onDismiss?: () => void; onMove?: (direction: number) => void;
@@ -100,9 +100,18 @@ export function ChapterRow({ item, position, current = false, locked = false, on
       items[target]?.focus();
     }
   }
+  const marker = rangeMember ? <>
+    <svg aria-hidden="true" focusable="false" viewBox="0 0 16 1">
+      <path d="M0 .5H16" stroke="currentColor" strokeWidth={1} fill="none" strokeLinecap="butt" strokeDasharray={rangeMember === "proposed" ? "4 3" : undefined}/>
+    </svg>
+    {copy[scopeKind === "book"
+      ? rangeMember === "proposed" ? "binder.bookScope.proposedMember" : "binder.bookScope.confirmedMember"
+      : scopeKind === "part" ? rangeMember === "proposed" ? "binder.partScope.proposedMember" : "binder.partScope.confirmedMember"
+      : rangeMember === "proposed" ? "binder.range.proposedMember" : "binder.range.confirmedMember"]}
+  </> : null;
   return (
     <li ref={row} id={rowId} hidden={partHidden} data-part-member={partMember?"true":undefined} className="ax-binder-chapter ax-binder__selectable" data-part="chapter" data-chapter-id={item.id}
-      data-selected={selected ? "true" : "false"} data-range-member={rangeMember} aria-label={name}
+      data-selected={selected ? "true" : "false"} data-range-member={scopeKind === "part" ? undefined : rangeMember} aria-label={name}
       onContextMenu={event => { if((event.target as Element).closest('[data-part="chapter-menu"]'))return; event.preventDefault(); openMenu(); }}
       onClick={event => { if (event.button === 0 && !(event.target as Element).closest('button,[data-part="chapter-menu"]')) navigate(); }}>
       {selected && <span className="ax-binder__selected-rule" data-part="selected-rule" aria-hidden="true" />}
@@ -148,14 +157,9 @@ export function ChapterRow({ item, position, current = false, locked = false, on
         }}>
         {current && <span data-part="current-mark" aria-hidden="true" />}
       </button>
-      {rangeMember && <span id={rangeMarkerId} data-part="range-member" className="ax-range__member">
-        <svg aria-hidden="true" focusable="false" viewBox="0 0 16 1">
-          <path d="M0 .5H16" stroke="currentColor" strokeWidth={1} fill="none" strokeLinecap="butt" strokeDasharray={rangeMember === "proposed" ? "4 3" : undefined}/>
-        </svg>
-        {copy[scopeKind === "book"
-          ? rangeMember === "proposed" ? "binder.bookScope.proposedMember" : "binder.bookScope.confirmedMember"
-          : rangeMember === "proposed" ? "binder.range.proposedMember" : "binder.range.confirmedMember"]}
-      </span>}
+      {rangeMember && (scopeKind === "part"
+        ? <span id={rangeMarkerId} data-part-member={rangeMember} data-part="part-member" className="ax-range__member ax-part-scope__member">{marker}</span>
+        : <span id={rangeMarkerId} data-part="range-member" className="ax-range__member">{marker}</span>)}
     </li>
   );
 }
