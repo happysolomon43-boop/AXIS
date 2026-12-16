@@ -20,7 +20,7 @@ type GroupState = { list: ChapterList; expanded: boolean; adding: boolean; addFa
 type Props = {
   book: BookRow; seriesId: string; ownerId: string; visible: boolean; initiallyExpanded: boolean; refreshers: Set<() => void>;
   openChapterId?: string | null; locked?: boolean; isLocked?: () => boolean; onOpenChapter?: (chapterId: string, title?: string) => void; includeOpenChapterTitle?: boolean;
-  onChapterPullBackLanded?: (chapterId: string) => void; onChapterRevisionEnded?: (chapterId:string)=>void; refreshToken?: number;
+  onChapterPullBackLanded?: (chapterId: string) => void; onConfirmedPullBack?: (seriesId:string,attempt:object)=>void; onChapterRevisionEnded?: (chapterId:string)=>void; refreshToken?: number;
 };
 export type ToolbarHoldOutcome = "not_dispatched" | "definite_refusal" | "possible_commit";
 export type ToolbarPullBackRequest = { bookId: string; chapterId: string; activeId: string };
@@ -160,7 +160,7 @@ export function usePullBackController() {
 }
 export const PullBackContext = createContext<ReturnType<typeof usePullBackController> | null>(null);
 
-export function BookGroup({ book, seriesId, ownerId, visible, initiallyExpanded, refreshers, openChapterId = null, locked = false, isLocked, onOpenChapter, includeOpenChapterTitle = false, onChapterPullBackLanded = () => {}, onChapterRevisionEnded = () => {}, refreshToken = 0 }: Props) {
+export function BookGroup({ book, seriesId, ownerId, visible, initiallyExpanded, refreshers, openChapterId = null, locked = false, isLocked, onOpenChapter, includeOpenChapterTitle = false, onChapterPullBackLanded = () => {}, onConfirmedPullBack, onChapterRevisionEnded = () => {}, refreshToken = 0 }: Props) {
   const pullBack = useContext(PullBackContext);
   if (!pullBack) throw new Error("BookGroup requires its Binder controller");
   const controller = useRef(pullBack); controller.current = pullBack;
@@ -337,6 +337,7 @@ export function BookGroup({ book, seriesId, ownerId, visible, initiallyExpanded,
     if (!mounted.current || !ctl.mounted.current || ctl.pending.current !== a) return;
     if(a.kind==="end"){ actions.current.onChapterRevisionEnded(a.chapterId); return; }
     actions.current.onChapterPullBackLanded(a.chapterId);
+    onConfirmedPullBack?.(seriesId,a);
     const live=actions.current;
     if (a.origin !== "toolbar" && current.current.expanded && !liveLocked() && live.openChapterId !== a.chapterId &&
         live.openChapterId === a.initialOpen && ctl.epoch.current === a.epoch && live.onOpenChapter) { a.navigated=true; navigate(a.chapterId); }
