@@ -1,7 +1,11 @@
 import "./shell.css";
 import "../styles/compare.css";
 import type { EditorView } from "prosemirror-view";
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import type { EditorState } from "prosemirror-state";
+import { CommandsPalette } from "../settings/CommandsPalette";
+import { SettingsPage } from "../settings/SettingsPage";
+import { useDeviceAppearance } from "../settings/useDeviceAppearance";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import type { SeriesTree } from "../api/types";
 import { Binder } from "../binder/Binder";
 import type { ToolbarPullBackPort } from "../binder/BookGroup";
@@ -15,6 +19,18 @@ import { History, type OnRestored, type RestoreAttempt } from "../history/Histor
 import { Drawer } from "./Drawer";
 
 type LiveEditor = { chapterId: string; view: EditorView; composing: boolean; detach: () => void };
+type SettingsAnchor = {
+  chapterId: string;
+  title: string;
+  label: string;
+  view: EditorView;
+  doc: EditorState["doc"];
+  selection: EditorState["selection"];
+  scrollTop: number;
+  origin: HTMLElement | null;
+};
+type SettingsSession = { mode: "commands" | "settings"; anchor: SettingsAnchor };
+
 type CompareSession = {
   launch: number;
   chapterId: string;
@@ -53,6 +69,13 @@ export function Shell({ tree }: { tree: SeriesTree }) {
 
 function MountedShell({ tree }: { tree: SeriesTree }) {
   const [shown, setShown] = useState(true);
+  const appearancePreference = useDeviceAppearance();
+  const commandsButton = useRef<HTMLButtonElement>(null);
+  const shellHost = useRef<HTMLDivElement>(null);
+  const chapterTitle = useRef("");
+  const [settingsSession, setSettingsSession] = useState<SettingsSession | null>(null);
+  const settingsSessionRef = useRef<SettingsSession | null>(null);
+  const settingsReturn = useRef<SettingsSession | null>(null);
   const [openChapterId, setOpenChapterId] = useState<string | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const historyDoor = useRef<HTMLButtonElement>(null);
@@ -128,7 +151,7 @@ function MountedShell({ tree }: { tree: SeriesTree }) {
     const live = editorRef.current;
     if (!mounted.current || openChapterIdRef.current !== chapterId || live?.chapterId !== chapterId
       || live.view.isDestroyed || !live.view.dom.isConnected || !textRegion.current?.contains(live.view.dom)
-      || sessionRef.current || lockedRef.current || live.composing || live.view.composing
+      || sessionRef.current || settingsSessionRef.current || lockedRef.current || live.composing || live.view.composing
       || (headEnabled && pendingRestores.current.has(chapterId))) return false;
 
     const next = { launch: ++launch.current, chapterId, versions, a, b, headEnabled,
@@ -174,11 +197,103 @@ function MountedShell({ tree }: { tree: SeriesTree }) {
     }
   }, [session]);
 
-  const pageOwnsText = useCallback(() => sessionRef.current !== null, []);
+  const pageOwnsText = useCallback(() => sessionRef.current !== null || settingsSessionRef.current !== null, []);
+
+  function admittedSettingsEditor() {
+    const live = editorRef.current;
+    if (!mounted.current || !live || live.chapterId !== openChapterIdRef.current || live.view.isDestroyed ||
+        !live.view.dom.isConnected || !textRegion.current?.contains(live.view.dom) || sessionRef.current ||
+        historyOpen || lockedRef.current || live.composing || live.view.composing ||
+        pendingRestores.current.has(live.chapterId) || binderPort.current?.isBusy()) return null;
+    return live;
+  }
+
+  function setAppearanceSession(next: SettingsSession | null) {
+    settingsSessionRef.current = next;
+    setSettingsSession(next);
+  }
+
+  function openCommands(origin: HTMLElement | null) {
+    if (settingsSessionRef.current) return false;
+    const target = admittedSettingsEditor();
+    const room = textRegion.current;
+    if (!target || !room) return false;
+    const title = chapterTitle.current;
+    const anchor: SettingsAnchor = {
+      chapterId: target.chapterId, title, view: target.view,
+      label: title ? "Back to " + title + ", paragraph " + currentBlock(target.view) : "Back to text",
+      doc: target.view.state.doc, selection: target.view.state.selection,
+      scrollTop: room.scrollTop, origin,
+    };
+    setAppearanceSession({ mode: "commands", anchor });
+    return true;
+  }
+
+  function chooseSettings() {
+    const pending = settingsSessionRef.current;
+    const live = admittedSettingsEditor();
+    if (pending?.mode !== "commands" || live?.view !== pending.anchor.view) return false;
+    appearancePreference.clearSuccess();
+    // At narrow widths the existing Binder is a floating overlay; expose the Page
+    // underneath it while leaving the Binder door available to reopen or navigate.
+    if (window.innerWidth < 1024 && current.current) {
+      current.current = false;
+      setShown(false);
+    }
+    setAppearanceSession({ mode: "settings", anchor: pending.anchor });
+    return true;
+  }
+
+  function dismissSettings() {
+    const active = settingsSessionRef.current;
+    if (!active) return;
+    settingsReturn.current = active;
+    setAppearanceSession(null);
+  }
+
+  useLayoutEffect(() => {
+    if (settingsSession?.mode === "settings") {
+      if (textRegion.current) textRegion.current.scrollTop = 0;
+      return;
+    }
+    if (settingsSession) return;
+    const back = settingsReturn.current;
+    settingsReturn.current = null;
+    if (!back || openChapterIdRef.current !== back.anchor.chapterId) return;
+    const anchor = back.anchor;
+    if (back.mode === "commands" && anchor.origin?.isConnected && !anchor.view.dom.contains(anchor.origin)) {
+      anchor.origin.focus({ preventScroll: true });
+      return;
+    }
+    const live = editorRef.current;
+    if (live?.view === anchor.view && !live.view.isDestroyed && live.view.dom.isConnected) {
+      if (live.view.state.doc === anchor.doc && !live.view.state.selection.eq(anchor.selection)) {
+        live.view.dispatch(live.view.state.tr.setSelection(anchor.selection));
+      }
+      live.view.focus();
+      if (textRegion.current) textRegion.current.scrollTop = anchor.scrollTop;
+    } else {
+      (commandsButton.current ?? door.current)?.focus({ preventScroll: true });
+    }
+  }, [settingsSession]);
+
+  useEffect(() => {
+    function commandKey(event: KeyboardEvent) {
+      if (event.key.toLowerCase() !== "k" || event.defaultPrevented || event.repeat || event.shiftKey ||
+          event.altKey || event.ctrlKey === event.metaKey || event.isComposing || event.keyCode === 229) return;
+      const origin = event.target instanceof HTMLElement ? event.target : null;
+      if (!origin || !shellHost.current?.contains(origin)) return;
+      if (origin.closest("input,select,textarea,button,[contenteditable]:not([contenteditable=false])") &&
+          !editorRef.current?.view.dom.contains(origin)) return;
+      if (openCommands(origin)) event.preventDefault();
+    }
+    window.addEventListener("keydown", commandKey);
+    return () => window.removeEventListener("keydown", commandKey);
+  });
   const bookAvailable = (bookId:string) => tree.books.some(book => book.id === bookId && ["planned","drafting","complete"].includes(book.status));
   const toolbarAdmission:ToolbarPullBackPort["availability"]=request=>{
     const live=editorRef.current,port=binderPort.current;
-    if(!mounted.current||!port||sessionRef.current||openChapterIdRef.current!==request.chapterId||
+    if(!mounted.current||!port||sessionRef.current||settingsSessionRef.current||openChapterIdRef.current!==request.chapterId||
         live?.chapterId!==request.chapterId||live.view.isDestroyed||!live.view.dom.isConnected||!bookAvailable(request.bookId))return "unavailable";
     if(lockedRef.current||live.composing||live.view.composing||pendingRestores.current.has(request.chapterId))return "busy";
     return port.availability(request);
@@ -190,7 +305,7 @@ function MountedShell({ tree }: { tree: SeriesTree }) {
     const priorOrigin = toolbarOrigin.current;
     toolbarOrigin.current=request.chapterId;
     const accepted = port.dispatch(request, () => {
-      if (!mounted.current || binderPort.current !== port || sessionRef.current || lockedRef.current ||
+      if (!mounted.current || binderPort.current !== port || sessionRef.current || settingsSessionRef.current || lockedRef.current ||
           editorRef.current !== live || openChapterIdRef.current !== request.chapterId ||
           pendingRestores.current.has(request.chapterId) || !bookAvailable(request.bookId)) return false;
       return acquireHold();
@@ -199,18 +314,22 @@ function MountedShell({ tree }: { tree: SeriesTree }) {
     return accepted;
   };
   const compareEditorAvailable = editor !== null && editor.chapterId === openChapterId
-    && !editor.view.isDestroyed && editor.view.dom.isConnected && !locked && !editor.composing && !session;
+    && !editor.view.isDestroyed && editor.view.dom.isConnected && !locked && !editor.composing && !session && !settingsSession;
 
   const onLockChange = useCallback((value: boolean) => {
     lockedRef.current = value;
     setLocked(value);
   }, []);
-  const onOpenChapter = useCallback((id: string) => {
+  const onOpenChapter = useCallback((id: string, title?: string) => {
     if (lockedRef.current || openChapterIdRef.current === id) return;
     documentChanges.current++;
     sessionRef.current = null;
     returning.current = null;
     setSession(null);
+    settingsSessionRef.current = null;
+    settingsReturn.current = null;
+    setSettingsSession(null);
+    chapterTitle.current = title ?? "";
     openChapterIdRef.current = id;
     setOpenChapterId(id);
     onLockChange(false);
@@ -273,7 +392,7 @@ function MountedShell({ tree }: { tree: SeriesTree }) {
   }, [pageOwnsText, toggleBinder]);
 
   return (
-    <div className="ax-shell" data-surface="shell">
+    <div ref={shellHost} className="ax-shell" data-surface="shell">
       <header className="ax-strip" data-region="top-strip">
         <span className="ax-wordmark" data-part="wordmark">
           <AxisMark />
@@ -293,8 +412,14 @@ function MountedShell({ tree }: { tree: SeriesTree }) {
           <BinderGlyph />
           {shown && <span className="ax-door-underline" data-part="door-underline" aria-hidden="true" />}
         </button>
+        {((admittedSettingsEditor() && !settingsSession) || settingsSession?.mode === "commands") &&
+          <button ref={commandsButton} type="button" className="ax-button ax-button--quiet ax-commands-launch"
+            aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K" onClick={event => openCommands(event.currentTarget)}>
+            Commands
+          </button>}
         {openChapterId !== null && <button ref={historyDoor} type="button" className="ax-history-door" data-part="history-door"
-          aria-expanded={historyOpen} onClick={() => {
+          aria-expanded={historyOpen} aria-disabled={settingsSession ? true : undefined} onClick={() => {
+            if (settingsSessionRef.current) return;
             if (historyOpen) closeHistory();
             else {
               closeCompare(false);
@@ -307,11 +432,11 @@ function MountedShell({ tree }: { tree: SeriesTree }) {
       </header>
       <aside className="ax-binder-region" data-region="binder" aria-label={copy["shell.binderRegion"]}
         id={binderId} ref={binder} hidden={!shown}>
-        <Binder portRef={binderPort} tree={tree} openChapterId={openChapterId} locked={locked} isLocked={() => lockedRef.current} visible={shown} onOpenChapter={onOpenChapter} onChapterPullBackLanded={onChapterPullBackLanded} onChapterRevisionEnded={onChapterRevisionEnded} refreshToken={refreshToken} />
+        <Binder portRef={binderPort} tree={tree} openChapterId={openChapterId} locked={locked} isLocked={() => lockedRef.current} visible={shown} onOpenChapter={onOpenChapter} includeOpenChapterTitle onChapterPullBackLanded={onChapterPullBackLanded} onChapterRevisionEnded={onChapterRevisionEnded} refreshToken={refreshToken} />
       </aside>
       <main ref={textRegion} className="ax-text-region" data-region="text" aria-label={copy["shell.textRegion"]}>
-        {openChapterId !== null && <div data-part="draft-host" hidden={session !== null}>
-          <Draft key={openChapterId} chapterId={openChapterId}
+        {openChapterId !== null && <div id="axis-draft" data-part="draft-host" hidden={session !== null || settingsSession?.mode === "settings"}>
+          <Draft key={openChapterId} chapterId={openChapterId} appearanceTheme={appearancePreference.theme} appearanceSize={appearancePreference.size}
             toolbarPullBackAvailable={binderPort.current !== null && !session} toolbarPullBackBookAvailable={bookAvailable} toolbarPullBackAdmission={toolbarAdmission}
             toolbarPullBackBusy={binderPort.current?.isBusy()} toolbarPullBackAutomatic={binderPort.current?.isToolbarAutomatic(openChapterId)}
             toolbarPullBackRestoreBusy={pendingRestores.current.has(openChapterId)} onToolbarPullBack={startToolbarPullBack} reloadToken={reload.token} restoredVersionId={reload.version}
@@ -319,7 +444,8 @@ function MountedShell({ tree }: { tree: SeriesTree }) {
             onEditorReady={view => onEditorReady(openChapterId, view)} onEditorDispose={onEditorDispose} pageOwnsText={pageOwnsText} />
         </div>}
         {session && <div ref={pageHost} className="ax-compare-host ax-leaf" data-region="page"
-          data-theme={appearance.theme} data-profile={appearance.profile} onKeyDown={event => {
+          data-theme={appearance.theme} data-profile={appearance.profile}
+          style={{ "--ax-page-size": appearancePreference.size + "px" } as CSSProperties} onKeyDown={event => {
             if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing) return;
             const target = event.target;
             if (target instanceof HTMLSelectElement && globalThis.CSS?.supports?.("selector(select:open)") && target.matches(":open")) return;
@@ -334,7 +460,10 @@ function MountedShell({ tree }: { tree: SeriesTree }) {
           </div>
           <ComparePage key={session.launch} chapterId={session.chapterId} versions={session.versions} a={session.a} b={session.b} headEnabled={session.headEnabled} />
         </div>}
+        {settingsSession?.mode === "settings" && <SettingsPage chapterTitle={settingsSession.anchor.title}
+          returnLabel={settingsSession.anchor.label} appearance={appearancePreference} onReturn={dismissSettings} />}
       </main>
+      {settingsSession?.mode === "commands" && <CommandsPalette onDismiss={dismissSettings} onSettings={chooseSettings} />}
       {historyOpen && openChapterId !== null &&
         <Drawer title={copy["history.title"]} onClose={closeHistory}>
           <History key={openChapterId} seriesId={tree.series.id} chapterId={openChapterId} refreshToken={historyRefreshToken + pullBackMetadataToken} locked={locked}

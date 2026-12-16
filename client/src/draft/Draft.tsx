@@ -15,6 +15,7 @@ import type { CaptureRequest, CaptureResult, ChapterSync, EditorLineageState, Ed
 import { syncChip } from "../binder/format";
 import { copy } from "../copy";
 import { Editor } from "../editor/Editor";
+import type { AppliedTheme } from "../settings/deviceAppearance";
 import { ReasonTooltip } from "../components/ReasonTooltip";
 import { blocksFromServed, blocksFromEditorDocument, blocksToDoc, editorDocumentToDoc, docToEditorDocument, sameEditorDocument, docToBlocks, serializeBlocks, sameContentDoc, type EditorBlock } from "../editor/model";
 import { createParagraphIdentity, type DraftIdentityOptions } from "../editor/paragraphIdentity";
@@ -24,6 +25,8 @@ import { revision as validRevision, versionId } from "../api/validation";
 
 type Props = {
   chapterId: string;
+  appearanceTheme?: AppliedTheme;
+  appearanceSize?: number;
   toolbarPullBackAvailable?: boolean;
   toolbarPullBackBusy?: boolean;
   toolbarPullBackAutomatic?: boolean;
@@ -214,7 +217,7 @@ function fromRead(detail: EditorLineageState): Ready {
   };
 }
 
-export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefreshToken = 0, pullBackMetadataToken = syncRefreshToken, pullBackMetadataToolbarOrigin = false, onLockChange, onWritten, onEditorReady, onEditorDispose, onDocumentChange, pageOwnsText, toolbarPullBackAvailable = false, toolbarPullBackBusy = false, toolbarPullBackAutomatic = false, toolbarPullBackBookAvailable, toolbarPullBackRestoreBusy = false, toolbarPullBackAdmission, onToolbarPullBack }: Props) {
+export function Draft({ chapterId, appearanceTheme, appearanceSize, reloadToken = 0, restoredVersionId, syncRefreshToken = 0, pullBackMetadataToken = syncRefreshToken, pullBackMetadataToolbarOrigin = false, onLockChange, onWritten, onEditorReady, onEditorDispose, onDocumentChange, pageOwnsText, toolbarPullBackAvailable = false, toolbarPullBackBusy = false, toolbarPullBackAutomatic = false, toolbarPullBackBookAvailable, toolbarPullBackRestoreBusy = false, toolbarPullBackAdmission, onToolbarPullBack }: Props) {
   const [snapshot, setSnapshot] = useState<Snapshot>({ state: "loading" });
   const [identityFailed, setIdentityFailed] = useState(false);
   const current = useRef(snapshot);
@@ -1132,7 +1135,7 @@ export function Draft({ chapterId, reloadToken = 0, restoredVersionId, syncRefre
         <ReasonTooltip anchor={snapshotReturn} active reason={captureReason} descriptionId={tooltipId+"-return"} />
       </>}
       <div className="ax-draft-page" data-part="page">
-        <Editor key={s.editorKey} blocks={s.blocks} draftIdentity={s.draftIdentity} preparedDocument={s.preparedDocument} restoredLineage={s.restoredLineage}
+        <Editor key={s.editorKey} blocks={s.blocks} appearanceTheme={appearanceTheme} appearanceSize={appearanceSize} draftIdentity={s.draftIdentity} preparedDocument={s.preparedDocument} restoredLineage={s.restoredLineage}
           onLineageReader={read=>{const live=current.current;if(live.state==="ready"&&live.editorKey===s.editorKey)lineageReader.current=read;}} onIdentityFailure={() => setIdentityFailed(true)} editable={!isBusy} onDocChange={docChange} onReady={(view) => {
           editor.current = view;
           const loaded = current.current;
