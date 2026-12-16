@@ -33,6 +33,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
+      - name: D35 real DOCX and EPUB fixture acceptance
+        run: |
+          python3 .github/scripts/d35_verify_formats.py
+          python3 -B .github/scripts/test_d35_verify_formats.py
       - name: Install client from committed lockfile
         working-directory: client
         run: npm ci --no-audit --no-fund
