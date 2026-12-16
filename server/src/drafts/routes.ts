@@ -51,7 +51,9 @@ export function registerDraftRoutes(app: FastifyInstance, { pool }: Deps): void 
     const url = request.raw.url ?? "";
     const separator = url.indexOf("?");
     const views = new URLSearchParams(separator === -1 ? "" : url.slice(separator + 1)).getAll("view");
-    return reply.header("Cache-Control", "no-store").send(await getWorkingState(pool, owner, id, views.length === 1 && views[0] === "editor-lineage" ? "editor-lineage" : views.length === 1 && views[0] === "editor-document"));
+    const view = views.length === 1 ? views[0] : undefined;
+    const projection = view === "editor-lineage" || view === "draft-scene-hints" ? view : view === "editor-document";
+    return reply.header("Cache-Control", "no-store").send(await getWorkingState(pool, owner, id, projection));
   });
 
   app.get<{ Params: Params }>(draftPath, async (request, reply) => {
