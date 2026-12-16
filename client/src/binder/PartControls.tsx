@@ -1,8 +1,9 @@
 import { useId } from "react";
 import { copy } from "../copy";
 import type { PartController } from "./parts";
+import { PartReasonButton } from "./PartReasonButton";
 
-export function PartControls({parts,onRefreshChapters,collapseReasonId,discardReasonId}:{parts:PartController;onRefreshChapters:()=>void;collapseReasonId:string;discardReasonId:string}){
+export function PartControls({parts,onRefreshChapters,collapseReasonId,discardReasonId,reasonGroup}:{parts:PartController;onRefreshChapters:()=>void;collapseReasonId:string;discardReasonId:string;reasonGroup:string}){
   const section=useId(),heading=useId(),name=useId(),reason=useId(),formMessage=useId();
   const s=parts.state,form=s.form,writing=s.phase==="writing";
   const showReady=s.phase==="ready"||writing;
@@ -20,8 +21,9 @@ export function PartControls({parts,onRefreshChapters,collapseReasonId,discardRe
       {s.phase==="changed"&&s.vectorChanged&&<button type="button" data-part="parts-refresh-chapters" className={action+" ax-button--secondary"}
         aria-disabled={!parts.canRefreshChapters()||undefined} onClick={onRefreshChapters}>{copy["binder.parts.refreshChapters"]}</button>}
       {canCreate&&<>
-        <button type="button" data-part="part-create" className={action+" ax-button--quiet"} aria-disabled={!!createReason||undefined} aria-describedby={createReason?reason:undefined}
-          onClick={e=>parts.openCreate(e.currentTarget)}>{copy["binder.parts.create"]}</button>
+        <PartReasonButton type="button" data-part="part-create" className={action+" ax-button--quiet"} aria-disabled={!!createReason||undefined}
+          live reasonGroup={reasonGroup} reason={createReason} notice={createReason?{id:reason,text:createReason}:undefined}
+          onClick={e=>parts.openCreate(e.currentTarget)}>{copy["binder.parts.create"]}</PartReasonButton>
         {createReason&&<p id={reason} className="ax-parts__reason">{createReason}</p>}
       </>}
       {parts.scopeActive&&!!parts.catalogue?.parts.length&&<p data-part="parts-collapse-reason" id={collapseReasonId} className="ax-parts__reason">{copy["binder.parts.clearScope"]}</p>}

@@ -11,6 +11,7 @@ import { ChapterRangeContext } from "./chapterRange";
 import { chapterRowName } from "./format";
 import { usePartCatalogue } from "./parts";
 import { PartControls } from "./PartControls";
+import { PartReasonButton } from "./PartReasonButton";
 import { ReasonTooltip } from "../components/ReasonTooltip";
 import { getScopeConfirmReason } from "./scopeConfirmReason";
 
@@ -728,6 +729,8 @@ export function BookGroup({ book, seriesId, ownerId, visible, initiallyExpanded,
       if(candidate){candidate.focus();return;}
     }
   }
+  const partReasonGroup=useId();
+  const partReasonsLive=visible&&expanded&&list.state==="ready";
   function renderPart(p:PartRow):ReactNode{
     const members=partMembers.get(p.id)!;
     const collapsed=desiredHidden.has(p.first_chapter_id);
@@ -736,13 +739,15 @@ export function BookGroup({ book, seriesId, ownerId, visible, initiallyExpanded,
     const ungroupReason=parts.partReason(p.id,"ungroup");
     const action="ax-button ax-button--quiet ax-part__action";
     return <li key={p.id} id={partRowId+"-"+p.id} data-part="part" data-part-id={p.id} className="ax-part">
-      <button type="button" data-part="part-toggle" className={action+" ax-part__toggle"} aria-expanded={!collapsed}
+      <PartReasonButton type="button" data-part="part-toggle" className={action+" ax-part__toggle"} aria-expanded={!collapsed}
+        live={partReasonsLive} reasonGroup={partReasonGroup} reason={toggleReason}
+        notice={parts.scopeActive ? {id:collapseReasonId,text:copy["binder.parts.clearScope"]}:undefined}
         aria-controls={members.map(item=>partRowId+"-"+item.id).join(" ")} aria-label={(collapsed?"Expand ":"Collapse ")+p.name}
-        aria-disabled={!!toggleReason||undefined} aria-describedby={parts.scopeActive?collapseReasonId:undefined}
+        aria-disabled={!!toggleReason||undefined}
         onClick={()=>parts.toggle(p.id)}>
         {collapsed?<span className="ax-part__chevron" aria-hidden="true"><span className="ax-part__ltr"><ChevronGlyph direction="right"/></span><span className="ax-part__rtl"><ChevronGlyph direction="left"/></span></span>:<ChevronGlyph direction="down"/>}
         <bdi dir="auto">{p.name}</bdi>
-      </button>
+      </PartReasonButton>
       <div className="ax-part__counts"><span>{copy["binder.parts.chapters"](members.length)}</span>
         <span>{copy["binder.parts.words"](members.reduce((sum,item)=>sum+BigInt(item.word_count),0n))}</span></div>
       <div className="ax-part__actions">
@@ -752,11 +757,14 @@ export function BookGroup({ book, seriesId, ownerId, visible, initiallyExpanded,
             const ids=currentBookIds();
             if (ids && catalogue) rangeRef.current?.openPart(book.id,p.id,ids,catalogue);
           }}>{copy["binder.partScope.open"]}</button>
-        <button type="button" className={action} data-part="part-rename" aria-label={"Rename "+p.name}
-          aria-disabled={!!renameReason||undefined} aria-describedby={renameReason===copy["binder.parts.discardFirst"]?discardReasonId:undefined}
-          onClick={e=>parts.openRename(p.id,e.currentTarget)}>{copy["binder.parts.rename"]}</button>
-        <button type="button" className={action} data-part="part-ungroup" aria-label={"Ungroup "+p.name}
-          aria-disabled={!!ungroupReason||undefined} onClick={()=>parts.ungroup(p.id)}>{copy["binder.parts.ungroup"]}</button>
+        <PartReasonButton type="button" className={action} data-part="part-rename" aria-label={"Rename "+p.name}
+          live={partReasonsLive} reasonGroup={partReasonGroup} reason={renameReason}
+          notice={renameReason===copy["binder.parts.discardFirst"]?{id:discardReasonId,text:copy["binder.parts.discardFirst"]}:undefined}
+          aria-disabled={!!renameReason||undefined}
+          onClick={e=>parts.openRename(p.id,e.currentTarget)}>{copy["binder.parts.rename"]}</PartReasonButton>
+        <PartReasonButton type="button" className={action} data-part="part-ungroup" aria-label={"Ungroup "+p.name}
+          live={partReasonsLive} reasonGroup={partReasonGroup} reason={ungroupReason}
+          aria-disabled={!!ungroupReason||undefined} onClick={()=>parts.ungroup(p.id)}>{copy["binder.parts.ungroup"]}</PartReasonButton>
       </div>
     </li>;
   }
@@ -897,7 +905,7 @@ export function BookGroup({ book, seriesId, ownerId, visible, initiallyExpanded,
               onClick={()=>clearPart(visiblePart.partId)}>{copy["binder.partScope.clear"]}</button>
           </div>
         </section>}
-        {visible&&expanded&&list.state==="ready"&&parts.state.phase!=="idle"&&<PartControls parts={parts} collapseReasonId={collapseReasonId} discardReasonId={discardReasonId} onRefreshChapters={()=>{if(parts.canRefreshChapters()){toggleButton.current?.focus();void read(true);}}}/>}
+        {visible&&expanded&&list.state==="ready"&&parts.state.phase!=="idle"&&<PartControls parts={parts} reasonGroup={partReasonGroup} collapseReasonId={collapseReasonId} discardReasonId={discardReasonId} onRefreshChapters={()=>{if(parts.canRefreshChapters()){toggleButton.current?.focus();void read(true);}}}/>}
         {list.state==="ready"&&state!=="empty"&&<ol ref={chapterList} className="ax-binder-chapter-list" data-part="chapter-list">
           {list.items.flatMap((item,index)=>{
             const p=firstParts.get(item.id);

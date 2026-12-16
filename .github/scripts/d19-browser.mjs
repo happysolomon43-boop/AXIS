@@ -74,7 +74,9 @@ await withPreview(async()=>{
   const tip=tooltip(page,reason);
   await page.mouse.move(1,1);
   assert.equal(await trigger.getAttribute("aria-disabled"),"true");
-  assert.equal(await trigger.getAttribute("aria-describedby"),await tip.getAttribute("id"));
+  const snapshotTipId=await trigger.getAttribute("aria-describedby");
+  assert.ok(snapshotTipId);
+  assert.equal(snapshotTipId,await tip.getAttribute("id"));
   assert.equal(await tip.isVisible(),false);
   // Establish a fresh, unfocused hover; measure real event-to-visibility
   // time rather than relying on how long a busy CI driver takes to poll.
@@ -145,7 +147,10 @@ await withPreview(async()=>{
   await page.emulateMedia({forcedColors:"none",reducedMotion:"reduce"});
   await page.evaluate(()=>{document.documentElement.dataset.theme="light";const leaf=document.querySelector(".ax-leaf");leaf.dataset.theme="light";leaf.dataset.profile="literary";});
   await part(page,"snapshot-name").focus();await page.keyboard.press("Escape");
-  await part(page,"snapshot-form").waitFor({state:"detached"});assert.equal(await page.locator(".ax-tooltip").count(),0);
+  await part(page,"snapshot-form").waitFor({state:"detached"});
+  assert.equal(await page.locator(`[id="${snapshotTipId}"]`).count(),0,"The original Snapshot tooltip must unmount");
+  assert.equal(await tip.count(),0,"Snapshot must not leave a replacement tooltip");
+  assert.equal(await page.locator(".ax-tooltip:visible").count(),0,"No tooltip is visible after closing Snapshot");
   assert.equal(await trigger.getAttribute("aria-describedby"),null);
   assert.ok((await snap(editor,"d19-after-tooltip")).equals(before),"Tooltip changed manuscript rendering");
   assert.deepEqual(writes,[]);
