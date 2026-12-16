@@ -1,0 +1,53 @@
+.ax-pad {
+  position: fixed;
+  z-index: var(--ax-z-overlay, 30);
+  inset-block: var(--ax-size-strip, 48px) 0;
+  inset-inline-end: 0;
+  inline-size: min(380px, 100%);
+  display: grid;
+  grid-template-rows: 48px 28px minmax(0,1fr) auto;
+  min-inline-size: 0;
+  background: var(--ax-color-surface-shell);
+  color: var(--ax-color-text-primary);
+  border-inline-start: 1px solid var(--ax-color-border-control);
+  box-shadow: var(--ax-shadow-overlay);
+}
+.ax-pad[hidden] { display: none; }
+.ax-pad:focus-visible { outline: 2px solid var(--ax-color-text-primary); outline-offset: -2px; }
+.ax-pad__bar { display:flex; align-items:center; justify-content:space-between; padding-inline:24px; gap:8px; }
+.ax-pad__bar h2 { margin:0; font-size:16px; line-height:22px; font-weight:500; }
+.ax-pad .ax-button { min-block-size:32px; }
+.ax-pad__sub { margin:0; padding-inline:24px; font-size:14px; line-height:26px; font-weight:500; border-block-end:1px solid var(--ax-color-border-hair); }
+.ax-pad__sub span { display:inline-block; border-block-end:2px solid currentColor; }
+.ax-pad__inbox { overflow-y:auto; overflow-wrap:anywhere; padding-inline:24px; min-block-size:0; }
+.ax-pad__inbox ul { list-style:none; margin:0; padding:0; }
+.ax-pad__inbox li { padding-block:12px; border-block-end:1px solid var(--ax-color-border-hair); }
+.ax-pad__inbox li span { font-size:12px; line-height:18px; color:var(--ax-color-text-secondary); }
+.ax-pad__inbox li p { margin:4px 0 0; font-size:16px; line-height:24px; white-space:pre-wrap; }
+.ax-pad__status { margin-block-start:48px; font-size:14px; color:var(--ax-color-text-secondary); }
+.ax-pad__capture { display:grid; gap:8px; min-inline-size:0; padding:16px 24px max(16px, env(safe-area-inset-bottom)); border-block-start:1px solid var(--ax-color-border-hair); }
+.ax-pad__capture label { font-size:14px; line-height:20px; }
+.ax-pad__capture textarea {
+  display:block; inline-size:100%; box-sizing:border-box; resize:vertical;
+  min-block-size:64px; max-block-size:120px; padding:6px 8px; font:inherit; font-size:16px; line-height:24px;
+  color:var(--ax-color-text-primary); caret-color:var(--ax-color-text-primary); background:var(--ax-color-surface-shell);
+  border:1px solid var(--ax-color-border-control);
+}
+.ax-pad__capture textarea:focus-visible { outline:2px solid var(--ax-color-text-primary); outline-offset:1px; }
+.ax-pad__capture button[type=submit] { justify-self:start; }
+.ax-pad__capture p, .ax-pad__failure p { margin:0; font-size:14px; line-height:20px; }
+.ax-pad__pending { display:grid; gap:4px; min-width:0; }
+.ax-pad__pending button { justify-self:start; }
+.ax-pad-door { min-inline-size:42px; min-block-size:32px; font-size:14px; line-height:20px; }
+@media (max-width:1023px) {
+  .ax-pad { inset-block:auto 0; inset-inline:0; margin-inline:auto; inline-size:min(620px,100%); block-size:min(76dvh, calc(100dvh - var(--ax-size-strip,48px))); border:1px solid var(--ax-color-border-control); }
+}
+@media (pointer:coarse) {
+  .ax-pad button,.ax-pad-door { min-block-size:44px; }
+}
+.ax-pad { box-sizing:border-box; }
+@media (max-width:470px) {
+  .ax-strip:has(.ax-pad-door) { padding-inline:8px; gap:4px; }
+  .ax-strip:has(.ax-pad-door) .ax-history-door { padding-inline:4px; }
+  .ax-strip:has(.ax-pad-door) .ax-commands-launch { padding-inline:6px; }
+}

@@ -17,6 +17,7 @@ import { chooseCompareHeadPair } from "../history/comparePair";
 import { versionId } from "../api/validation";
 import { History, type OnRestored, type RestoreAttempt } from "../history/History";
 import { Drawer } from "./Drawer";
+import { Pad } from "../pad/Pad";
 
 type LiveEditor = { chapterId: string; view: EditorView; composing: boolean; detach: () => void };
 type SettingsAnchor = {
@@ -79,6 +80,13 @@ function MountedShell({ tree }: { tree: SeriesTree }) {
   const [openChapterId, setOpenChapterId] = useState<string | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const historyDoor = useRef<HTMLButtonElement>(null);
+  const [padSeries,setPadSeries] = useState<string|null>(null);
+  useLayoutEffect(() => {
+    setPadSeries(current => current === tree.series.id ? current : null);
+  },[tree.series.id]);
+  const padDoor = useRef<HTMLButtonElement>(null);
+  const padId = useId();
+  const padOpen = padSeries === tree.series.id && settingsSession === null && !historyOpen;
   const [locked, setLocked] = useState(false);
   const [refreshToken, setRefreshToken] = useState(0);
   const [historyRefreshToken, setHistoryRefreshToken] = useState(0);
@@ -417,12 +425,24 @@ function MountedShell({ tree }: { tree: SeriesTree }) {
             aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K" onClick={event => openCommands(event.currentTarget)}>
             Commands
           </button>}
+        <button ref={padDoor} type="button" data-part="pad-door"
+          className="ax-door ax-pad-door" aria-expanded={padOpen} aria-controls={padId}
+          aria-disabled={settingsSession ? true : undefined} onClick={()=>{
+            if (settingsSessionRef.current) return;
+            if (padOpen) setPadSeries(null);
+            else {
+              closeCompare(false);
+              setHistoryOpen(false);
+              setPadSeries(tree.series.id);
+            }
+          }}>Pad{padOpen && <span className="ax-door-underline" aria-hidden="true" />}</button>
         {openChapterId !== null && <button ref={historyDoor} type="button" className="ax-history-door" data-part="history-door"
           aria-expanded={historyOpen} aria-disabled={settingsSession ? true : undefined} onClick={() => {
             if (settingsSessionRef.current) return;
             if (historyOpen) closeHistory();
             else {
               closeCompare(false);
+              setPadSeries(null);
               setHistoryOpen(true);
             }
           }}>
@@ -470,6 +490,8 @@ function MountedShell({ tree }: { tree: SeriesTree }) {
             onCompare={openCompare} onCompareHead={openCompareHead} compareEditorAvailable={compareEditorAvailable}
             pendingRestores={pendingRestores.current} onRestoreActivityChange={toolbarWake} isLocked={() => lockedRef.current} onRestoreStart={() => startRestore(openChapterId)} />
         </Drawer>}
+      <Pad key={tree.series.id} seriesId={tree.series.id} id={padId} open={padOpen}
+        theme={appearancePreference.theme} onClose={()=>{setPadSeries(null);padDoor.current?.focus();}} />
     </div>
   );
 }

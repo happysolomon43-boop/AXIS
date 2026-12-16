@@ -43,6 +43,9 @@ jobs:
       - name: Install server
         working-directory: server
         run: npm ci --no-audit --no-fund
+      - name: D41 private Scraps storage and exact capture acceptance
+        working-directory: server
+        run: npm test -- scraps-capture.test.ts
       - name: D40 private DOCX and EPUB mapping and reference gate
         working-directory: server
         run: npm test -- transfer-inventory-mapping.test.ts
@@ -109,7 +112,7 @@ jobs:
         working-directory: server
         run: |
           npm run migrate
-          test "$(psql "$DATABASE_URL" -Atc 'SELECT count(*) FROM schema_migrations')" = 21
+          test "$(psql "$DATABASE_URL" -Atc 'SELECT count(*) FROM schema_migrations')" = 22
           psql "$DATABASE_URL" -Atc 'SELECT row_to_json(named_cuts) FROM named_cuts' > "$RUNNER_TEMP/named_cuts-backup.jsonl"
           test "$(wc -l < "$RUNNER_TEMP/named_cuts-backup.jsonl" | tr -d ' ')" = "$(psql "$DATABASE_URL" -Atc 'SELECT count(*) FROM named_cuts')"
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c 'TRUNCATE series CASCADE'
@@ -117,7 +120,7 @@ jobs:
             psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1 -f "$f"
           done
           npm run migrate
-          test "$(psql "$DATABASE_URL" -Atc 'SELECT count(*) FROM schema_migrations')" = 21
+          test "$(psql "$DATABASE_URL" -Atc 'SELECT count(*) FROM schema_migrations')" = 22
       - name: D06 live preview proxy smoke and graceful shutdown
         run: node .github/scripts/d06-smoke.mjs
       - name: D07 live preview proxy smoke and graceful shutdown
@@ -230,7 +233,7 @@ jobs:
           npm --prefix client run build
           npm --prefix server run build
           npm --prefix server run migrate
-          test "$(psql "$DATABASE_URL" -Atc 'SELECT count(*) FROM schema_migrations')" = 21
+          test "$(psql "$DATABASE_URL" -Atc 'SELECT count(*) FROM schema_migrations')" = 22
       - name: Install isolated browser verification tooling
         run: |
           npm install --prefix "$RUNNER_TEMP/axis-browser" --no-audit --no-fund playwright@1.51.1
@@ -287,7 +290,7 @@ jobs:
           npm --prefix client run build
           npm --prefix server run build
           npm --prefix server run migrate
-          test "$(psql "$DATABASE_URL" -Atc 'SELECT count(*) FROM schema_migrations')" = 21
+          test "$(psql "$DATABASE_URL" -Atc 'SELECT count(*) FROM schema_migrations')" = 22
       - name: D29 isolated resolver, repository, API and read failure probe
         working-directory: server
         run: npm test -- chapter-range.test.ts chapter-range-repo.test.ts chapter-range.api.test.ts proof.chapter-range.test.ts
@@ -405,7 +408,7 @@ jobs:
         run: |
           npm --prefix server run migrate
           psql "$DATABASE_URL" -Atc 'SELECT filename FROM schema_migrations ORDER BY filename'
-          test "$(psql "$DATABASE_URL" -Atc 'SELECT count(*) FROM schema_migrations')" = 21
+          test "$(psql "$DATABASE_URL" -Atc 'SELECT count(*) FROM schema_migrations')" = 22
       - name: Install isolated browser and desktop tooling
         run: |
           npm install --prefix "$RUNNER_TEMP/axis-browser" --no-audit --no-fund playwright@1.51.1
@@ -429,6 +432,9 @@ jobs:
       - name: D37 real Settings activity, storage refusal and desktop zoom evidence
         run: |
           node -e 'const a=require(process.env.RUNNER_TEMP+"/axis-d31-browser/d37-device-settings.json"); if(a.length!==2||!a.every(x=>x.failSafe&&x.zeroSettingsRequests&&x.zoom.measured.width===320))process.exit(1)'
+      - name: D41 native Pad drawer capture, focus, reflow and lost-reply evidence
+        run: |
+          node -e 'const a=require(process.env.RUNNER_TEMP+"/axis-d31-browser/d41-pad.json"); if(!a.actualLostReply||!a.idempotent||!a.draftUnchanged||a.count!==1||a.zoom.measured.width!==320)process.exit(1)'
       - name: Retain actual D31 evidence
         if: always()
         uses: actions/upload-artifact@v4

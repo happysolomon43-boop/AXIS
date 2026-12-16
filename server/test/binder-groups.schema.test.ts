@@ -43,7 +43,7 @@ afterAll(async () => { await resetDb(pool); await pool.end(); });
 test("AC1 exact additive schema, legacy data and public DTO preserved; invalid references and names roll back", async () => {
   await pool.query(await down());
   try {
-    expect(await registrations()).toHaveLength(20);
+    expect(await registrations()).toHaveLength(21);
     await seedLegacy();
     const before = await legacyState(), dto = await getSeriesTree(pool,"usr_aa",S);
     expect(await runMigrations(pool,dir)).toEqual([filename]);

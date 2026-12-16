@@ -177,14 +177,18 @@ test("AXB-0033 AC4 provides the shell regions, visual parts, Binder toggle and c
 
   expect(shell).toHaveClass("ax-shell");
   expect(strip).toHaveClass("ax-strip");
-  expect(strip.children).toHaveLength(2);
+  expect(strip.children).toHaveLength(3);
+  const pad = screen.getByRole("button", { name: /^Pad$/ });
+  expect(pad).toHaveAttribute("aria-expanded", "false");
+  expect(document.getElementById(pad.getAttribute("aria-controls")!)).toHaveAttribute("hidden");
   const wordmark = strip.firstElementChild!;
   expect(wordmark.tagName).toBe("SPAN");
   expect(wordmark).toHaveClass("ax-wordmark");
   expect(wordmark).toHaveAttribute("data-part", "wordmark");
   expect(wordmark).toHaveTextContent("Axis");
   expect(wordmark.querySelector("svg.ax-mark")).toHaveAttribute("aria-hidden", "true");
-  expect(strip.lastElementChild).toBe(door);
+  expect(strip.children[1]).toBe(door);
+  expect(strip.lastElementChild).toBe(pad);
   expect(door).toHaveClass("ax-door");
   expect(door).toHaveAttribute("aria-label", "Binder");
   expect(door).toHaveAttribute("title", "Binder: Cmd/Ctrl + Shift + \\");
@@ -204,6 +208,8 @@ test("AXB-0033 AC4 provides the shell regions, visual parts, Binder toggle and c
 
   await user.tab();
   expect(door).toHaveFocus();
+  await user.tab();
+  expect(pad).toHaveFocus();
   await user.tab();
   expect(book).toHaveFocus();
   await user.tab();
