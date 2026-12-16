@@ -1,7 +1,7 @@
 import { AppError } from "../errors.js";
 import type { EditorDocument } from "./editor-document.js";
 
-export type ParagraphLineageRecord = { kind: "split" | "merge"; old_id: string; new_id: string };
+export type ParagraphLineageRecord = { kind: "split" | "merge" | "copy"; old_id: string; new_id: string };
 export type ParagraphLineage = readonly ParagraphLineageRecord[];
 
 function invalid(): never {
@@ -30,13 +30,13 @@ export function validateParagraphLineage(candidate: unknown, document: EditorDoc
         !["kind","old_id","new_id"].every(key=>Object.prototype.hasOwnProperty.call(item,key)) ||
         typeof item.kind !== "string" || typeof item.old_id !== "string" || typeof item.new_id !== "string") invalid();
     const {kind,old_id,new_id}=item;
-    if (kind !== "split" && kind !== "merge") invalid();
+    if (kind !== "split" && kind !== "merge" && kind !== "copy") invalid();
     if (!paragraphId(old_id) || !paragraphId(new_id) || old_id === new_id) invalid();
     result.push({kind,old_id,new_id});
   }
   for (let i=1;i<result.length;i++) if (!precedes(result[i-1]!,result[i]!)) invalid();
   const splits=new Set<string>(), merges=new Set<string>();
-  for (const record of result) if (record.kind === "split") {
+  for (const record of result) if (record.kind !== "merge") {
     if (splits.has(record.new_id)) invalid();
     splits.add(record.new_id);
   }
@@ -46,9 +46,23 @@ export function validateParagraphLineage(candidate: unknown, document: EditorDoc
   }
   const ids=new Set<string>();
   for (const {paragraph_id} of document) if (paragraph_id !== null) ids.add(paragraph_id);
+  const copies = new Map<string, string>();
   for (const record of result) {
+    if (record.kind === "copy") {
+      if (!ids.has(record.old_id) || !record.new_id.startsWith("dp_")) invalid();
+      copies.set(record.new_id, record.old_id);
+    }
     if (!ids.has(record.new_id) || (record.kind === "merge" && ids.has(record.old_id))) invalid();
     Object.freeze(record);
+  }
+  const checked = new Set<string>();
+  for (const start of copies.keys()) {
+    const path = new Set<string>();
+    for (let cursor: string | undefined = start; cursor !== undefined && !checked.has(cursor); cursor = copies.get(cursor)) {
+      if (path.has(cursor)) invalid();
+      path.add(cursor);
+    }
+    for (const id of path) checked.add(id);
   }
   return Object.freeze(result);
 }

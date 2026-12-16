@@ -180,3 +180,30 @@ test("D24 BC7 moved pair persists through existing guarded API without corpus or
   expect((await get(undefined,foreign)).statusCode).toBe(404);expect((await put({...payload,base_revision:1},foreign)).statusCode).toBe(404);
   expect(await immutable()).toEqual(before);
 });
+
+test("copy attribution round-trips only within the bounded private live pair",async()=>{
+  const para=(text:string,paragraph_id:string)=>({kind:"paragraph",text,paragraph_id});
+  const doc=[para("River.",O),para("River.",P),para("Brook.",Q)];
+  const stable={content:"River.\n\nRiver.\n\nBrook.",base_version:base,base_revision:0,editor_document:doc};
+  const link={kind:"copy",old_id:O,new_id:P};
+  const before=await state(pool);
+  const invalidLinks=[
+    [{...link,old_id:R}],
+    [{kind:"copy",old_id:P,new_id:O}],
+    [{kind:"copy",old_id:P,new_id:Q},{kind:"copy",old_id:Q,new_id:P}],
+    [link,{kind:"split",old_id:O,new_id:P}],
+  ];
+  for(const paragraph_lineage of invalidLinks){
+    const r=await put({...stable,paragraph_lineage});
+    expect(r.statusCode,r.body).toBe(400);
+    expect(await state(pool)).toEqual(before);
+  }
+  const valid={...stable,paragraph_lineage:[link]};
+  expect((await put(valid,foreign)).statusCode).toBe(404);
+  expect((await put(valid)).statusCode).toBe(200);
+  expect((await put(valid)).statusCode).toBe(409);
+  expect((await get()).json().paragraph_lineage).toEqual([link]);
+  expect((await get("/working-state")).json()).not.toHaveProperty("paragraph_lineage");
+  const after=await state(pool);
+  expect({...after,heads:[]}).toEqual({...before,heads:[]});
+});

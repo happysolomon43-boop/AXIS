@@ -43,6 +43,9 @@ jobs:
       - name: Install server
         working-directory: server
         run: npm ci --no-audit --no-fund
+      - name: D53 bounded private Draft copy provenance
+        working-directory: server
+        run: npm test -- draft-paragraph-lineage.api.test.ts
       - name: D52 exact owner-scoped Draft scene hint projection and no-write gate
         working-directory: server
         run: npm test -- draft-scene-hints.api.test.ts
