@@ -20,6 +20,7 @@ const STYLESHEETS = [
   "../src/onboarding/onboarding.css","../src/pad/pad.css","../src/settings/settings.css","../src/shell/drawer.css","../src/shell/shell.css",
   "../src/styles/base.css","../src/styles/binder-sync.css","../src/styles/compare.css","../src/styles/compare-diff.css","../src/styles/compare-head.css",
   "../src/styles/binder-menu.css","../src/styles/binder-menu-motion.css","../src/styles/binder-parts.css","../src/styles/binder-pullback-check.css","../src/styles/binder-range.css","../src/styles/draft-identity.css","../src/styles/draft-pullback.css","../src/styles/draft-snapshot.css","../src/styles/page.css","../src/styles/opening.css","../src/styles/tokens.css",
+  "../src/toast/completion-toast.css",
 ].sort();
 const unauthorizedEnvelope={status:401,body:{error:{code:"auth_required",message:"Missing or invalid X-Axis-User header",details:null}}};
 const A=chapterA.id, meta=draftPath+"?view=sync", pull=chapterPath+"/pull-back";

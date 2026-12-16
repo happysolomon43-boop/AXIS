@@ -11,10 +11,10 @@ import { useEffect, useLayoutEffect, useRef, type MutableRefObject } from "react
 import type { SeriesTree } from "../api/types";
 import { BookGroup, PullBackContext, usePullBackController, type ToolbarPullBackPort } from "./BookGroup";
 
-export function Binder({ tree, openChapterId = null, locked = false, isLocked, visible = true, onOpenChapter, onChapterPullBackLanded = () => {}, onChapterRevisionEnded = () => {}, refreshToken = 0, portRef, includeOpenChapterTitle = false }: {
+export function Binder({ tree, openChapterId = null, locked = false, isLocked, visible = true, onOpenChapter, onChapterPullBackLanded = () => {}, onConfirmedPullBack, onChapterRevisionEnded = () => {}, refreshToken = 0, portRef, includeOpenChapterTitle = false }: {
   portRef?: MutableRefObject<ToolbarPullBackPort | null>;
   tree: SeriesTree; openChapterId?: string | null; locked?: boolean; isLocked?: () => boolean; visible?: boolean;
-  onOpenChapter?: (chapterId: string, title?: string) => void; includeOpenChapterTitle?: boolean; onChapterPullBackLanded?: (chapterId: string) => void; onChapterRevisionEnded?: (chapterId:string)=>void; refreshToken?: number;
+  onOpenChapter?: (chapterId: string, title?: string) => void; includeOpenChapterTitle?: boolean; onChapterPullBackLanded?: (chapterId: string) => void; onConfirmedPullBack?: (seriesId:string,attempt:object)=>void; onChapterRevisionEnded?: (chapterId:string)=>void; refreshToken?: number;
 }) {
   const refreshers = useRef(new Set<() => void>()).current;
   const pullBack = usePullBackController();
@@ -43,7 +43,7 @@ export function Binder({ tree, openChapterId = null, locked = false, isLocked, v
           <ChapterRangeContext.Provider value={chapterRange}>
           {tree.books.map((book, index) => (
             <BookGroup key={JSON.stringify([tree.series.id,tree.series.owner_id,book.id])} book={book} seriesId={tree.series.id} ownerId={tree.series.owner_id} visible={visible} initiallyExpanded={index === 0} refreshers={refreshers}
-              openChapterId={openChapterId} locked={locked} isLocked={isLocked} onOpenChapter={onOpenChapter} includeOpenChapterTitle={includeOpenChapterTitle} onChapterPullBackLanded={onChapterPullBackLanded} onChapterRevisionEnded={onChapterRevisionEnded} refreshToken={refreshToken} />
+              openChapterId={openChapterId} locked={locked} isLocked={isLocked} onOpenChapter={onOpenChapter} includeOpenChapterTitle={includeOpenChapterTitle} onChapterPullBackLanded={onChapterPullBackLanded} onConfirmedPullBack={onConfirmedPullBack} onChapterRevisionEnded={onChapterRevisionEnded} refreshToken={refreshToken} />
           ))}
           </ChapterRangeContext.Provider>
         </PullBackContext.Provider>

@@ -5,7 +5,9 @@ import type { EditorState } from "prosemirror-state";
 import { CommandsPalette } from "../settings/CommandsPalette";
 import { SettingsPage } from "../settings/SettingsPage";
 import { useDeviceAppearance } from "../settings/useDeviceAppearance";
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { CompletionToasts } from "../toast/CompletionToasts";
+import { createCompletionToasts } from "../toast/completionToasts";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { SeriesTree } from "../api/types";
 import { Binder } from "../binder/Binder";
 import type { ToolbarPullBackPort } from "../binder/BookGroup";
@@ -73,6 +75,9 @@ function MountedShell({ tree }: { tree: SeriesTree }) {
   const appearancePreference = useDeviceAppearance();
   const commandsButton = useRef<HTMLButtonElement>(null);
   const shellHost = useRef<HTMLDivElement>(null);
+  const toastSeries=useRef(tree.series.id);
+  toastSeries.current=tree.series.id;
+  const toasts=useMemo(createCompletionToasts,[tree.series.id]);
   const chapterTitle = useRef("");
   const [settingsSession, setSettingsSession] = useState<SettingsSession | null>(null);
   const settingsSessionRef = useRef<SettingsSession | null>(null);
@@ -349,6 +354,10 @@ function MountedShell({ tree }: { tree: SeriesTree }) {
       setPullBackMetadataToken(token=>token+1);
     }
   }, []);
+  const onConfirmedPullBack=useCallback((seriesId:string,attempt:object)=>{
+    if(mounted.current&&seriesId===toastSeries.current&&seriesId===tree.series.id)
+      toasts.show(attempt,copy["binder.pullBackConfirmedToast"]);
+  },[toasts,tree.series.id]);
   const onChapterRevisionEnded=useCallback((chapterId:string)=>{
     if(mounted.current&&openChapterIdRef.current===chapterId)setSyncRefreshToken(token=>token+1);
   },[]);
@@ -452,7 +461,7 @@ function MountedShell({ tree }: { tree: SeriesTree }) {
       </header>
       <aside className="ax-binder-region" data-region="binder" aria-label={copy["shell.binderRegion"]}
         id={binderId} ref={binder} hidden={!shown}>
-        <Binder portRef={binderPort} tree={tree} openChapterId={openChapterId} locked={locked} isLocked={() => lockedRef.current} visible={shown} onOpenChapter={onOpenChapter} includeOpenChapterTitle onChapterPullBackLanded={onChapterPullBackLanded} onChapterRevisionEnded={onChapterRevisionEnded} refreshToken={refreshToken} />
+        <Binder portRef={binderPort} tree={tree} openChapterId={openChapterId} locked={locked} isLocked={() => lockedRef.current} visible={shown} onOpenChapter={onOpenChapter} includeOpenChapterTitle onChapterPullBackLanded={onChapterPullBackLanded} onConfirmedPullBack={onConfirmedPullBack} onChapterRevisionEnded={onChapterRevisionEnded} refreshToken={refreshToken} />
       </aside>
       <main ref={textRegion} className="ax-text-region" data-region="text" aria-label={copy["shell.textRegion"]}>
         {openChapterId !== null && <div id="axis-draft" data-part="draft-host" hidden={session !== null || settingsSession?.mode === "settings"}>
@@ -490,6 +499,7 @@ function MountedShell({ tree }: { tree: SeriesTree }) {
             onCompare={openCompare} onCompareHead={openCompareHead} compareEditorAvailable={compareEditorAvailable}
             pendingRestores={pendingRestores.current} onRestoreActivityChange={toolbarWake} isLocked={() => lockedRef.current} onRestoreStart={() => startRestore(openChapterId)} />
         </Drawer>}
+      <CompletionToasts store={toasts} />
       <Pad key={tree.series.id} seriesId={tree.series.id} id={padId} open={padOpen}
         theme={appearancePreference.theme} onClose={()=>{setPadSeries(null);padDoor.current?.focus();}} />
     </div>

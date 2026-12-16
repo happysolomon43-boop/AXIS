@@ -12,6 +12,7 @@ import {verifyD42DeviceDraft} from "./d42-device-draft.mjs";
 import {verifyD43MenuReasons} from "./d43-menu-reasons.mjs";
 import {verifyD44PartReasons} from "./d44-part-reasons.mjs";
 import {verifyD45HistoryReasons} from "./d45-history-reasons.mjs";
+import {verifyD46CompletionToast} from "./d46-completion-toast.mjs";
 import {withPreview,writeGuard} from "./preview-smoke.mjs";
 
 const {chromium}=await import(pathToFileURL(process.env.AXIS_BROWSER_MODULE).href);
@@ -294,5 +295,17 @@ await withPreview(async()=>{
     await api("POST","/series/"+S+"/named-cuts",201,{kind:"snapshot",chapter_id:h45.chapter.id,version_id:h45older.version.id,name:"D45 older snapshot"});
     await verifyD45HistoryReasons({browser:nativeBrowser,output,series:S,bookId:K,chapterId:h45.chapter.id,
       older:h45older.version.id,newer:h45newer.version.id,desktopZoom,prepareDesktop});
+    await seed();
+    const makeD46=async (text,divergent)=>{
+      const first=await api("POST","/books/"+K2+"/chapters",201,{content:text});
+      const path="/chapters/"+first.chapter.id;
+      const sent=await api("POST",path+"/send",201,{content:text,...writeGuard(first.version.id)});
+      const detail=await api("GET",path,200);
+      await api("PUT",path+"/draft",200,{content:divergent?text+" ":text,base_version:sent.version.id,base_revision:0,
+        editor_document:[{kind:"paragraph",text,paragraph_id:detail.blocks[0].block_uid}],paragraph_lineage:[]});
+      return first.chapter.id;
+    };
+    const direct46=await makeD46("D46 Direct.",false), loss46=await makeD46("D46 Lost reply.",false), refusal46=await makeD46("D46 Refusal.",true);
+    await verifyD46CompletionToast({browser:nativeBrowser,output,series:S,bookId:K2,direct:direct46,loss:loss46,refusal:refusal46,desktopZoom,prepareDesktop});
   }finally{await nativeBrowser.close();await writeFile(join(output,"measurements.json"),JSON.stringify(report,null,2));}
 });

@@ -116,6 +116,7 @@ export const copy = {
   "binder.menuReason.pending": "Wait for the current Binder action to finish.",
   "binder.menuPullBack": "Pull back to Draft",
   "binder.pullBackCheck": "Check again",
+  "binder.pullBackConfirmedToast": "Chapter pulled back for revision.",
   "binder.pullBackDivergent": "Your draft and Book version differ. Both have been kept.",
   "binder.pullBackReleased": "This Book is released. Its chapter has not been changed.",
   "binder.pullBackChanged": "The Book version changed. Check the chapter before trying again.",
