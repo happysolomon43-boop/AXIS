@@ -7,6 +7,7 @@ import type { ChapterSync } from "../sync/state.js";
 
 import { validateEditorDocument, type EditorDocument } from "./editor-document.js";
 import { validateParagraphLineage, type ParagraphLineage } from "./paragraph-lineage.js";
+import { projectDraftSceneHints, type DraftSceneHints } from "./scene-hints.js";
 import { projectDraftBlockUids, type WorkingDraftBlock } from "./paragraph-identity.js";
 
 export type DraftBlock = Pick<BlockRow, "ordinal" | "kind" | "text">;
@@ -107,13 +108,19 @@ export type EditorWorkingState = WorkingState & { editor_document: EditorDocumen
 
 export type EditorLineageState = EditorWorkingState & { paragraph_lineage: ParagraphLineage | null };
 
-export function getWorkingState(pool: Pool, owner: string, id: string): Promise<WorkingState>;
-export function getWorkingState(pool: Pool, owner: string, id: string, editorDocument: boolean): Promise<WorkingState | EditorWorkingState>;
-export function getWorkingState(pool: Pool, owner: string, id: string, editorDocument: "editor-lineage"): Promise<EditorLineageState>;
+export type DraftSceneHintsState = WorkingState & { draft_scene_hints: DraftSceneHints };
+type WorkingView = boolean | "editor-lineage" | "draft-scene-hints";
+type WorkingResult = WorkingState | EditorWorkingState | EditorLineageState | DraftSceneHintsState;
 
-export function getWorkingState(pool: Pool, owner: string, id: string, editorDocument: boolean | "editor-lineage"): Promise<WorkingState | EditorWorkingState | EditorLineageState>;
-export function getWorkingState(pool: Pool, owner: string, id: string, editorDocument: boolean | "editor-lineage" = false): Promise<WorkingState | EditorWorkingState | EditorLineageState> {
-  const lineageView = editorDocument === "editor-lineage";
+export function getWorkingState(pool: Pool, owner: string, id: string): Promise<WorkingState>;
+export function getWorkingState(pool: Pool, owner: string, id: string, view: boolean): Promise<WorkingState | EditorWorkingState>;
+export function getWorkingState(pool: Pool, owner: string, id: string, view: "editor-lineage"): Promise<EditorLineageState>;
+export function getWorkingState(pool: Pool, owner: string, id: string, view: "draft-scene-hints"): Promise<DraftSceneHintsState>;
+export function getWorkingState(pool: Pool, owner: string, id: string, view: WorkingView): Promise<WorkingResult>;
+export function getWorkingState(pool: Pool, owner: string, id: string, view: WorkingView = false): Promise<WorkingResult> {
+  const lineageView = view === "editor-lineage";
+  const hintsView = view === "draft-scene-hints";
+  const editorDocument = view === true || lineageView;
   return transaction(pool, readOnlyTransaction, async (client) => {
     if (!await findOwnedChapter(client, owner, id)) throw new AppError(404, "not_found", "Chapter not found");
     const detail = await readChapterDetail(client, id);
@@ -141,7 +148,8 @@ export function getWorkingState(pool: Pool, owner: string, id: string, editorDoc
       } catch { throw new Error("Invalid persisted draft paragraph lineage"); }
     }
     return { ...detail, sync, ...(editorDocument ? { editor_document: admitted } : {}),
-      ...(lineageView ? { paragraph_lineage: lineage } : {}), draft: draft === null ? null : {
+      ...(lineageView ? { paragraph_lineage: lineage } : {}),
+      ...(hintsView ? { draft_scene_hints: projectDraftSceneHints(detail.version, draft, detail.scenes) } : {}), draft: draft === null ? null : {
       ...draft, blocks: projectDraftBlockUids(detail.version!.content, draft.content, detail.blocks, draft.blocks),
     } };
   });

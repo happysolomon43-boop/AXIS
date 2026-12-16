@@ -43,6 +43,9 @@ jobs:
       - name: Install server
         working-directory: server
         run: npm ci --no-audit --no-fund
+      - name: D52 exact owner-scoped Draft scene hint projection and no-write gate
+        working-directory: server
+        run: npm test -- draft-scene-hints.api.test.ts
       - name: D50 strict length framing, authorized handles and bounded reply states
         working-directory: server
         run: npm test -- prompt-data.test.ts
