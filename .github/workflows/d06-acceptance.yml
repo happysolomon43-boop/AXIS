@@ -43,6 +43,9 @@ jobs:
       - name: Install server
         working-directory: server
         run: npm ci --no-audit --no-fund
+      - name: D40 private DOCX and EPUB mapping and reference gate
+        working-directory: server
+        run: npm test -- transfer-inventory-mapping.test.ts
       - name: D39 private import inventory and isolated atomicity proof
         working-directory: server
         run: npm test -- import-inventory.test.ts
