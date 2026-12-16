@@ -43,6 +43,9 @@ jobs:
       - name: Install server
         working-directory: server
         run: npm ci --no-audit --no-fund
+      - name: D39 private import inventory and isolated atomicity proof
+        working-directory: server
+        run: npm test -- import-inventory.test.ts
       - name: D38 offline typography source manifest and qualification gate
         run: node --test .github/scripts/font-qualification/measure.test.mjs
       - name: D36 bounded DOCX and EPUB adapter proof
@@ -103,7 +106,7 @@ jobs:
         working-directory: server
         run: |
           npm run migrate
-          test "$(psql "$DATABASE_URL" -Atc 'SELECT count(*) FROM schema_migrations')" = 20
+          test "$(psql "$DATABASE_URL" -Atc 'SELECT count(*) FROM schema_migrations')" = 21
           psql "$DATABASE_URL" -Atc 'SELECT row_to_json(named_cuts) FROM named_cuts' > "$RUNNER_TEMP/named_cuts-backup.jsonl"
           test "$(wc -l < "$RUNNER_TEMP/named_cuts-backup.jsonl" | tr -d ' ')" = "$(psql "$DATABASE_URL" -Atc 'SELECT count(*) FROM named_cuts')"
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c 'TRUNCATE series CASCADE'
@@ -111,7 +114,7 @@ jobs:
             psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1 -f "$f"
           done
           npm run migrate
-          test "$(psql "$DATABASE_URL" -Atc 'SELECT count(*) FROM schema_migrations')" = 20
+          test "$(psql "$DATABASE_URL" -Atc 'SELECT count(*) FROM schema_migrations')" = 21
       - name: D06 live preview proxy smoke and graceful shutdown
         run: node .github/scripts/d06-smoke.mjs
       - name: D07 live preview proxy smoke and graceful shutdown
@@ -224,7 +227,7 @@ jobs:
           npm --prefix client run build
           npm --prefix server run build
           npm --prefix server run migrate
-          test "$(psql "$DATABASE_URL" -Atc 'SELECT count(*) FROM schema_migrations')" = 20
+          test "$(psql "$DATABASE_URL" -Atc 'SELECT count(*) FROM schema_migrations')" = 21
       - name: Install isolated browser verification tooling
         run: |
           npm install --prefix "$RUNNER_TEMP/axis-browser" --no-audit --no-fund playwright@1.51.1
@@ -281,7 +284,7 @@ jobs:
           npm --prefix client run build
           npm --prefix server run build
           npm --prefix server run migrate
-          test "$(psql "$DATABASE_URL" -Atc 'SELECT count(*) FROM schema_migrations')" = 20
+          test "$(psql "$DATABASE_URL" -Atc 'SELECT count(*) FROM schema_migrations')" = 21
       - name: D29 isolated resolver, repository, API and read failure probe
         working-directory: server
         run: npm test -- chapter-range.test.ts chapter-range-repo.test.ts chapter-range.api.test.ts proof.chapter-range.test.ts
@@ -399,7 +402,7 @@ jobs:
         run: |
           npm --prefix server run migrate
           psql "$DATABASE_URL" -Atc 'SELECT filename FROM schema_migrations ORDER BY filename'
-          test "$(psql "$DATABASE_URL" -Atc 'SELECT count(*) FROM schema_migrations')" = 20
+          test "$(psql "$DATABASE_URL" -Atc 'SELECT count(*) FROM schema_migrations')" = 21
       - name: Install isolated browser and desktop tooling
         run: |
           npm install --prefix "$RUNNER_TEMP/axis-browser" --no-audit --no-fund playwright@1.51.1
