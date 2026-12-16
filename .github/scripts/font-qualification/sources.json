@@ -1,0 +1,266 @@
+{
+  "revision": "99c71a05dd6b9e1224bd42d3ecef52ad91f72f65",
+  "fixture_sha256": "fb6461f675e86cd8e20ebde40994132a4f00701fbe366a433b1ac7c363a27432",
+  "families": [
+    {
+      "id": "atkinsonhyperlegible",
+      "role": "modern",
+      "notice": {
+        "filename": "OFL.txt",
+        "sha256": "f32d22b3908fcad2c86a74000614ec22e6a7f66ea7e867e616026a27aebdc143",
+        "size": 4352,
+        "url": "https://raw.githubusercontent.com/google/fonts/99c71a05dd6b9e1224bd42d3ecef52ad91f72f65/ofl/atkinsonhyperlegible/OFL.txt"
+      },
+      "faces": [
+        {
+          "filename": "AtkinsonHyperlegible-Bold.ttf",
+          "sha256": "5a3b0c8cc8ca545155150b4512a1fa248298df121c50d6557e651e61fbdab92f",
+          "size": 55256,
+          "url": "https://raw.githubusercontent.com/google/fonts/99c71a05dd6b9e1224bd42d3ecef52ad91f72f65/ofl/atkinsonhyperlegible/AtkinsonHyperlegible-Bold.ttf",
+          "name": "Atkinson Hyperlegible",
+          "version": "Version 1.006; ttfautohint (v1.8.3)",
+          "axes": {},
+          "glyphs": 342,
+          "git_blob": "ca3f613847de62b8da83d2dab500ec391c8fe477"
+        },
+        {
+          "filename": "AtkinsonHyperlegible-BoldItalic.ttf",
+          "sha256": "7a46f1b0ef2f64b61065c1a6b5a11fcb9b019b44062d88ba121a083cc39e86bf",
+          "size": 55288,
+          "url": "https://raw.githubusercontent.com/google/fonts/99c71a05dd6b9e1224bd42d3ecef52ad91f72f65/ofl/atkinsonhyperlegible/AtkinsonHyperlegible-BoldItalic.ttf",
+          "name": "Atkinson Hyperlegible",
+          "version": "Version 1.006; ttfautohint (v1.8.3)",
+          "axes": {},
+          "glyphs": 342,
+          "git_blob": "2804fdb8f06c328afb96409d7498c6f5f287b79c"
+        },
+        {
+          "filename": "AtkinsonHyperlegible-Italic.ttf",
+          "sha256": "021beda4d3c6edfc78872e436d74009f9a1bcb294331908fe5747c61d3dcc514",
+          "size": 54892,
+          "url": "https://raw.githubusercontent.com/google/fonts/99c71a05dd6b9e1224bd42d3ecef52ad91f72f65/ofl/atkinsonhyperlegible/AtkinsonHyperlegible-Italic.ttf",
+          "name": "Atkinson Hyperlegible",
+          "version": "Version 1.006; ttfautohint (v1.8.3)",
+          "axes": {},
+          "glyphs": 342,
+          "git_blob": "9ee68183aed5bf84af3bd4eac52e3c723a02d5a5"
+        },
+        {
+          "filename": "AtkinsonHyperlegible-Regular.ttf",
+          "sha256": "7fb917c89019896d0b52ee84b7cbb3304c18cb90b19a62f5e32712bd23e97669",
+          "size": 54348,
+          "url": "https://raw.githubusercontent.com/google/fonts/99c71a05dd6b9e1224bd42d3ecef52ad91f72f65/ofl/atkinsonhyperlegible/AtkinsonHyperlegible-Regular.ttf",
+          "name": "Atkinson Hyperlegible",
+          "version": "Version 1.006; ttfautohint (v1.8.3)",
+          "axes": {},
+          "glyphs": 342,
+          "git_blob": "b3cc4200fcf09d600eac74002ab4ea65b404a536"
+        }
+      ]
+    },
+    {
+      "id": "atkinsonhyperlegiblenext",
+      "role": "chrome",
+      "notice": {
+        "filename": "OFL.txt",
+        "sha256": "aca6a428580965d2297d1b718042dd427c2a9443ece3b0d02d758e161e0c4030",
+        "size": 4431,
+        "url": "https://raw.githubusercontent.com/google/fonts/99c71a05dd6b9e1224bd42d3ecef52ad91f72f65/ofl/atkinsonhyperlegiblenext/OFL.txt"
+      },
+      "faces": [
+        {
+          "filename": "AtkinsonHyperlegibleNext-Italic[wght].ttf",
+          "sha256": "ce9cffed32742ad2d9238c561a93220385e5934cdc02b8eb4097a50efa957dc6",
+          "size": 123916,
+          "url": "https://raw.githubusercontent.com/google/fonts/99c71a05dd6b9e1224bd42d3ecef52ad91f72f65/ofl/atkinsonhyperlegiblenext/AtkinsonHyperlegibleNext-Italic%5Bwght%5D.ttf",
+          "name": "Atkinson Hyperlegible Next",
+          "version": "Version 2.001",
+          "axes": {
+            "wght": [
+              200.0,
+              400.0,
+              800.0
+            ]
+          },
+          "glyphs": 362,
+          "git_blob": null
+        },
+        {
+          "filename": "AtkinsonHyperlegibleNext[wght].ttf",
+          "sha256": "5a455d1cfa099b601ab70751bb9673e8fe1854dc4500c80e1a220d0d75e31745",
+          "size": 114552,
+          "url": "https://raw.githubusercontent.com/google/fonts/99c71a05dd6b9e1224bd42d3ecef52ad91f72f65/ofl/atkinsonhyperlegiblenext/AtkinsonHyperlegibleNext%5Bwght%5D.ttf",
+          "name": "Atkinson Hyperlegible Next",
+          "version": "Version 2.001",
+          "axes": {
+            "wght": [
+              200.0,
+              400.0,
+              800.0
+            ]
+          },
+          "glyphs": 362,
+          "git_blob": null
+        }
+      ]
+    },
+    {
+      "id": "atkinsonhyperlegiblemono",
+      "role": "mono",
+      "notice": {
+        "filename": "OFL.txt",
+        "sha256": "1ebb31cf7393164f20d10c1d48406cddb5314feff8465531cf1e4ba37e9dd740",
+        "size": 4436,
+        "url": "https://raw.githubusercontent.com/google/fonts/99c71a05dd6b9e1224bd42d3ecef52ad91f72f65/ofl/atkinsonhyperlegiblemono/OFL.txt"
+      },
+      "faces": [
+        {
+          "filename": "AtkinsonHyperlegibleMono-Italic[wght].ttf",
+          "sha256": "e18f523877530e4abe229df6a36d394326254da488a7f5abb9b7b5ea8f780cd4",
+          "size": 56364,
+          "url": "https://raw.githubusercontent.com/google/fonts/99c71a05dd6b9e1224bd42d3ecef52ad91f72f65/ofl/atkinsonhyperlegiblemono/AtkinsonHyperlegibleMono-Italic%5Bwght%5D.ttf",
+          "name": "Atkinson Hyperlegible Mono",
+          "version": "Version 2.001",
+          "axes": {
+            "wght": [
+              200.0,
+              200.0,
+              800.0
+            ]
+          },
+          "glyphs": 359,
+          "git_blob": "4b6dec4bfafa5aaceae12b78aeb16090bcd4d75a"
+        },
+        {
+          "filename": "AtkinsonHyperlegibleMono[wght].ttf",
+          "sha256": "5ce8b1698d1ded7dff2178c1a3ad159470085a58ea239e8b2cb88f4fb4a6f646",
+          "size": 53960,
+          "url": "https://raw.githubusercontent.com/google/fonts/99c71a05dd6b9e1224bd42d3ecef52ad91f72f65/ofl/atkinsonhyperlegiblemono/AtkinsonHyperlegibleMono%5Bwght%5D.ttf",
+          "name": "Atkinson Hyperlegible Mono",
+          "version": "Version 2.001",
+          "axes": {
+            "wght": [
+              200.0,
+              200.0,
+              800.0
+            ]
+          },
+          "glyphs": 359,
+          "git_blob": "d5208f64392e7e15624be4afff7f1283bbaf8069"
+        }
+      ]
+    },
+    {
+      "id": "newsreader",
+      "role": "literary",
+      "notice": {
+        "filename": "OFL.txt",
+        "sha256": "fdfad38143ec470553cae82a1e45320bdd1b9ec70415d37bd0171051d8a4ded8",
+        "size": 4394,
+        "url": "https://raw.githubusercontent.com/google/fonts/99c71a05dd6b9e1224bd42d3ecef52ad91f72f65/ofl/newsreader/OFL.txt"
+      },
+      "faces": [
+        {
+          "filename": "Newsreader-Italic[opsz,wght].ttf",
+          "sha256": "796668611f80b64d5adf182fde3b6f29ed83b4e7cbec7b96937e84ac01364792",
+          "size": 495684,
+          "url": "https://raw.githubusercontent.com/google/fonts/99c71a05dd6b9e1224bd42d3ecef52ad91f72f65/ofl/newsreader/Newsreader-Italic%5Bopsz%2Cwght%5D.ttf",
+          "name": "Newsreader",
+          "version": "Version 1.003",
+          "axes": {
+            "wght": [
+              200.0,
+              400.0,
+              800.0
+            ],
+            "opsz": [
+              6.0,
+              18.0,
+              72.0
+            ]
+          },
+          "glyphs": 564,
+          "git_blob": "d25879656a601d44c49836f9e773d100190c62e1"
+        },
+        {
+          "filename": "Newsreader[opsz,wght].ttf",
+          "sha256": "8a08d13f8a6c0d51be379a60af84f945f65369a67e509ee3c3bdcc421254d7c1",
+          "size": 451664,
+          "url": "https://raw.githubusercontent.com/google/fonts/99c71a05dd6b9e1224bd42d3ecef52ad91f72f65/ofl/newsreader/Newsreader%5Bopsz%2Cwght%5D.ttf",
+          "name": "Newsreader",
+          "version": "Version 1.003",
+          "axes": {
+            "wght": [
+              200.0,
+              400.0,
+              800.0
+            ],
+            "opsz": [
+              6.0,
+              18.0,
+              72.0
+            ]
+          },
+          "glyphs": 564,
+          "git_blob": "ad4a9a8c44ec328c80b61c773f1ba02f6b5ed292"
+        }
+      ]
+    },
+    {
+      "id": "literata",
+      "role": "warm",
+      "notice": {
+        "filename": "OFL.txt",
+        "sha256": "8742963604cd89dc81437811a850018fc03b2bfad686d7422c8235967c87614e",
+        "size": 4389,
+        "url": "https://raw.githubusercontent.com/google/fonts/99c71a05dd6b9e1224bd42d3ecef52ad91f72f65/ofl/literata/OFL.txt"
+      },
+      "faces": [
+        {
+          "filename": "Literata-Italic[opsz,wght].ttf",
+          "sha256": "d483dfaeba9cbf4ce71d32a52ee65df82f7e35b15fff8d1011cdb242d1fcd465",
+          "size": 902728,
+          "url": "https://raw.githubusercontent.com/google/fonts/99c71a05dd6b9e1224bd42d3ecef52ad91f72f65/ofl/literata/Literata-Italic%5Bopsz%2Cwght%5D.ttf",
+          "name": "Literata",
+          "version": "Version 3.103;gftools[0.9.29]",
+          "axes": {
+            "opsz": [
+              7.0,
+              12.0,
+              72.0
+            ],
+            "wght": [
+              200.0,
+              400.0,
+              900.0
+            ]
+          },
+          "glyphs": 1163,
+          "git_blob": null
+        },
+        {
+          "filename": "Literata[opsz,wght].ttf",
+          "sha256": "b41138c9373112f32abb589cc22e8674b06ed4048b0c513be922bdd26f274440",
+          "size": 955132,
+          "url": "https://raw.githubusercontent.com/google/fonts/99c71a05dd6b9e1224bd42d3ecef52ad91f72f65/ofl/literata/Literata%5Bopsz%2Cwght%5D.ttf",
+          "name": "Literata",
+          "version": "Version 3.103;gftools[0.9.29]",
+          "axes": {
+            "opsz": [
+              7.0,
+              12.0,
+              72.0
+            ],
+            "wght": [
+              200.0,
+              400.0,
+              900.0
+            ]
+          },
+          "glyphs": 1163,
+          "git_blob": null
+        }
+      ]
+    }
+  ]
+}
