@@ -5,7 +5,7 @@ import type {EditorView} from "prosemirror-view";
 import type {EditorDocument,ParagraphLineageRecord} from "../src/api/types";
 import {Editor} from "../src/editor/Editor";
 import {docToEditorDocument} from "../src/editor/model";
-import {CUT_MIME} from "../src/editor/paragraphClipboard";
+import {COPY_MIME,CUT_MIME} from "../src/editor/paragraphClipboard";
 import {mount,restoreClock} from "./lineageFixtures";
 import {ClipboardDouble,gesture,cutRun,select,start,end,D0,D1,D2,L0,O,P,Q,R,T,T2,head} from "./clipboardFixtures";
 function direct(document:EditorDocument=D0,lineage:ParagraphLineageRecord[]=L0){
@@ -166,4 +166,43 @@ test("a plain shortcut canceled by keyup, unrelated key or blur does not consume
       }finally{ui.unmount();}
     }
   }finally{mint.mockRestore();}
+});
+
+test("single whole paragraph COPY preserves source, and Undo/Redo carries the new private provenance",()=>{
+  const mint=vi.spyOn(crypto,"randomUUID").mockReturnValue(T);
+  const ui=direct(),v=ui.view;
+  try{
+    const data=new ClipboardDouble();
+    select(v,start(v,1),end(v,1));
+    expect(gesture(v,"copy",data).defaultPrevented).toBe(true);
+    expect(data.getData(COPY_MIME)).toBe("axis-copy-v1:"+T);
+    expect(data.getData(CUT_MIME)).toBe("");
+    expect(data.getData("text/html")).not.toContain(O);
+    expect(ui.changed).not.toHaveBeenCalled();
+    expect(docToEditorDocument(v.state.doc)).toEqual(D0);
+    select(v,end(v,3));expect(gesture(v,"paste",data).defaultPrevented).toBe(true);
+    const proof={kind:"copy",old_id:O,new_id:Q};
+    expect(docToEditorDocument(v.state.doc)).toEqual([...D0,{kind:"paragraph",text:"River.",paragraph_id:Q}]);
+    expect(ui.read()).toEqual([proof,...L0]);
+    act(()=>{undo(v.state,v.dispatch);});expect(ui.read()).toEqual(L0);
+    act(()=>{redo(v.state,v.dispatch);});expect(ui.read()).toEqual([proof,...L0]);
+    select(v,end(v,4));gesture(v,"paste",data);
+    expect(ui.read()).toEqual([proof,...L0]);
+  }finally{ui.unmount();mint.mockRestore();}
+});
+
+test.each(["changed bytes","plain override","source edited","new mount"])("copy cannot assert provenance after %s",mode=>{
+  const mint=vi.spyOn(crypto,"randomUUID").mockReturnValue(T);
+  let ui=direct();
+  try{
+    const data=new ClipboardDouble();
+    select(ui.view,start(ui.view,1),end(ui.view,1));
+    gesture(ui.view,"copy",data);
+    if(mode==="changed bytes")data.setData("text/plain","changed");
+    if(mode==="source edited")act(()=>ui.view.dispatch(ui.view.state.tr.insertText("!",end(ui.view,1))));
+    if(mode==="new mount"){ui.unmount();ui=direct();}
+    if(mode==="plain override")fireEvent.keyDown(ui.view.dom,{key:"V",code:"KeyV",ctrlKey:true,shiftKey:true});
+    select(ui.view,end(ui.view,3));gesture(ui.view,"paste",data);
+    expect(ui.read().every(r=>r.kind!=="copy")).toBe(true);
+  }finally{ui.unmount();mint.mockRestore();}
 });

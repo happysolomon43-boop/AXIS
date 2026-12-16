@@ -7,6 +7,7 @@ import { ParagraphLineageStep, canonicalLineage, checkParagraphLineage, lineageC
 
 import { docToEditorDocument, docToBlocks, serializeBlocks } from "./model";
 
+export const COPY_MIME = "application/x-axis-draft-copy";
 export const CUT_MIME = "application/x-axis-draft-cut";
 const prefix = "axis-cut-v1:";
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -121,7 +122,7 @@ export function planParagraphCut(state: EditorState): CutPlan | null {
   const nodes=run.map(c=>c.node),plain=nodes.map(n=>n.textContent).join("\n\n");
   return {from:run[0]!.start,to:run[run.length-1]!.end,nodes,plain,all:run.length===list.length};
 }
-export function planParagraphPaste(state:EditorState,episode:CutEpisode): {from:number;to:number}|null {
+export function planParagraphPaste(state:EditorState,episode:Pick<CutEpisode,"placeholderId">): {from:number;to:number}|null {
   const {selection,doc}=state;
   if(!(selection instanceof TextSelection)||!selection.empty||selection.ranges.length!==1)return null;
   const at=selection.$from;
@@ -202,7 +203,7 @@ export function prepareParagraphMove(state:EditorState,identity:Identity,authori
     const key=lineageKey(change.kind,change.key_id);
     if(!sameRecord(working.get(key)??null,change.after))continue;
     if(change.before===null)working.delete(key);
-    else if(live.has(change.before.new_id)&&(change.before.kind==="split"||!live.has(change.before.old_id)))working.set(key,change.before);
+    else if(live.has(change.before.new_id)&&(change.before.kind==="copy"?live.has(change.before.old_id):change.before.kind==="split"||!live.has(change.before.old_id)))working.set(key,change.before);
   }
   const expectedLineage=canonicalLineage(normalizeLineage(working,live));
   if(expectedLineage.length>1_000_000)throw new ParagraphAllocationError();
@@ -213,6 +214,25 @@ export function prepareParagraphMove(state:EditorState,identity:Identity,authori
   return closeAfter(result);
 }
 
+
+export function prepareParagraphCopy(state:EditorState,identity:Identity,source:Node,plan:{from:number;to:number}){
+  const actual=planParagraphPaste(state,{placeholderId:null});
+  if(!actual||actual.from!==plan.from||actual.to!==plan.to||
+    source.type.name!=="paragraph"||!source.textContent||!validId(source.attrs.block_uid)||
+    !children(state.doc).some(c=>c.node===source))throw new ParagraphAllocationError();
+  const new_id=identity.allocateClipboardId(),old_id:string=source.attrs.block_uid;
+  const duplicate=source.type.create({...source.attrs,block_uid:new_id},source.content,source.marks);
+  const tr=closeHistory(state.tr.replace(plan.from,plan.to,new Slice(Fragment.from(duplicate),0,0)));
+  tr.setSelection(TextSelection.create(tr.doc,plan.from+duplicate.nodeSize-1)).scrollIntoView();
+  const expected=[...children(state.doc).filter(c=>c.end<=plan.from).map(c=>c.node),duplicate,
+    ...children(state.doc).filter(c=>c.start>=plan.to).map(c=>c.node)];
+  const delta:LineageChange={kind:"copy",key_id:new_id,before:{kind:"copy",old_id,new_id},after:null};
+  const next=identity.prepareClipboard(state,tr,[delta]).state;
+  checkedPair(next,identity);
+  expectNodes(next.doc,expected);
+  if(!identity.lineage(next).some(r=>r.kind==="copy"&&r.old_id===old_id&&r.new_id===new_id))throw new ParagraphAllocationError();
+  return closeAfter(next);
+}
 
 // Native parsing keeps its slice shape and content; only untrusted paragraph
 // identity attributes are neutralized. History and private moves never enter here.

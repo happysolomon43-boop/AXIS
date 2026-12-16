@@ -58,7 +58,7 @@ function mapStart(pos:number,event:Event,transactions:readonly Transaction[],rep
   return repair.mapping.map(pos,1);
 }
 
-export function createParagraphIdentity(options?: DraftIdentityOptions): { initialize(doc: Node): Node; plugin: Plugin<LineageMap>; lineage(state:EditorState):ParagraphLineageRecord[]; prepareClipboard(state:EditorState,tr:Transaction,delta:readonly LineageChange[]):ReturnType<EditorState["applyTransaction"]> } {
+export function createParagraphIdentity(options?: DraftIdentityOptions): { initialize(doc: Node): Node; plugin: Plugin<LineageMap>; lineage(state:EditorState):ParagraphLineageRecord[]; allocateClipboardId():string; prepareClipboard(state:EditorState,tr:Transaction,delta:readonly LineageChange[]):ReturnType<EditorState["applyTransaction"]> } {
   const stored = new Set<string>(), issued = new Set<string>();
   const restoredIds = new Set(options?.restoredParagraphIds ?? []);
   const reservedIds = new Set((options?.restoredLineage??[]).flatMap(r=>[r.old_id,r.new_id]));
@@ -153,7 +153,7 @@ export function createParagraphIdentity(options?: DraftIdentityOptions): { initi
             if(!sameRecord(working.get(key)??null,change.after))continue;
             const prior=change.before;
             if(prior===null)working.delete(key);
-            else if(live.has(prior.new_id) && (prior.kind==="split" || !live.has(prior.old_id)))working.set(key,prior);
+            else if(live.has(prior.new_id) && (prior.kind==="copy" ? live.has(prior.old_id) : prior.kind==="split" || !live.has(prior.old_id)))working.set(key,prior);
           }
         }else if(!replay){
           const fresh=new Set(ids);
@@ -188,6 +188,10 @@ export function createParagraphIdentity(options?: DraftIdentityOptions): { initi
     },
   });
   return { initialize, plugin, lineage:state=>options?canonicalLineage(plugin.getState(state)!):[],
+    allocateClipboardId(){
+      if(!options)throw new ParagraphAllocationError();
+      return allocate(1)[0]!;
+    },
     prepareClipboard(state,tr,delta){
       if(!options || !tr.before.eq(state.doc) || !tr.docChanged || clipboard.has(tr))throw new ParagraphAllocationError();
       clipboard.set(tr,{state,delta});

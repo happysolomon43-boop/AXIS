@@ -14,7 +14,7 @@ import { blocksToDoc, editorDocumentToDoc, type EditorBlock } from "./model";
 import type { EditorDocument, ParagraphLineageRecord } from "../api/types";
 import { createParagraphIdentity, ParagraphAllocationError, type DraftIdentityOptions } from "./paragraphIdentity";
 
-import { CUT_MIME, createDraftClipboardAuthority, planParagraphCut, planParagraphPaste, prepareParagraphCut, prepareParagraphMove, neutralizePastedParagraphs } from "./paragraphClipboard";
+import { COPY_MIME, CUT_MIME, createDraftClipboardAuthority, planParagraphCut, planParagraphPaste, prepareParagraphCut, prepareParagraphMove, prepareParagraphCopy, neutralizePastedParagraphs } from "./paragraphClipboard";
 import { paragraphIds, sameLineage } from "./paragraphLineage";
 
 type Props = {
@@ -53,11 +53,12 @@ export function Editor({ blocks, editable, onDocChange, onReady, onDispose, draf
       identity.initialize(preparedDocument??(restoredDocument?editorDocumentToDoc(restoredDocument):blocksToDoc(initial.current)));
     const authority=draftIdentity?createDraftClipboardAuthority():null;
     let alive=true, generation=0, plainOverride=false;
+    let copied:{ticket:string; plain:string; source:Node; generation:number}|null=null;
     const lifecycle=new Plugin({
       view(view){
         return {
-          update(){if(!view.editable){authority?.invalidate();plainOverride=false;}},
-          destroy(){authority?.destroy();plainOverride=false;},
+          update(){if(!view.editable){authority?.invalidate();copied=null;plainOverride=false;}},
+          destroy(){authority?.destroy();copied=null;plainOverride=false;},
         };
       },
     });
@@ -71,7 +72,30 @@ export function Editor({ blocks, editable, onDocChange, onReady, onDispose, draf
       callbacks.current.onIdentityFailure?.();
       return true;
     }
+    function copyParagraph(view:EditorView,event:ClipboardEvent){
+      copied=null;
+      authority!.invalidate();
+      if(!editableNow(view))return false;
+      const prior=view.state, plan=planParagraphCut(prior), data=event.clipboardData;
+      if(!plan||plan.nodes.length!==1||!plan.plain.trim()||!data)return false;
+      const source=plan.nodes[0]!;
+      try{
+        const ticket="axis-copy-v1:"+authority!.reserveTicket().slice("axis-cut-v1:".length);
+        const neutral=source.type.create({...source.attrs,block_uid:null},source.content,source.marks);
+        const html=view.dom.ownerDocument.createElement("div");
+        html.appendChild(DOMSerializer.fromSchema(prior.schema).serializeNode(neutral,{document:view.dom.ownerDocument}));
+        data.setData("text/plain",plan.plain);
+        data.setData("text/html",html.innerHTML);
+        data.setData(COPY_MIME,ticket);
+        if(data.getData("text/plain")!==plan.plain||data.getData(COPY_MIME)!==ticket||
+          !editableNow(view)||view.state!==prior)return false;
+        copied={ticket,plain:plan.plain,source,generation};
+      }catch{return false;}
+      event.preventDefault();
+      return true;
+    }
     function cut(view:EditorView,event:ClipboardEvent){
+      copied=null;
       authority!.invalidate();
       if(!editableNow(view))return false;
       const prior=view.state, plan=planParagraphCut(prior);
@@ -108,15 +132,32 @@ export function Editor({ blocks, editable, onDocChange, onReady, onDispose, draf
     }
     function paste(view:EditorView,event:ClipboardEvent){
       const override=plainOverride;plainOverride=false;
-      if(!editableNow(view)||override)return false;
+      if(!editableNow(view)||override){copied=null;return false;}
       const data=event.clipboardData;
       if(!data||typeof data.getData!=="function")return false;
       const prior=view.state;
-      let ticket:string,plain:string;
+      let ticket:string,plain:string,copyTicket:string;
       try{
         if(!Array.from(data.types??[]).includes("text/plain"))return false;
-        ticket=data.getData(CUT_MIME);plain=data.getData("text/plain");
+        ticket=data.getData(CUT_MIME);plain=data.getData("text/plain");copyTicket=data.getData(COPY_MIME);
       }catch{return false;}
+      const offered=copied;
+      copied=null;
+      if(offered&&offered.ticket===copyTicket&&offered.plain===plain&&offered.generation===generation){
+        const plan=planParagraphPaste(prior,{placeholderId:null});
+        if(!plan)return false;
+        let next:EditorState;
+        try{
+          next=prepareParagraphCopy(prior,identity,offered.source,plan);
+          if(!editableNow(view)||view.state!==prior)throw new ParagraphAllocationError();
+        }catch{return reject(event);}
+        event.preventDefault();
+        authority!.invalidate();
+        generation++;
+        view.updateState(next);
+        notify(next);
+        return true;
+      }
       const episode=authority!.inspect(ticket,plain,generation,paragraphIds(prior.doc));
       if(episode===null)return false;
       const plan=planParagraphPaste(prior,episode);
@@ -135,7 +176,7 @@ export function Editor({ blocks, editable, onDocChange, onReady, onDispose, draf
     const draftClipboardProps=authority?{
       transformPasted:neutralizePastedParagraphs,
       handleDOMEvents:{
-        copy(){authority.invalidate();return false;},
+        copy:copyParagraph,
         cut,
         paste,
         keydown(_view:EditorView,event:KeyboardEvent){
@@ -174,8 +215,8 @@ export function Editor({ blocks, editable, onDocChange, onReady, onDispose, draf
         if (!applied.transactions.length) return;
         if(authority){
           const pairChanged=changed(prior,applied.state);
-          if(pairChanged){generation++;authority.invalidate();}
-          else if(transaction.getMeta("paste")===true)authority.invalidate();
+          if(pairChanged){generation++;authority.invalidate();copied=null;}
+          else if(transaction.getMeta("paste")===true){authority.invalidate();copied=null;}
           view.updateState(applied.state);
           if(pairChanged)notify(applied.state);
         }else{
@@ -188,7 +229,7 @@ export function Editor({ blocks, editable, onDocChange, onReady, onDispose, draf
     callbacks.current.onLineageReader?.(()=>identity.lineage(view.state));
     callbacks.current.onReady?.(view);
     return () => {
-      alive=false;authority?.destroy();plainOverride=false;
+      alive=false;authority?.destroy();copied=null;plainOverride=false;
       viewRef.current = null;
       view.destroy();
       callbacks.current.onDispose?.(view);

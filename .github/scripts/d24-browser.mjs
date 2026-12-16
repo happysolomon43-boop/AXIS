@@ -187,6 +187,26 @@ try{
    assert.ok(copyIds.some(id=>id.startsWith("dp_")&&!D2.some(x=>x.paragraph_id===id)));
    equal(copiedHead.paragraph_lineage,L0,"ordinary copy preserves unrelated lineage");
    await key("ctrl+z");await saved(f,D2,L0,"keyboard copy ordinary undo");
+   // D53: physical single-paragraph Copy/Paste is a separate capability.
+   const copyMime="application/x-axis-draft-copy";
+   await select(f,2,2);
+   const singleCopy=await gesture(f,"copy","ctrl+c");
+   assert.ok(singleCopy.types.includes(copyMime) && !singleCopy.types.includes(mime));
+   await saved(f,D2,L0,"D53 native Copy kept the source untouched");
+   await caret(f,3);
+   const singlePaste=await gesture(f,"paste","ctrl+v");
+   assert.ok(singlePaste.types.includes(copyMime) && !singlePaste.types.includes(mime));
+   await f.page.waitForFunction(()=>document.querySelector('[data-part="editor"]').children.length===5);
+   await f.page.waitForFunction(()=>document.querySelector('[data-surface="draft"]').dataset.autosave==="saved");
+   const one=await head(f.chapter), copyDoc=one.editor_document, fresh=copyDoc[4]?.paragraph_id;
+   assert.match(fresh,/^dp_/);
+   assert.ok(D2.every(x=>x.paragraph_id!==fresh));
+   equal(copyDoc,[...D2,p(D2[2].text,fresh)],"D53 copied exact paragraph with a fresh ID");
+   const nextLineage=[{kind:"copy",old_id:D2[2].paragraph_id,new_id:fresh},...L0];
+   await saved(f,copyDoc,nextLineage,"D53 physical copy saved private provenance");
+   await key("ctrl+z");await saved(f,D2,L0,"D53 native copy undo");
+   await key("ctrl+y");await saved(f,copyDoc,nextLineage,"D53 native copy redo");
+   await key("ctrl+z");await saved(f,D2,L0,"D53 restore fixture for inherited probes");
    await f.page.reload();await part(f.page,"chapter-open").first().click();await f.editor.waitFor();await texts(f,D2.map(x=>x.text));
    await awaitHead(f,D2,L0,"guarded head reopen");
    await f.context.close();f=null;

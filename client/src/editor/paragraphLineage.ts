@@ -17,7 +17,7 @@ const recordOrder = (a:RecordValue,b:RecordValue) =>
   compare(a.kind,b.kind)||compare(a.old_id,b.old_id)||compare(a.new_id,b.new_id);
 const changeOrder = (a:LineageChange,b:LineageChange) => compare(a.kind,b.kind)||compare(a.key_id,b.key_id);
 const validRecord = (v:unknown):v is RecordValue => exact(v,["kind","old_id","new_id"]) &&
-  (v.kind==="split" || v.kind==="merge") && id(v.old_id) && id(v.new_id) && v.old_id!==v.new_id;
+  (v.kind==="split" || v.kind==="merge" || v.kind==="copy") && id(v.old_id) && id(v.new_id) && v.old_id!==v.new_id;
 
 export function sameRecord(a:RecordValue|null,b:RecordValue|null):boolean {
   return a===b || (a!==null && b!==null && a.kind===b.kind && a.old_id===b.old_id && a.new_id===b.new_id);
@@ -30,12 +30,17 @@ export function checkParagraphLineage(records:unknown,document:EditorDocument):r
   if (!Array.isArray(records)||records.length===0||records.length>1_000_000) return false;
   const ids=new Set(document.flatMap(r=>r.paragraph_id===null?[]:[r.paragraph_id]));
   const splits=new Set<string>(),merges=new Set<string>();
+  const copies=new Map<string,string>();
   let previous:RecordValue|null=null;
   for(const record of records) {
     if(!validRecord(record)||(previous!==null&&recordOrder(previous,record)>=0)) return false;
-    if(record.kind==="split"){
+    if(record.kind!=="merge"){
       if(splits.has(record.new_id))return false;
       splits.add(record.new_id);
+      if(record.kind==="copy"){
+        if(!ids.has(record.old_id)||!record.new_id.startsWith("dp_"))return false;
+        copies.set(record.new_id,record.old_id);
+      }
     } else {
       if(merges.has(record.old_id)||ids.has(record.old_id))return false;
       merges.add(record.old_id);
@@ -43,10 +48,19 @@ export function checkParagraphLineage(records:unknown,document:EditorDocument):r
     if(!ids.has(record.new_id))return false;
     previous=record;
   }
+  const checked=new Set<string>();
+  for(const start of copies.keys()){
+    const path=new Set<string>();
+    for(let cursor:string|undefined=start;cursor!==undefined&&!checked.has(cursor);cursor=copies.get(cursor)){
+      if(path.has(cursor))return false;
+      path.add(cursor);
+    }
+    for(const key of path)checked.add(key);
+  }
   return true;
 }
 
-export const keyId = (r:RecordValue) => r.kind==="split" ? r.new_id : r.old_id;
+export const keyId = (r:RecordValue) => r.kind==="merge" ? r.old_id : r.new_id;
 export const lineageKey = (kind:RecordValue["kind"],key_id:string) => kind+":"+key_id;
 const recordKey = (r:RecordValue) => lineageKey(r.kind,keyId(r));
 export function lineageMap(records:readonly RecordValue[]):LineageMap {
@@ -66,8 +80,8 @@ export function normalizeLineage(map:LineageMap,live:ReadonlySet<string>):Lineag
   const result=new Map<string,RecordValue>();
   const targets=new Map<string,string>();
   for(const [key,r] of map) {
-    if(r.kind==="split"){
-      if(live.has(r.new_id))result.set(key,r);
+    if(r.kind!=="merge"){
+      if(live.has(r.new_id)&&(r.kind!=="copy"||live.has(r.old_id)))result.set(key,r);
     } else if(!live.has(r.old_id))targets.set(r.old_id,r.new_id);
   }
   const resolved=new Map<string,string|null>();
@@ -121,7 +135,7 @@ function checkedChanges(value:unknown):LineageChange[] {
   const changes:LineageChange[]=[];
   for(const item of value){
     if(!exact(item,["kind","key_id","before","after"])||
-       (item.kind!=="split"&&item.kind!=="merge")||!id(item.key_id))throw new RangeError("Invalid paragraph lineage step");
+       (item.kind!=="split"&&item.kind!=="merge"&&item.kind!=="copy")||!id(item.key_id))throw new RangeError("Invalid paragraph lineage step");
     const {kind,key_id,before,after}=item;
     const validSide=(r:unknown):r is RecordValue|null=>r===null||(validRecord(r)&&r.kind===kind&&keyId(r)===key_id);
     if(!validSide(before)||!validSide(after)||sameRecord(before,after))throw new RangeError("Invalid paragraph lineage step");

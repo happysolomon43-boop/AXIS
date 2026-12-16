@@ -2,7 +2,7 @@ import {act} from "@testing-library/react";
 import {TextSelection} from "prosemirror-state";
 import type {EditorView} from "prosemirror-view";
 import type {EditorDocument,ParagraphLineageRecord} from "../src/api/types";
-import {CUT_MIME} from "../src/editor/paragraphClipboard";
+import {COPY_MIME,CUT_MIME} from "../src/editor/paragraphClipboard";
 import {canonicalLineage,type LineageMap} from "../src/editor/paragraphLineage";
 import {stored} from "./lineageFixtures";
 export const O="b_000000000002",U="b_000000000003",X="b_000000000004";
@@ -21,7 +21,7 @@ export class ClipboardDouble{
   get types(){return Object.freeze([...this.values.keys()]);}
   getData(type:string){return this.values.get(type)??"";}
   setData(type:string,value:string){
-    if(type===this.fail||!["text/plain","text/html",CUT_MIME].includes(type)||value.length>1_000_000)throw Error("clipboard write refused");
+    if(type===this.fail||!["text/plain","text/html",CUT_MIME,COPY_MIME].includes(type)||value.length>1_000_000)throw Error("clipboard write refused");
     this.values.set(type,value);
   }
   clearData(){this.values.clear();}
