@@ -43,6 +43,9 @@ jobs:
       - name: Install server
         working-directory: server
         run: npm ci --no-audit --no-fund
+      - name: D47 exact owned live Snapshot cut resolution and isolation
+        working-directory: server
+        run: npm test -- resolve-snapshot-cut.test.ts
       - name: D41 private Scraps storage and exact capture acceptance
         working-directory: server
         run: npm test -- scraps-capture.test.ts
