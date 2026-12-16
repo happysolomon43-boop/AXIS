@@ -16,7 +16,7 @@ test("AXB-0247 AC1 real INSERT then one interrupted revision UPDATE rolls back e
   const before=await protectedState(pool),beforeGroups=await groups();
   expect(beforeGroups).toEqual([]);
   const beforeInventory=(await pool.query("SELECT filename FROM schema_migrations ORDER BY filename")).rows;
-  expect(beforeInventory).toHaveLength(20);
+  expect(beforeInventory).toHaveLength(21);
   let inserted=false,injections=0,rolledBack=false;
   const trace:string[]=[];
   const proxy=intercept(pool,async(sql,run)=>{
