@@ -6,12 +6,12 @@ import {fileURLToPath,pathToFileURL} from "node:url";
 import {parseArgs} from "node:util";
 
 const here=new URL("./",import.meta.url);
-const fonts={
+export const fonts={
   literary:{em:30,target:64,lh:[1.55,1.60],indent:1.4},
   modern:{em:28,target:56,lh:[1.75,1.80],indent:0},
   warm:{em:34,target:72,lh:[1.62,1.67],indent:0},
 };
-const sizes=[14,17,19,22,28],themes=["light","dark","sepia"],offsets=[-1,-0.5,0,0.5,1];
+export const sizes=[14,17,19,22,28],themes=["light","dark","sepia"],offsets=[-1,-0.5,0,0.5,1];
 const sha=b=>createHash("sha256").update(b).digest("hex");
 
 export function inspectLengths(lines,target) {
@@ -51,33 +51,8 @@ function verifyFirst(assets){
   return receipt;
 }
 
-async function measure(assets, browserModule){
-  const receipt=verifyFirst(assets);
-  if(!browserModule)throw new Error("browser_module_required");
-  const manifest=JSON.parse(await readFile(new URL("sources.json",here),"utf8"));
-  const sample=await readFile(new URL("golden.txt",here));
-  if(sha(sample)!==receipt.fixture_sha256||manifest.revision!==receipt.revision)throw new Error("asset_verification_failed");
-  const roleFonts={};
-  let css="";
-  for(const family of manifest.families){
-    if(!(family.role in fonts))continue;
-    const normal=family.faces.find(x=>family.role==="modern"?x.filename.endsWith("-Regular.ttf"):!x.filename.includes("-Italic"));
-    const id=family.id+"/"+normal.filename;
-    const font=await readFile(resolve(assets,id));
-    if(sha(font)!==normal.sha256||receipt.assets.find(x=>x.asset===id)?.sha256!==normal.sha256)throw new Error("asset_verification_failed");
-    const weight=normal.axes.wght?[normal.axes.wght[0],normal.axes.wght[2]].join(" "):"400";
-    css+='@font-face{font-family:'+family.role+';src:url(data:font/ttf;base64,'+font.toString("base64")+') format(truetype);font-weight:'+weight+';font-display:swap}';
-    roleFonts[family.role]={asset:id,sha256:normal.sha256};
-  }
-  if(Object.keys(roleFonts).length!==3)throw new Error("asset_verification_failed");
-  const {chromium}=await import(pathToFileURL(resolve(browserModule)).href);
-  const b=await chromium.launch({headless:true});
-  let hostRequests=0;
-  try{
-    const page=await b.newPage({viewport:{width:1600,height:1100}});
-    await page.route(/^https?:\/\//,async route=>{hostRequests++;await route.abort();});
-    await page.setContent("<style>"+css+"body{margin:0}p{margin:0;white-space:pre-wrap;hyphens:none;text-wrap:pretty}</style><article></article>");
-    const cases=await page.evaluate(async({fonts,source,sizes,themes,offsets})=>{
+export async function measureColumns(page,source){
+  return page.evaluate(async({fonts,source,sizes,themes,offsets})=>{
       const article=document.querySelector("article");
       const results=[];
       for(const [profile,cfg] of Object.entries(fonts)){
@@ -110,7 +85,36 @@ async function measure(assets, browserModule){
         }
       }
       return results;
-    },{fonts,source:sample.toString("utf8"),sizes,themes,offsets});
+    },{fonts,source,sizes,themes,offsets});
+}
+
+async function measure(assets, browserModule){
+  const receipt=verifyFirst(assets);
+  if(!browserModule)throw new Error("browser_module_required");
+  const manifest=JSON.parse(await readFile(new URL("sources.json",here),"utf8"));
+  const sample=await readFile(new URL("golden.txt",here));
+  if(sha(sample)!==receipt.fixture_sha256||manifest.revision!==receipt.revision)throw new Error("asset_verification_failed");
+  const roleFonts={};
+  let css="";
+  for(const family of manifest.families){
+    if(!(family.role in fonts))continue;
+    const normal=family.faces.find(x=>family.role==="modern"?x.filename.endsWith("-Regular.ttf"):!x.filename.includes("-Italic"));
+    const id=family.id+"/"+normal.filename;
+    const font=await readFile(resolve(assets,id));
+    if(sha(font)!==normal.sha256||receipt.assets.find(x=>x.asset===id)?.sha256!==normal.sha256)throw new Error("asset_verification_failed");
+    const weight=normal.axes.wght?[normal.axes.wght[0],normal.axes.wght[2]].join(" "):"400";
+    css+='@font-face{font-family:'+family.role+';src:url(data:font/ttf;base64,'+font.toString("base64")+') format(truetype);font-weight:'+weight+';font-display:swap}';
+    roleFonts[family.role]={asset:id,sha256:normal.sha256};
+  }
+  if(Object.keys(roleFonts).length!==3)throw new Error("asset_verification_failed");
+  const {chromium}=await import(pathToFileURL(resolve(browserModule)).href);
+  const b=await chromium.launch({headless:true});
+  let hostRequests=0;
+  try{
+    const page=await b.newPage({viewport:{width:1600,height:1100}});
+    await page.route(/^https?:\/\//,async route=>{hostRequests++;await route.abort();});
+    await page.setContent("<style>"+css+"body{margin:0}p{margin:0;white-space:pre-wrap;hyphens:none;text-wrap:pretty}</style><article></article>");
+    const cases=await measureColumns(page,sample.toString("utf8"));
     if(hostRequests!==0)throw new Error("font_host_request");
     const summary=cases.map(({lengths,...row})=>({...row,...inspectLengths(lengths,row.target),font_sha256:roleFonts[row.profile].sha256}));
     const nominal=summary.filter(row=>row.delta===0);

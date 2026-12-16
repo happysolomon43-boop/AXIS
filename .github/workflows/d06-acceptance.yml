@@ -64,6 +64,8 @@ jobs:
       - name: D39 private import inventory and isolated atomicity proof
         working-directory: server
         run: npm test -- import-inventory.test.ts
+      - name: D51 typography measurement completeness, thresholds and no-activation gate
+        run: node --test .github/scripts/font-qualification/qualify-served.test.mjs
       - name: D38 offline typography source manifest and qualification gate
         run: node --test .github/scripts/font-qualification/measure.test.mjs
       - name: D36 bounded DOCX and EPUB adapter proof
