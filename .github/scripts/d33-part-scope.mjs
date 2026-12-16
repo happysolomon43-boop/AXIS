@@ -10,7 +10,7 @@ export async function verifyD33PartScope({browser,output,seed,mutate,book,part,r
   await mutate({action:"create",name:"Second Part",first_chapter_id:C,last_chapter_id:D});
   const result=[];
   for(const touch of [false,true]){
-    const ctx=await browser.newContext({viewport:{width:1360,height:940},hasTouch:touch,forcedColors:"active",reducedMotion:"reduce"});
+    const ctx=await browser.newContext({viewport:null,hasTouch:touch,forcedColors:"active",reducedMotion:"reduce"});
     await ctx.addInitScript(id=>localStorage.setItem("axis.lastSeriesId",id),S);
     await ctx.tracing.start({screenshots:true,snapshots:true});
     const page=await ctx.newPage(), root=book(page,K);
