@@ -13,6 +13,7 @@ import { copy } from "../copy";
 import type { CompareChoice } from "./ComparePage";
 import { chooseComparePair, chooseCompareHeadPair } from "./comparePair";
 import { formatVersionDate, previewBlocks, sourceWord, wordsLabel } from "./historyFormat";
+import { HistoryReasonButton, historyReason } from "./HistoryReasonButton";
 
 export type RestoreOutcome = { version_id: string; checkpoint_version_id: string | null; draft_current: boolean };
 export type OnRestored = (outcome: RestoreOutcome) => "applied" | "kept";
@@ -237,9 +238,10 @@ function MountedHistory({ chapterId, seriesId, refreshToken = 0, timeZone, locke
   const namingRef = useRef<Naming | null>(null);
   const [nameStatus, setNameStatus] = useState("");
   const formId = useId();
+  const reasonGroup = useId();
   const form = useRef<HTMLFormElement>(null);
   const input = useRef<HTMLInputElement>(null);
-  const cancel = useRef<HTMLButtonElement>(null);
+  const cancel = useRef<HTMLButtonElement|null>(null);
   const opener = useRef<HTMLButtonElement | null>(null);
   const focusNext = useRef<{ kind: "input" | "cancel" | "opener" | "row"; id?: string } | null>(null);
   const live = useRef(false);
@@ -603,8 +605,13 @@ function MountedHistory({ chapterId, seriesId, refreshToken = 0, timeZone, locke
   const busyNaming = naming?.phase === "pending";
   const busyLabel=labelUI.phase==="mutating"||labelUI.phase==="checking";
   const lifecycleInert=labelUI.phase!=="idle"||naming!==null||restore!==null;
+  const reasonState={label:labelUI.phase,restore:restore!==null,naming:naming?.phase??null};
+  const formReason=historyReason("form",!!busyNaming,reasonState);
   function labelButton(part:string,label:string,inert:boolean,onClick:()=>void) {
-    return <button type="button" className="ax-button ax-button--quiet ax-history__snapshot-action ax-history__lifecycle-action" data-part={part} aria-disabled={inert||undefined} onClick={()=>{if(!inert)onClick();}}><span className="ax-history__snapshot-action-label">{label}</span></button>;
+    const reason=historyReason(part==="snapshot-lifecycle-check"?"check":"label",inert,reasonState);
+    return <HistoryReasonButton type="button" className="ax-button ax-button--quiet ax-history__snapshot-action ax-history__lifecycle-action"
+      data-part={part} aria-disabled={inert||undefined} reasonGroup={reasonGroup} reason={reason}
+      onClick={()=>{if(!inert)onClick();}}><span className="ax-history__snapshot-action-label">{label}</span></HistoryReasonButton>;
   }
   const catalogueRows = list.state === "ready" ? list.history.versions : null;
   const hasCompare = !!(onCompare || onCompareHead);
@@ -638,10 +645,12 @@ function MountedHistory({ chapterId, seriesId, refreshToken = 0, timeZone, locke
   const targetEligible = list.state === "ready" && naming && list.history.versions.some(row =>
     row.id === naming.id && row.l_seq === naming.cut && eligible(row));
   function nameAction(item: HistoryItem) {
-    return <button type="button" data-part="snapshot-name-action" data-target-version={item.id}
+    const inert=labelUI.phase!=="idle"||restore!==null||busyNaming||naming?.phase==="settled";
+    return <HistoryReasonButton type="button" data-part="snapshot-name-action" data-target-version={item.id}
       className="ax-button ax-button--quiet ax-history__snapshot-action"
-      aria-label={copy["history.snapshot.actionLabel"](item.version_no)} aria-disabled={labelUI.phase !== "idle" || restore!==null || busyNaming || naming?.phase === "settled" || undefined}
-      onClick={event => openNaming(item, event.currentTarget)}><span>{copy["history.snapshot.action"]}</span></button>;
+      aria-label={copy["history.snapshot.actionLabel"](item.version_no)} aria-disabled={inert||undefined}
+      reasonGroup={reasonGroup} reason={historyReason("open",inert,reasonState)}
+      onClick={event => openNaming(item, event.currentTarget)}><span>{copy["history.snapshot.action"]}</span></HistoryReasonButton>;
   }
   return (
     <section ref={root} className="ax-history" data-surface="history" data-state={list.state} data-snapshot-lifecycle={labelUI.phase} tabIndex={-1}>
@@ -694,10 +703,11 @@ function MountedHistory({ chapterId, seriesId, refreshToken = 0, timeZone, locke
           </p>}
           <div className="ax-history__snapshot-form-actions">
             {naming.phase !== "settled" && (busyNaming || (!naming.noRetry && targetEligible)) &&
-              <button type="submit" className="ax-button ax-button--secondary" data-part="snapshot-name-submit"
-                aria-disabled={busyNaming || undefined}><span>{copy["history.snapshot.action"]}</span></button>}
-            <button ref={cancel} type="button" className="ax-button ax-button--quiet" data-part="snapshot-name-cancel"
-              aria-disabled={busyNaming || undefined} onClick={closeNaming}><span>{copy["history.snapshot.cancel"]}</span></button>
+              <HistoryReasonButton type="submit" className="ax-button ax-button--secondary" data-part="snapshot-name-submit"
+                aria-disabled={busyNaming || undefined} reasonGroup={reasonGroup} reason={formReason}><span>{copy["history.snapshot.action"]}</span></HistoryReasonButton>}
+            <HistoryReasonButton focusRef={cancel} type="button" className="ax-button ax-button--quiet" data-part="snapshot-name-cancel"
+              aria-disabled={busyNaming || undefined} reasonGroup={reasonGroup} reason={formReason}
+              onClick={closeNaming}><span>{copy["history.snapshot.cancel"]}</span></HistoryReasonButton>
           </div>
         </form>}
         <p data-part="snapshot-name-status" role="status" className="ax-history__snapshot-status">{nameStatus}</p>

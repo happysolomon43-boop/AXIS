@@ -444,6 +444,9 @@ jobs:
       - name: D44 native Parts reasons, request boundary, focus and narrow viewport evidence
         run: |
           node -e 'const a=require(process.env.RUNNER_TEMP+"/axis-d31-browser/d44-part-reasons.json"); if(!a.ownNotice||!a.oneAdmittedWrite||!a.noInertWrites||!a.focusRetained||!a.retiredAnchor||!a.forcedColors||Math.min(a.wideContrast,a.narrowContrast)<4.5||a.zoom.measured.width!==320||Math.abs(a.zoom.measured.dpr/a.zoom.initial.dpr-2)>.025)process.exit(1)'
+      - name: D45 native History reasons, held naming, label re-check and narrow viewport evidence
+        run: |
+          node -e 'const a=require(process.env.RUNNER_TEMP+"/axis-d31-browser/d45-history-reasons.json"); if(!a.heldName||!a.zeroInertWrites||a.manualReads!==2||!a.oneLabelAttempt||!a.focus||!a.cleanup||!a.forcedColors||Math.min(a.wideContrast,a.narrowContrast)<4.5||a.zoom.measured.width!==320||Math.abs(a.zoom.measured.dpr/a.zoom.initial.dpr-2)>.025)process.exit(1)'
       - name: Retain actual D31 evidence
         if: always()
         uses: actions/upload-artifact@v4
