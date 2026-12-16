@@ -37,8 +37,9 @@ export async function verifyD37Settings({ browser, output, series, bookId, chapt
       const open = book.locator('[data-chapter-id="' + chapterId + '"] [data-part="chapter-open"]');
       const toggle = book.locator('[data-part="book-toggle"]');
       await toggle.waitFor();
-      if (!await open.isVisible()) await toggle.click();
-      await open.click();
+      if (await toggle.getAttribute("aria-expanded") === "false") await toggle.click();
+      await open.waitFor();
+      await open.press("Enter");
       await editor.waitFor();
     }
     async function enter(byKey) {
