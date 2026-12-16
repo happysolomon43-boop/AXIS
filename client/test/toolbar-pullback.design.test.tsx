@@ -25,12 +25,17 @@ test("AXB-0195 AC2/3 stable native slot, tooltip and focused action fallback ret
   expect(button).toHaveAccessibleName("Pull back to Draft");expect(button).not.toHaveAttribute("aria-describedby");
   act(()=>button.focus());fireEvent.click(button);
   expect(button).toHaveAccessibleName("Pulling back...");expect(button).toHaveAccessibleDescription("Pulling back...");
+  const tooltipId=button.getAttribute("aria-describedby")!;
+  const ownTooltip=document.getElementById(tooltipId);
+  expect(ownTooltip).toHaveAttribute("role","tooltip");expect(ownTooltip).toBeVisible();
   expect(button).toHaveFocus();expect(ui.view.editable).toBe(false);
   fireEvent.keyDown(button,{key:"Escape"});expect(button).toHaveFocus();
   await act(async()=>post.resolve(reply(success)));
   await waitFor(()=>expect(button).not.toBeInTheDocument());expect(ui.view.dom).toHaveFocus();
   expect(ui.view.state.doc).toBe(doc);expect(ui.view.state.selection.eq(selection)).toBe(true);expect(observed.ready).toBe(1);
-  expect(document.querySelector('[role="tooltip"]')).toBeNull();
+  expect(ownTooltip).not.toBeInTheDocument();
+  expect(document.getElementById(tooltipId)).toBeNull();
+  expect(document.querySelector('[role="tooltip"]:not([hidden])')).toBeNull();
 });
 test("DCON-023 stylesheet uses only existing tokens, action-scoped sizing, focus and responsive rules",()=>{
   const css=readFileSync("src/styles/draft-pullback.css","utf8"),tokens=readFileSync("src/styles/tokens.css","utf8");

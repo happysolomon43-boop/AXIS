@@ -10,6 +10,7 @@ import {verifyD37Settings} from "./d37-device-settings.mjs";
 import {verifyD41Pad} from "./d41-pad-capture.mjs";
 import {verifyD42DeviceDraft} from "./d42-device-draft.mjs";
 import {verifyD43MenuReasons} from "./d43-menu-reasons.mjs";
+import {verifyD44PartReasons} from "./d44-part-reasons.mjs";
 import {withPreview} from "./preview-smoke.mjs";
 
 const {chromium}=await import(pathToFileURL(process.env.AXIS_BROWSER_MODULE).href);
@@ -282,5 +283,8 @@ await withPreview(async()=>{
     await verifyD42DeviceDraft({browser:nativeBrowser,output,series:S,bookId:K2,chapterId:d42Chapter,desktopZoom,prepareDesktop});
     await seed();
     await verifyD43MenuReasons({browser:nativeBrowser,output,series:S,bookId:K,first:A,second:B,desktopZoom,prepareDesktop});
+    await seed();
+    await mutate({action:"create",name:"D44 Part",first_chapter_id:B,last_chapter_id:A});
+    await verifyD44PartReasons({browser:nativeBrowser,output,series:S,bookId:K,desktopZoom,prepareDesktop});
   }finally{await nativeBrowser.close();await writeFile(join(output,"measurements.json"),JSON.stringify(report,null,2));}
 });
