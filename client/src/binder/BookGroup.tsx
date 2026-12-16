@@ -11,6 +11,8 @@ import { ChapterRangeContext } from "./chapterRange";
 import { chapterRowName } from "./format";
 import { usePartCatalogue } from "./parts";
 import { PartControls } from "./PartControls";
+import { ReasonTooltip } from "../components/ReasonTooltip";
+import { getScopeConfirmReason } from "./scopeConfirmReason";
 
 type ChapterList = { state: "loading" | "failed" } | { state: "ready"; items: RevisionChapterListItem[] };
 type GroupState = { list: ChapterList; expanded: boolean; adding: boolean; addFailed: boolean; selectedId: string | null };
@@ -185,6 +187,8 @@ export function BookGroup({ book, seriesId, ownerId, visible, initiallyExpanded,
   const rangeSection = useRef<HTMLElement>(null);
   const rangeStart = useRef<HTMLSelectElement>(null);
   const rangeRefresh = useRef<HTMLButtonElement>(null);
+  const rangeConfirm = useRef<HTMLButtonElement>(null);
+  const rangeConfirmReasonId = useId(), bookConfirmReasonId = useId();
   const focusRangeStart = useRef(false);
   const lastRangeFocus = useRef<HTMLElement|null>(null);
   const activeRange = range?.state?.bookId === book.id ? range.state : null;
@@ -649,6 +653,8 @@ export function BookGroup({ book, seriesId, ownerId, visible, initiallyExpanded,
       : copy[`binder.range.${visibleRange.phase}`];
   const bookEligible = !!range?.scopeVisible && expanded && list.state === "ready";
   const visibleBook = bookEligible ? activeBook : null;
+  const rangeReason = getScopeConfirmReason("range",visibleRange?.phase);
+  const bookReason = getScopeConfirmReason("book",visibleBook?.phase);
   const bookStatus = visibleBook === null ? null : visibleBook.phase === "editing"
     ? copy["binder.bookScope.candidateCount"](visibleBook.expectedIds.length)
     : visibleBook.phase === "confirmed"
@@ -827,9 +833,11 @@ export function BookGroup({ book, seriesId, ownerId, visible, initiallyExpanded,
                 if (!currentRangeIds() || rangeRef.current?.state?.bookId !== book.id || rangeRef.current.state.phase !== "changed") return;
                 clearRange(false); focusOrigin(false); void read(true);
               }}>{copy["binder.range.refresh"]}</button> :
-              <button type="button" data-part="range-confirm" className="ax-button ax-button--secondary ax-range__action"
+              <button ref={rangeConfirm} type="button" data-part="range-confirm" className="ax-button ax-button--secondary ax-range__action"
+                aria-describedby={rangeReason ? rangeConfirmReasonId : undefined}
                 aria-disabled={visibleRange.phase === "checking" || visibleRange.phase === "confirmed" || undefined}
                 onClick={confirmRange}>{copy[visibleRange.phase === "failed" ? "binder.range.retry" : "binder.range.confirm"]}</button>}
+            {rangeReason && <ReasonTooltip anchor={rangeConfirm} active reason={copy[rangeReason]} descriptionId={rangeConfirmReasonId} />}
             <button type="button" data-part="range-clear" className="ax-button ax-button--quiet ax-range__action"
               onClick={()=>clearRange()}>{copy["binder.range.clear"]}</button>
           </div>
@@ -858,8 +866,10 @@ export function BookGroup({ book, seriesId, ownerId, visible, initiallyExpanded,
                 clearBook(false); focusOrigin(false); void read(true);
               }}>{copy["binder.bookScope.refresh"]}</button> :
               <button key="confirm" ref={bookConfirm} type="button" data-part="book-scope-confirm" className="ax-button ax-button--secondary ax-range__action"
+                aria-describedby={bookReason ? bookConfirmReasonId : undefined}
                 aria-disabled={visibleBook.phase === "checking" || visibleBook.phase === "confirmed" || undefined}
                 onClick={confirmBook}>{copy[visibleBook.phase === "failed" ? "binder.bookScope.retry" : "binder.bookScope.confirm"]}</button>}
+            {bookReason && <ReasonTooltip anchor={bookConfirm} active reason={copy[bookReason]} descriptionId={bookConfirmReasonId} />}
             <button type="button" data-part="book-scope-clear" className="ax-button ax-button--quiet ax-range__action"
               onClick={()=>clearBook()}>{copy["binder.bookScope.clear"]}</button>
           </div>

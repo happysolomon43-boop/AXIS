@@ -5,6 +5,7 @@ import {join} from "node:path";
 import {pathToFileURL} from "node:url";
 import {randomUUID} from "node:crypto";
 import {verifyD33PartScope} from "./d33-part-scope.mjs";
+import {verifyD34BinderReasons} from "./d34-binder-reasons.mjs";
 import {withPreview} from "./preview-smoke.mjs";
 
 const {chromium}=await import(pathToFileURL(process.env.AXIS_BROWSER_MODULE).href);
@@ -260,5 +261,6 @@ await withPreview(async()=>{
     await mutate({action:"ungroup",part_id:nativeCatalogue.parts[0].id});
     assert.deepEqual(protectedState(),before);report.protectedStateUnchanged=true;
     await verifyD33PartScope({browser:nativeBrowser,output,seed,mutate,book,part,row,desktopZoom,S,K,B,A,C,D});
+    await verifyD34BinderReasons({browser:nativeBrowser,output,seed,book,part,desktopZoom,S,K});
   }finally{await nativeBrowser.close();await writeFile(join(output,"measurements.json"),JSON.stringify(report,null,2));}
 });
