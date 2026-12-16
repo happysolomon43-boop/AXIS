@@ -6,7 +6,7 @@ import {ack,allocate,conflict,joined,joinAt,mergeLineage,mount,O,P,Q,raw,refusal
 type UI=ReturnType<typeof mount>;
 // DL-1 preserves the existing D21 structural hooks; DL-6 does not enumerate
 // the inherited draft-head, autosave-dot, page, leaf and leaf-edge hooks.
-const allowed=new Set("editor-host editor reading read-failure try-again toolbar version-chip save send status write-failure only-here copy-chapter check-again autosave conflict reload-latest keep-mine conflict-copy reload-failure snapshot snapshot-form snapshot-name snapshot-submit snapshot-cancel snapshot-status snapshot-failure snapshot-check-again snapshot-return editor-identity-failure draft-head autosave-dot page leaf leaf-edge".split(" "));
+const allowed=new Set("editor-host editor reading read-failure try-again toolbar version-chip save send status write-failure only-here copy-chapter check-again autosave conflict reload-latest keep-mine conflict-copy reload-failure snapshot snapshot-form snapshot-name snapshot-submit snapshot-cancel snapshot-status snapshot-failure snapshot-check-again snapshot-return editor-identity-failure draft-head autosave-dot page leaf leaf-edge device-draft-risk device-draft-risk-note".split(" "));
 function drawing(ui:UI,state:string,dot:boolean,text="",alerts:string[]=[]){
   expect(ui.root).toHaveAttribute("data-autosave",state);
   const autosave=ui.part("autosave");
@@ -41,12 +41,16 @@ test.each([false,true])("DL-4 clean, pending, saving, saved and local rejection;
     expect(v.state.doc.textContent).toContain(writer);
   }finally{ui.unmount();restoreClock();}
 });
-test.each([false,true])("DL-4 failed 400 and network, no extra drawing; reduced motion %s",async reduce=>{
+test.each([false,true])("DL-4 failed 400 and network, one exact D42 risk announcement; reduced motion %s",async reduce=>{
   for(const failure of [refusal,"network" as const]){
     motion(reduce);allocate();const ui=mount({status:200,body:stored()},failure);
     try{await ui.loaded();fakeClock();const v=ui.view();splitAt(v);joinAt(v);drawing(ui,"pending",true);
       const doc=v.state.doc,sel=v.state.selection;await advance(2000);
-      drawing(ui,"failed",true,"The draft could not be saved.");expect(v.state.doc).toBe(doc);expect(v.state.selection.eq(sel)).toBe(true);expect(v.dom).toHaveFocus();
+      drawing(ui,"failed",true,"The draft could not be saved.",["device-draft-risk-note"]);
+      expect(ui.part("autosave")).toHaveAttribute("aria-hidden","true");
+      expect(ui.part("device-draft-risk")).toHaveAttribute("data-kept","false");
+      expect(ui.part("device-draft-risk-note")).toHaveTextContent("Not saved to Axis. The latest text is only in this window.");
+      expect(v.state.doc).toBe(doc);expect(v.state.selection.eq(sel)).toBe(true);expect(v.dom).toHaveFocus();
     }finally{ui.unmount();restoreClock();}
   }
 });
