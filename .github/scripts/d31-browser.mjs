@@ -11,7 +11,8 @@ import {verifyD41Pad} from "./d41-pad-capture.mjs";
 import {verifyD42DeviceDraft} from "./d42-device-draft.mjs";
 import {verifyD43MenuReasons} from "./d43-menu-reasons.mjs";
 import {verifyD44PartReasons} from "./d44-part-reasons.mjs";
-import {withPreview} from "./preview-smoke.mjs";
+import {verifyD45HistoryReasons} from "./d45-history-reasons.mjs";
+import {withPreview,writeGuard} from "./preview-smoke.mjs";
 
 const {chromium}=await import(pathToFileURL(process.env.AXIS_BROWSER_MODULE).href);
 const output=join(process.env.RUNNER_TEMP,"axis-d31-browser");
@@ -286,5 +287,12 @@ await withPreview(async()=>{
     await seed();
     await mutate({action:"create",name:"D44 Part",first_chapter_id:B,last_chapter_id:A});
     await verifyD44PartReasons({browser:nativeBrowser,output,series:S,bookId:K,desktopZoom,prepareDesktop});
+    await seed();
+    const h45=await api("POST","/books/"+K+"/chapters",201,{content:"D45 first saved version."});
+    const h45older=await api("POST","/chapters/"+h45.chapter.id+"/versions",201,{content:"D45 first explicitly saved version.",...writeGuard(h45.version.id)});
+    const h45newer=await api("POST","/chapters/"+h45.chapter.id+"/versions",201,{content:"D45 second explicitly saved version.",...writeGuard(h45older.version.id)});
+    await api("POST","/series/"+S+"/named-cuts",201,{kind:"snapshot",chapter_id:h45.chapter.id,version_id:h45older.version.id,name:"D45 older snapshot"});
+    await verifyD45HistoryReasons({browser:nativeBrowser,output,series:S,bookId:K,chapterId:h45.chapter.id,
+      older:h45older.version.id,newer:h45newer.version.id,desktopZoom,prepareDesktop});
   }finally{await nativeBrowser.close();await writeFile(join(output,"measurements.json"),JSON.stringify(report,null,2));}
 });
