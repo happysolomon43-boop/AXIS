@@ -15,7 +15,7 @@ import { syncDraftOnly, syncInBook, syncEdited, syncRevisedSame, syncRevised, wi
 const STYLESHEETS = [
   "../src/binder/binder.css","../src/binder/open.css","../src/binder/sync-layout.css",
   "../src/components/reason-tooltip.css",
-  "../src/draft/autosave.css","../src/draft/conflict.css","../src/draft/draft.css",
+  "../src/draft/autosave.css","../src/draft/conflict.css","../src/draft/device-draft.css","../src/draft/draft.css",
   "../src/editor/editor.css","../src/history/compare-action.css","../src/history/compare-head-action.css","../src/history/history.css","../src/history/restore.css","../src/history/snapshot-lifecycle.css","../src/history/snapshots.css",
   "../src/onboarding/onboarding.css","../src/pad/pad.css","../src/settings/settings.css","../src/shell/drawer.css","../src/shell/shell.css",
   "../src/styles/base.css","../src/styles/binder-sync.css","../src/styles/compare.css","../src/styles/compare-diff.css","../src/styles/compare-head.css",

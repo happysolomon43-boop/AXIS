@@ -1,0 +1,58 @@
+.ax-autosave[hidden] { display: none; }
+.ax-device-draft-risk {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-block-size: 40px;
+  padding: 8px 12px;
+  box-sizing: border-box;
+  border-block-end: 1px solid var(--ax-color-border-hair);
+  background: var(--ax-color-surface-raised);
+  color: var(--ax-color-text-primary);
+  font: 400 13px/18px var(--ax-type-family-chrome);
+}
+.ax-device-draft-risk p { margin: 0; overflow-wrap: anywhere; }
+.ax-device-draft-dot { display: inline-block; margin-inline-end: 8px; inline-size: 4px; block-size: 4px; border-radius: 2px; background: currentColor; vertical-align: middle; }
+.ax-device-draft-risk[data-kept="false"] :is(.ax-device-draft-dot,.ax-device-draft-risk__lead) { color: var(--ax-color-severity-break); }
+.ax-device-draft { color: var(--ax-color-text-primary); }
+.ax-device-draft section:not([hidden]) {
+  display: grid;
+  min-inline-size: 0;
+  gap: 8px;
+  padding: 12px;
+  box-sizing: border-box;
+  background: var(--ax-color-surface-raised);
+  border: 1px solid var(--ax-color-border-control);
+}
+.ax-device-draft :is(h3,p,ul) { margin: 0; }
+.ax-device-draft h3 { font-size: 1rem; font-weight: 500; }
+.ax-device-draft ul { list-style: none; padding: 0; }
+.ax-device-draft time { font-size: var(--ax-type-caption-size); line-height: var(--ax-type-caption-lh); }
+.ax-device-draft-actions { display: flex; flex-wrap: wrap; gap: 8px; min-inline-size: 0; }
+:is(.ax-device-draft,.ax-device-draft-risk) .ax-button { min-block-size: 32px; white-space: normal; max-inline-size: 100%; overflow-wrap: anywhere; }
+:is(.ax-device-draft,.ax-device-draft-risk) textarea {
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: 5em;
+  max-block-size: 40dvh;
+  resize: vertical;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--ax-color-surface-raised);
+  color: var(--ax-color-text-primary);
+  border: 1px solid var(--ax-color-border-control);
+  font: inherit;
+}
+:is(.ax-device-draft,.ax-device-draft-risk) :is(.ax-button,textarea):focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+@media (max-width: 480px) {
+  .ax-device-draft-actions { flex-direction: column; align-items: start; }
+}
+@media (pointer: coarse) {
+  :is(.ax-device-draft,.ax-device-draft-risk) .ax-button { min-block-size: 44px; }
+}

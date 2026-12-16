@@ -1,5 +1,8 @@
 import "./draft.css";
 import "./autosave.css";
+import { DeviceDraftRecovery, DeviceDraftRisk } from "./DeviceDraftRecovery";
+import { createDeviceDraftEpisode } from "./deviceDraftEpisode";
+import { deviceScope } from "./deviceDraftRecord";
 import "./conflict.css";
 import "../styles/binder-sync.css";
 import "../styles/draft-snapshot.css";
@@ -286,6 +289,24 @@ export function Draft({ chapterId, appearanceTheme, appearanceSize, reloadToken 
   const callbacks = useRef({ onLockChange, onWritten, onEditorReady, onEditorDispose, pageOwnsText });
   callbacks.current = { onLockChange, onWritten, onEditorReady, onEditorDispose, pageOwnsText };
   const generation = useRef(0);
+  const device = useRef<{ number: number; scope: NonNullable<ReturnType<typeof deviceScope>>;
+    episode: ReturnType<typeof createDeviceDraftEpisode> } | null>(null);
+  const [deviceTick, setDeviceTick] = useState(0);
+  const deviceIme = useRef<{ view: EditorView; composing: boolean; frame: number | null; clean: () => void } | null>(null);
+  const leaveDevice = useCallback(() => {
+    device.current?.episode.dispose();
+    device.current = null;
+  }, []);
+  const admitDevice = useCallback((detail: EditorLineageState, number: number, expectedBook?: string) => {
+    const scope = deviceScope(detail, chapterId, expectedBook);
+    if (scope === null) return;
+    const episode = createDeviceDraftEpisode(scope, () => {
+      if (mounted.current && device.current?.number === number && generation.current === number) {
+        setDeviceTick(value => value + 1);
+      }
+    });
+    device.current = { number, scope, episode };
+  }, [chapterId]);
   const mounted = useRef(false);
   const editor = useRef<EditorView | null>(null);
   const lineageReader=useRef<(()=>ParagraphLineageRecord[])|null>(null);
@@ -333,19 +354,24 @@ export function Draft({ chapterId, appearanceTheme, appearanceSize, reloadToken 
   const read = useCallback(async () => {
     const end = beginOrdinary();
     const number = ++generation.current;
+    leaveDevice();
     captureCurrent.current = initialCapture;
     setCaptureUI(initialCapture);
     setIdentityFailed(false);
     update({ state: "loading" });
     try {
       const detail = await getEditorLineageState(chapterId);
-      if (isCurrent(number)) update(fromRead(detail));
+      if (isCurrent(number)) {
+        const next = fromRead(detail);
+        admitDevice(detail, number);
+        update(next);
+      }
     } catch {
       if (isCurrent(number)) update({ state: "failed" });
     } finally {
       end();
     }
-  }, [chapterId, isCurrent, update, beginOrdinary]);
+  }, [chapterId, isCurrent, update, beginOrdinary, admitDevice, leaveDevice]);
 
   useEffect(() => {
     mounted.current = true;
@@ -353,6 +379,9 @@ export function Draft({ chapterId, appearanceTheme, appearanceSize, reloadToken 
     return () => {
       mounted.current = false;
       window.removeEventListener("beforeunload",unloadGuard);
+      leaveDevice();
+      deviceIme.current?.clean();
+      deviceIme.current = null;
       generation.current++;
       baseGeneration.current++;
       ordinary.current = { generation: 0, active: 0 };
@@ -367,7 +396,7 @@ export function Draft({ chapterId, appearanceTheme, appearanceSize, reloadToken 
       refocus.current = false;
       focusOnReady.current = true;
     };
-  }, [read,unloadGuard]);
+  }, [read,unloadGuard,leaveDevice]);
 
   useEffect(() => {
     const snapshot = autosaveBasis;
@@ -387,6 +416,11 @@ export function Draft({ chapterId, appearanceTheme, appearanceSize, reloadToken 
         return;
       }
       const end = beginOrdinary();
+      // The previous guarded reply may have advanced the base for an
+      // already-finalized edit. Keep that exact current body before dispatch.
+      stageDevice(snapshot, editor.current);
+      const localAck = device.current?.number === number ? device.current.episode.ticket(serialized) : null;
+      let exactOwnReply = false;
       const baseVersion = snapshot.loadedVersionId;
       const baseRevision = snapshot.headRevision;
       update({ ...current.current, autosaveInFlight: true, lastPutStartAt: Date.now() });
@@ -403,6 +437,7 @@ export function Draft({ chapterId, appearanceTheme, appearanceSize, reloadToken 
           if (result.chapter?.id === chapterId && result.chapter.book_id === book &&
               result.base_version === baseVersion && result.revision === baseRevision + 1 && validRevision(result.revision)) {
             revision = result.revision;
+            exactOwnReply = true;
             syncReply = result.sync;
           }
         } catch (error) {
@@ -418,7 +453,7 @@ export function Draft({ chapterId, appearanceTheme, appearanceSize, reloadToken 
                 if (head.version?.id===baseVersion && draft!==null && draft.base_version===baseVersion &&
                     draft.revision===baseRevision+1 && draft.content===content && head.editor_document!==null &&
                     sameEditorDocument(head.editor_document,documentSent) && sameLineage(head.paragraph_lineage,lineageSent)) {
-                  revision=draft.revision;syncReply=head.sync;
+                  revision=draft.revision;syncReply=head.sync;exactOwnReply=true;
                 }
               } catch { /* Keep the unconfirmed pair and the ordinary failure schedule. */ }
             }
@@ -452,8 +487,13 @@ export function Draft({ chapterId, appearanceTheme, appearanceSize, reloadToken 
         }
         const settled = { ...s, autosaveInFlight: false, sync: syncReply ?? s.sync };
         if (revision !== null) {
+          if (exactOwnReply) localAck?.();
           const saved = { ...settled, headRevision: revision, persistedDoc: docSent, persistedRaw: content, confirmedEditorDocument: documentSent, confirmedLineage:lineageSent, headProofRevoked:false, failedAt: null, rejectedAutosaveBody:null };
-          update(due(saved) ? { ...saved, dirtySince: now } : saved);
+          const follow = due(saved) ? { ...saved, dirtySince: now } : saved;
+          update(follow);
+          // Rebind pending finalized editor state to the newly verified base;
+          // the older proof above remains fenced to its own sequence.
+          stageDevice(follow, editor.current);
         } else if (stale) {
           update({ ...settled, stopped: true, conflictBase: conflict, persistedDoc: null, persistedRaw: null });
         } else if (sizeRejected) {
@@ -620,6 +660,7 @@ export function Draft({ chapterId, appearanceTheme, appearanceSize, reloadToken 
     if (captureCurrent.current.form && captureCurrent.current.phase === "idle") changeCapture({ ...captureCurrent.current, form:false, name:"", invalid:false, failure:"" });
     const end = beginOrdinary();
     const number = ++generation.current;
+    leaveDevice();
     beginBusy({ ...s, reloadFailed: false }, "reloading", s.write, !inPlace);
     try {
       const detail = await getEditorLineageState(chapterId, s.bookId);
@@ -633,6 +674,7 @@ export function Draft({ chapterId, appearanceTheme, appearanceSize, reloadToken 
       const ui = captureCurrent.current;
       changeCapture({ ...initialCapture, status:ui.status, failure:ui.failure === copy["draft.snapshot.unconfirmed"] ? ui.failure : "" });
       setIdentityFailed(false);
+      admitDevice(detail, number, s.bookId);
       update({ ...next, editorKey: number });
     } catch {
       if (!isCurrent(number)) return;
@@ -957,6 +999,44 @@ export function Draft({ chapterId, appearanceTheme, appearanceSize, reloadToken 
     else saveButton.current?.focus();
   });
 
+  function stageDevice(s: Ready, view: EditorView | null) {
+    const local = device.current;
+    if (local?.number !== generation.current || !view || view.isDestroyed || !view.editable ||
+        view.composing || (deviceIme.current?.view === view && deviceIme.current.composing) || !due(s)) return;
+    local.episode.stage(autosavePayload(s).serialized);
+  }
+
+  function watchDeviceIme(view: EditorView) {
+    deviceIme.current?.clean();
+    const state = { view, composing: false, frame: null as number | null, clean: () => {} };
+    const start = () => {
+      state.composing = true;
+      if (state.frame !== null) cancelAnimationFrame(state.frame);
+      state.frame = null;
+    };
+    const flush = () => {
+      state.frame = null;
+      if (deviceIme.current !== state || editor.current !== view || view.isDestroyed || state.composing) return;
+      if (view.composing) { state.frame = requestAnimationFrame(flush); return; }
+      const latest = current.current;
+      if (latest.state === "ready" && latest.doc.eq(view.state.doc) && lineageReader.current &&
+          sameLineage(latest.lineage, lineageReader.current())) stageDevice(latest, view);
+    };
+    const end = () => {
+      state.composing = false;
+      if (state.frame !== null) cancelAnimationFrame(state.frame);
+      state.frame = requestAnimationFrame(flush);
+    };
+    state.clean = () => {
+      view.dom.removeEventListener("compositionstart", start, true);
+      view.dom.removeEventListener("compositionend", end, true);
+      if (state.frame !== null) cancelAnimationFrame(state.frame);
+    };
+    view.dom.addEventListener("compositionstart", start, true);
+    view.dom.addEventListener("compositionend", end, true);
+    deviceIme.current = state;
+  }
+
   function docChange(doc: Node) {
     baseGeneration.current++;
     const s = current.current;
@@ -976,6 +1056,7 @@ export function Draft({ chapterId, appearanceTheme, appearanceSize, reloadToken 
     }
     const next = { ...s, doc, lineage, lastChangeAt: now, outcome: null };
     update(!due(s) && due(next) ? { ...next, dirtySince: now } : next);
+    stageDevice(next, editor.current);
   }
 
   async function copyChapter() {
@@ -1035,6 +1116,10 @@ export function Draft({ chapterId, appearanceTheme, appearanceSize, reloadToken 
   const state = s.phase ?? (s.stopped ? "conflict" : (textDirty(s) || s.headProofRevoked) ? "unsaved" : "clean");
   const showConflict = s.stopped && (s.phase === null || s.phase === "reloading" || s.phase === "write-failed");
   const autosave = autosaveStatus(s);
+  const local = device.current?.number === generation.current ? device.current : null;
+  const atRisk = autosave === "failed";
+  const riskPayload = atRisk ? autosavePayload(s) : null;
+  const deviceKept = riskPayload !== null && local?.episode.kept(riskPayload.serialized) === true;
   const rejectedPayload=autosave==="failed"&&s.rejectedAutosaveBody!==null?autosavePayload(s):null;
   const oversizedUnkept=rejectedPayload!==null&&rejectedPayload.serialized===s.rejectedAutosaveBody&&
     (!fitsLogicalDraftLimits(rejectedPayload)||encodedDraftSize(rejectedPayload)>EDITOR_DRAFT_BODY_LIMIT);
@@ -1061,7 +1146,7 @@ export function Draft({ chapterId, appearanceTheme, appearanceSize, reloadToken 
       <div className="ax-draft-head" data-part="draft-head">
         <div className="ax-toolbar ax-draft__snapshot-toolbar" data-part="toolbar" role="group">
           {chip !== null && <span className="ax-binder__sync" data-part="version-chip">{chip}</span>}
-          <span className="ax-autosave" data-part="autosave" role="status">
+          <span className="ax-autosave" data-part="autosave" role="status" id={riskPayload && oversizedUnkept ? inputId+"-device-capacity" : undefined} hidden={!!riskPayload} aria-hidden={riskPayload ? true : undefined}>
             {autosave !== "idle" && autosave !== "saved" &&
               <span className="ax-autosave__dot" data-part="autosave-dot" aria-hidden="true" />}
             {autosave === "failed" ? copy[oversizedUnkept ? "draft.capacityUnkept" : "draft.autosaveFailed"] : null}
@@ -1134,10 +1219,14 @@ export function Draft({ chapterId, appearanceTheme, appearanceSize, reloadToken 
         <ReasonTooltip anchor={snapshotCheck} active reason={captureReason} descriptionId={tooltipId+"-check"} />
         <ReasonTooltip anchor={snapshotReturn} active reason={captureReason} descriptionId={tooltipId+"-return"} />
       </>}
+      {riskPayload && <DeviceDraftRisk kept={deviceKept} text={riskPayload.content} descriptionId={oversizedUnkept ? inputId+"-device-capacity" : undefined} />}
+      {local && <DeviceDraftRecovery key={local.number} scope={local.scope} tick={deviceTick}
+        owns={local.episode.owns} fallbackFocus={() => { if (!callbacks.current.pageOwnsText?.()) editor.current?.focus(); }} />}
       <div className="ax-draft-page" data-part="page">
         <Editor key={s.editorKey} blocks={s.blocks} appearanceTheme={appearanceTheme} appearanceSize={appearanceSize} draftIdentity={s.draftIdentity} preparedDocument={s.preparedDocument} restoredLineage={s.restoredLineage}
           onLineageReader={read=>{const live=current.current;if(live.state==="ready"&&live.editorKey===s.editorKey)lineageReader.current=read;}} onIdentityFailure={() => setIdentityFailed(true)} editable={!isBusy} onDocChange={docChange} onReady={(view) => {
           editor.current = view;
+          watchDeviceIme(view);
           const loaded = current.current;
           if (loaded.state === "ready" && loaded.editorKey === s.editorKey) {
             const next = { ...loaded, doc: view.state.doc };
@@ -1149,7 +1238,10 @@ export function Draft({ chapterId, appearanceTheme, appearanceSize, reloadToken 
           focusOnReady.current = true;
           callbacks.current.onEditorReady?.(view);
         }} onDispose={(view) => {
-          if (editor.current === view) {editor.current = null;lineageReader.current=null;}
+          if (editor.current === view) {
+            deviceIme.current?.clean(); deviceIme.current = null;
+            editor.current = null; lineageReader.current = null;
+          }
           callbacks.current.onEditorDispose?.(view);
         }} />
       </div>
