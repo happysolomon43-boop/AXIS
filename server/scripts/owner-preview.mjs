@@ -95,9 +95,12 @@ async function signIn(request, response) {
 async function connect() {
   const ref = process.env.AXIS_DB_REF;
   if (!/^[a-z]{20}$/.test(ref || "")) throw new Error("Missing project reference");
+  const cert = await fetch("https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt", {signal:AbortSignal.timeout(10000)});
+  if (!cert.ok) throw new Error("Supabase CA download failed: "+cert.status);
+  const ca = await cert.text();
   for (const host of ["aws-1-eu-central-1.pooler.supabase.com","aws-0-eu-central-1.pooler.supabase.com","db."+ref+".supabase.co"]) {
     const pool = new pg.Pool({host, port:5432, user:host.startsWith("db.") ? "axis_preview" : "axis_preview."+ref,
-      database:"postgres", password:databasePassword, max:3, connectionTimeoutMillis:8000, ssl:{rejectUnauthorized:true}});
+      database:"postgres", password:databasePassword, max:3, connectionTimeoutMillis:8000, ssl:{ca,rejectUnauthorized:true}});
     pool.on("error", e=>console.error("Pool unavailable", e.code));
     try {
       const {rows:[r]}=await pool.query("select current_user as actor,current_schema() as scope");
@@ -180,7 +183,20 @@ try {
       resolve();
     });
   });
-  console.log("Axis private preview is ready");
+  const local = "http://127.0.0.1:"+port;
+  const origin = "https://"+process.env.RENDER_EXTERNAL_HOSTNAME;
+  const anonymous = await fetch(local+"/api/series");
+  if (anonymous.status !== 401) throw new Error("Access check failed");
+  const login = await fetch(local+"/sign-in",{method:"POST",headers:{origin},body:new URLSearchParams({password}),redirect:"manual"});
+  const cookie = login.headers.get("set-cookie")?.split(";")[0];
+  if (login.status!==303 || !cookie) throw new Error("Sign-in check failed");
+  for (const path of ["/","/api/series",...assets.keys()]) {
+    const res = await fetch(local+path,{headers:{cookie}});
+    if (!res.ok) throw new Error("Authenticated read failed");
+    if (path==="/api/series") await res.json();
+    else await res.arrayBuffer();
+  }
+  console.log("Axis private preview is ready. Access, sign-in, assets and authenticated workspace checks passed.");
 
   let stopping = false;
   const stop = async () => {
@@ -196,6 +212,7 @@ try {
   process.on("SIGTERM", onSignal);
   process.on("SIGINT", onSignal);
 } catch (error) {
+  if (web.listening) web.close();
   await app.close();
   await pool.end();
   console.error("Preview startup failed",error.code || error.name, error.routine || "");
