@@ -7,6 +7,7 @@ import {randomUUID} from "node:crypto";
 import {verifyD33PartScope} from "./d33-part-scope.mjs";
 import {verifyD34BinderReasons} from "./d34-binder-reasons.mjs";
 import {verifyD37Settings} from "./d37-device-settings.mjs";
+import {verifyD41Pad} from "./d41-pad-capture.mjs";
 import {withPreview} from "./preview-smoke.mjs";
 
 const {chromium}=await import(pathToFileURL(process.env.AXIS_BROWSER_MODULE).href);
@@ -265,5 +266,14 @@ await withPreview(async()=>{
     await verifyD34BinderReasons({browser:nativeBrowser,output,seed,book,part,desktopZoom,S,K});
     const d37Chapter = await seed();
     await verifyD37Settings({browser:nativeBrowser,output,series:S,bookId:K2,chapterId:d37Chapter,desktopZoom});
+    await verifyD41Pad({browser:nativeBrowser,output,series:S,bookId:K2,chapterId:d37Chapter,desktopZoom,prepareDesktop:async page=>{
+      const cdp=await page.context().newCDPSession(page);
+      await page.bringToFront();
+      const {windowId}=await cdp.send("Browser.getWindowForTarget");
+      await cdp.send("Browser.setWindowBounds",{windowId,bounds:{windowState:"normal"}});
+      await cdp.send("Browser.setWindowBounds",{windowId,bounds:{left:10,top:10,width:1440,height:920}});
+      native("key","--clearmodifiers","ctrl+0");
+      await cdp.detach();
+    }});
   }finally{await nativeBrowser.close();await writeFile(join(output,"measurements.json"),JSON.stringify(report,null,2));}
 });

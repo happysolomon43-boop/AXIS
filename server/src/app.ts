@@ -17,6 +17,7 @@ import { registerPullBackRoutes } from "./pullback/routes.js";
 import { registerSnapshotLabelRoutes } from "./named-cuts/label-routes.js";
 import { registerSnapshotCaptureRoutes } from "./named-cuts/capture-routes.js";
 import { registerNamedCutRoutes } from "./named-cuts/routes.js";
+import { registerScrapRoutes } from "./scraps/routes.js";
 import { registerSeriesRoutes } from "./series/routes.js";
 import { registerVersionRoutes } from "./versions/routes.js";
 
@@ -107,6 +108,7 @@ export function buildApp(deps: Deps, logStream?: NodeJS.WritableStream): Fastify
 
   app.get("/health", async () => ({ status: "ok" }));
   registerSeriesRoutes(app, deps);
+  registerScrapRoutes(app, deps);
   registerNamedCutRoutes(app, deps);
   registerCorpusRoutes(app, deps);
   registerDraftRoutes(app, deps);
