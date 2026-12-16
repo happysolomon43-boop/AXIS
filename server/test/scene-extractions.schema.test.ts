@@ -32,14 +32,14 @@ test("additive empty table has no reader side effect; empty down and exact reapp
     const created=await f.create("Scene receipt input table should not change writing.");
     await f.write(created.chapter.id,"This saved text is unchanged.","send");
     const before=await state(pool), applied=await inventory();
-    expect(applied).toHaveLength(23);
-    expect(applied.at(-1)).toBe(migration);
+    expect(applied).toHaveLength(24);
+    expect(applied).toContain(migration);
     expect(await extractionCount()).toBe(0);
     expect((await pool.query("SELECT count(*) count FROM ledger WHERE door='reading'")).rows[0].count).toBe("0");
     expect((await f.app.inject({method:"GET",url:`/series/${f.seriesId}/scene-extractions`,headers:{"x-axis-user":"usr_alice"}})).statusCode).toBe(404);
     await pool.query(rollback);
     expect((await pool.query("SELECT to_regclass('scene_extractions') rel")).rows[0].rel).toBeNull();
-    expect(await inventory()).toEqual(applied.slice(0,-1));
+    expect(await inventory()).toEqual(applied.filter(name=>name!==migration));
     expect(await state(pool)).toEqual(before);
     expect(await runMigrations(pool,directory)).toEqual([migration]);
     expect(await inventory()).toEqual(applied);
