@@ -43,6 +43,9 @@ jobs:
       - name: Install server
         working-directory: server
         run: npm ci --no-audit --no-fund
+      - name: D36 bounded DOCX and EPUB adapter proof
+        working-directory: server
+        run: npm test -- transfer-read.test.ts
       - name: Client typecheck
         working-directory: client
         run: npm run typecheck
