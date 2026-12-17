@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {fonts,sizes,themes,offsets} from "./measure.mjs";
-import {decideWidths} from "./qualify-served.mjs";
+import {readFileSync} from "node:fs";
+import {createHash} from "node:crypto";
+import {fonts,sizes,themes,offsets,manuscriptParagraphs} from "./measure.mjs";
+import {decideWidths,validateFallbackCase} from "./qualify-served.mjs";
 
 const roles=Object.fromEntries(Object.keys(fonts).map((r,i)=>[r,{served_sha256:String(i+1).repeat(64)}]));
 function matrix(){
@@ -43,4 +45,51 @@ test("perfect staged fixture measurements do not activate any product font",()=>
   assert.equal(report.activation_ready,false);
   assert.match(report.qualification,/fallback parity/);
   assert.deepEqual(Object.values(report.choices).map(x=>x.proposed_em),[30,28,34]);
+});
+
+const nominalSource=readFileSync(new URL("golden.txt",import.meta.url),"utf8");
+const fixtureHash=createHash("sha256").update(nominalSource).digest("hex");
+function fallbackVector(){
+  const denied={viewport:320,documentWidth:320,rect:{left:16,right:304,top:16,bottom:500,width:288,height:484},
+    style:{family:"modern, system-ui, sans-serif",weight:400,size:19,maxWidth:288,nominalWidth:532,lineHeight:34.2,
+      tracking:.19,opticalSizing:"auto"},screenshot_sha256:"1".repeat(64),canvasWidth:4000,
+    paragraphs:manuscriptParagraphs(nominalSource).map(text=>{
+      const chars=[...text].filter(ch=>!/\s/u.test(ch)).length;
+      return {text,indent:0,lines:[{left:16,right:280,top:20,bottom:45,glyphRanges:chars}],
+        paintedFonts:[{familyName:"Example default",isCustomFont:false,glyphCount:chars}]};
+    })};
+  const reference=structuredClone(denied);
+  reference.style.family="system-ui, sans-serif";
+  reference.screenshot_sha256="2".repeat(64);
+  return {denied,reference,requestBlocked:true,loadFailed:true,faceStatus:"error"};
+}
+test("exact staged-face fallback evidence remains separate and rejects unproved font drawing",()=>{
+  const check=(row,source=nominalSource,hash=fixtureHash)=>validateFallbackCase("modern","dark",source,hash,row);
+  const good=check(fallbackVector());
+  assert.equal(good.nominal_em,28);
+  assert.equal(good.fixture_sha256,fixtureHash);
+  assert.ok(good.denied.paragraphs.length>1);
+  for(const mutate of [
+    e=>{e.requestBlocked=false;},
+    e=>{e.loadFailed=false;},
+    e=>{e.faceStatus="loaded";},
+    e=>{e.denied.style.nominalWidth=570;},
+    e=>{e.denied.style.tracking=0;},
+    e=>{e.reference.documentWidth=321;},
+    e=>{e.denied.paragraphs[0].text="Other text."},
+    e=>{e.denied.paragraphs[0].lines[0].right=305;},
+    e=>{e.denied.paragraphs[0].lines[0].glyphRanges--;},
+    e=>{e.reference.paragraphs[0].lines[0].left=17;},
+    e=>{e.denied.paragraphs[0].paintedFonts=[];},
+    e=>{e.denied.paragraphs[0].paintedFonts[0].glyphCount=0;},
+    e=>{e.denied.paragraphs[0].paintedFonts[0].isCustomFont=true;},
+    e=>{e.reference.paragraphs[0].paintedFonts[0].familyName="Different default";},
+  ]){
+    const e=fallbackVector();mutate(e);
+    assert.throws(()=>check(e),/^Error: fallback_unverified:modern$/);
+  }
+  assert.throws(()=>check(fallbackVector(),"Substituted source."),/fallback_unverified:modern/);
+  assert.throws(()=>check(fallbackVector(),nominalSource,"0".repeat(64)),/fallback_unverified:modern/);
+  assert.equal(decideWidths(matrix(),roles).cases.length,225);
+  assert.equal(decideWidths(matrix(),roles).activation_ready,false);
 });

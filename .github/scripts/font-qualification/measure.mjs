@@ -12,6 +12,7 @@ export const fonts={
   warm:{em:34,target:72,lh:[1.62,1.67],indent:0},
 };
 export const sizes=[14,17,19,22,28],themes=["light","dark","sepia"],offsets=[-1,-0.5,0,0.5,1];
+export const manuscriptParagraphs=source=>source.trim().split(/\n\s*\n/);
 const sha=b=>createHash("sha256").update(b).digest("hex");
 
 export function inspectLengths(lines,target) {
@@ -52,11 +53,10 @@ function verifyFirst(assets){
 }
 
 export async function measureColumns(page,source){
-  return page.evaluate(async({fonts,source,sizes,themes,offsets})=>{
+  return page.evaluate(async({fonts,paras,sizes,themes,offsets})=>{
       const article=document.querySelector("article");
       const results=[];
       for(const [profile,cfg] of Object.entries(fonts)){
-        const paras=source.trim().split(/\n\s*\n/);
         article.replaceChildren(...paras.map(text=>Object.assign(document.createElement("p"),{textContent:text})));
         for(const size of sizes)for(const theme of themes){
           const dark=theme==="dark";
@@ -85,7 +85,7 @@ export async function measureColumns(page,source){
         }
       }
       return results;
-    },{fonts,source,sizes,themes,offsets});
+    },{fonts,paras:manuscriptParagraphs(source),sizes,themes,offsets});
 }
 
 async function measure(assets, browserModule){

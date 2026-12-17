@@ -6,12 +6,14 @@ import {createServer} from "node:http";
 import {resolve} from "node:path";
 import {fileURLToPath,pathToFileURL} from "node:url";
 import {parseArgs} from "node:util";
-import {fonts,sizes,themes,offsets,inspectLengths,measureColumns} from "./measure.mjs";
+import {fonts,sizes,themes,offsets,inspectLengths,manuscriptParagraphs,measureColumns} from "./measure.mjs";
 
 const here=new URL("./",import.meta.url);
 const digest=bytes=>createHash("sha256").update(bytes).digest("hex");
 const fallback={literary:"Georgia, serif",modern:"system-ui, sans-serif",warm:"Georgia, serif"};
 const validHash=x=>typeof x==="string"&&/^[a-f0-9]{64}$/.test(x);
+const narrowSize=19, narrowWidth=320, narrowMargin=16;
+const goldenHash="fb6461f675e86cd8e20ebde40994132a4f00701fbe366a433b1ac7c363a27432";
 
 export function decideWidths(rows,proof) {
   const byKey=new Map(), roles=Object.keys(fonts);
@@ -70,8 +72,72 @@ async function serve(roles,stage){
   return {origin:`http://127.0.0.1:${server.address().port}`,server};
 }
 
-async function fallbackProbe(browser,origin,permit){
-  const ctx=await browser.newContext({viewport:{width:320,height:600}});
+function fallbackConfig(role,theme) {
+  const cfg=fonts[role],dark=theme==="dark";
+  return {role,theme,size:narrowSize,nominalEm:cfg.em,inset:narrowMargin,
+    lineHeight:cfg.lh[dark?1:0],indent:cfg.indent,weight:dark&&role!=="modern"?380:400,
+    tracking:dark?.01:0,stack:fallback[role]};
+}
+
+export function validateFallbackCase(role,theme,source,fixtureHash,evidence) {
+  try{
+    const cfg=fallbackConfig(role,theme),paras=manuscriptParagraphs(source);
+    const {denied,reference,requestBlocked,faceStatus,loadFailed}=evidence;
+    const near=(a,b)=>Number.isFinite(a)&&Math.abs(a-b)<.035;
+    assert.equal(fixtureHash,goldenHash);
+    assert.equal(digest(source),goldenHash);
+    assert.equal(source.trim().split(/\s+/).length,500);
+    assert.equal(requestBlocked,true);
+    assert.equal(faceStatus,"error");
+    assert.equal(loadFailed,true);
+    for(const [drawing,expectedFamily] of [[denied,role+", "+cfg.stack],[reference,cfg.stack]]){
+      const {viewport,documentWidth,rect,style,paragraphs,screenshot_sha256}=drawing;
+      assert.equal(viewport,narrowWidth);
+      assert.ok(documentWidth<=viewport);
+      assert.ok(near(rect.left,cfg.inset)&&near(rect.right,viewport-cfg.inset)
+        &&near(rect.width,viewport-2*cfg.inset)&&rect.height>0);
+      assert.ok(near(style.nominalWidth,cfg.nominalEm*cfg.size)&&near(style.maxWidth,viewport-2*cfg.inset));
+      assert.ok(near(style.size,cfg.size)&&near(style.lineHeight,cfg.lineHeight*cfg.size)
+        &&near(style.tracking,cfg.tracking*cfg.size));
+      assert.equal(style.weight,cfg.weight);
+      assert.equal(style.opticalSizing,"auto");
+      assert.equal(style.family,expectedFamily);
+      assert.ok(validHash(screenshot_sha256));
+      assert.equal(paragraphs.length,paras.length);
+      for(const [i,p] of paragraphs.entries()){
+        assert.equal(p.text,paras[i]);
+        assert.ok(near(p.indent,i>0?cfg.indent*cfg.size:0));
+        assert.ok(p.lines.length>0);
+        assert.equal(p.lines.reduce((n,line)=>n+line.glyphRanges,0),
+          [...paras[i]].filter(ch=>!/\s/u.test(ch)).length);
+        for(const {left,right,top,bottom,glyphRanges} of p.lines){
+          assert.ok([left,right,top,bottom].every(Number.isFinite));
+          assert.ok(left>=rect.left-.035&&right<=rect.right+.035&&right>left
+            &&top>=rect.top-.035&&bottom<=rect.bottom+.035&&bottom>top);
+          assert.ok(Number.isInteger(glyphRanges)&&glyphRanges>0);
+        }
+        assert.ok(p.paintedFonts.length>0);
+        for(const {familyName,glyphCount,isCustomFont} of p.paintedFonts){
+          assert.ok(familyName&&Number.isInteger(glyphCount)&&glyphCount>0);
+          assert.equal(isCustomFont,false);
+        }
+      }
+    }
+    assert.deepEqual(denied.rect,reference.rect);
+    for(const [i,p] of denied.paragraphs.entries()){
+      assert.deepEqual(p.lines,reference.paragraphs[i].lines);
+      assert.deepEqual(p.paintedFonts,reference.paragraphs[i].paintedFonts);
+    }
+    assert.ok(Number.isFinite(denied.canvasWidth)&&Number.isFinite(reference.canvasWidth)
+      &&reference.canvasWidth>0&&Math.abs(denied.canvasWidth-reference.canvasWidth)<=.01);
+    return {profile:role,theme,nominal_em:cfg.nominalEm,fixture_sha256:fixtureHash,...evidence};
+  }catch(error){
+    throw new Error("fallback_unverified:"+role,{cause:error});
+  }
+}
+
+async function fallbackProbe(browser,origin,permit,source,fixtureHash){
+  const ctx=await browser.newContext({viewport:{width:narrowWidth,height:600}});
   const blocked=new Set();
   try{
     await ctx.route("**/*",route=>{
@@ -81,32 +147,85 @@ async function fallbackProbe(browser,origin,permit){
     });
     const page=await ctx.newPage();
     await page.goto(origin);
-    const evidence=await page.evaluate(async stacks=>{
-      const answer={};
-      const article=document.querySelector("article"), sample="Sphinx of black quartz, judge my vow. The glass reflected pale starlight.";
-      const canvas=document.createElement("canvas").getContext("2d");
-      for(const [role,stack] of Object.entries(stacks)){
-        const paragraph=document.createElement("p");paragraph.textContent=sample;article.replaceChildren(paragraph);
-        paragraph.style.fontFamily=role+", "+stack;paragraph.style.fontSize="19px";
-        Object.assign(article.style,{maxWidth:"calc(100vw - 32px)",width:"30em",margin:"16px",fontSize:"19px"});
-        const loadFailed=await document.fonts.load("400 19px "+role).then(()=>false,()=>true);
-        const face=[...document.fonts].find(f=>f.family===role);
-        canvas.font="19px "+stack;
-        const reference=canvas.measureText(sample).width;
-        canvas.font="19px "+role+", "+stack;
-        const rendered=canvas.measureText(sample).width;
-        const rect=article.getBoundingClientRect();
-        answer[role]={loadFailed,faceStatus:face?.status,fallbackWidth:rendered,referenceWidth:reference,
-          columnWidth:rect.width,documentWidth:document.documentElement.scrollWidth,
-          fits:rect.left>=15&&rect.right<=innerWidth-15&&document.documentElement.scrollWidth<=innerWidth};
+    const cdp=await ctx.newCDPSession(page);
+    await cdp.send("DOM.enable");
+    await cdp.send("CSS.enable");
+    const paras=manuscriptParagraphs(source);
+    const answer={};
+    const draw=async(cfg,useDenied)=>{
+      const result=await page.evaluate(async({cfg,paras,useDenied})=>{
+        window.scrollTo(0,0);
+        const article=document.querySelector("article");
+        article.replaceChildren(...paras.map(text=>Object.assign(document.createElement("p"),{textContent:text})));
+        const family=useDenied?cfg.role+", "+cfg.stack:cfg.stack;
+        Object.assign(article.style,{width:cfg.nominalEm+"em",maxWidth:"calc(100vw - "+2*cfg.inset+"px)",
+          margin:cfg.inset+"px",fontFamily:family,fontSize:cfg.size+"px",fontWeight:cfg.weight,
+          letterSpacing:cfg.tracking+"em",lineHeight:String(cfg.lineHeight),fontOpticalSizing:"auto"});
+        for(const [i,p] of Array.from(article.children).entries())p.style.textIndent=i>0?cfg.indent+"em":"0";
+        const loadFailed=useDenied?await document.fonts.load(cfg.weight+" "+cfg.size+"px "+cfg.role)
+          .then(()=>false,()=>true):null;
+        await document.fonts.ready;
+        await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
+        const style=getComputedStyle(article),rect=article.getBoundingClientRect().toJSON();
+        const canvas=document.createElement("canvas").getContext("2d");
+        canvas.font=cfg.weight+" "+cfg.size+"px "+family;
+        return {viewport:innerWidth,documentWidth:document.documentElement.scrollWidth,rect,
+          style:{family:style.fontFamily,weight:Number(style.fontWeight),size:parseFloat(style.fontSize),
+            maxWidth:parseFloat(style.maxWidth),nominalWidth:parseFloat(article.style.width)*parseFloat(style.fontSize),
+            lineHeight:parseFloat(style.lineHeight),tracking:parseFloat(style.letterSpacing)||0,opticalSizing:style.fontOpticalSizing},
+          loadFailed,faceStatus:[...document.fonts].find(face=>face.family===cfg.role)?.status,
+          canvasWidth:canvas.measureText(paras.join(" ")).width,
+          paragraphs:Array.from(article.children,p=>{
+            const chars=p.firstChild,range=document.createRange(),rows=new Map();
+            let start=0;
+            for(const ch of chars.textContent){
+              const end=start+ch.length;
+              range.setStart(chars,start);range.setEnd(chars,end);start=end;
+              if(/\s/u.test(ch))continue;
+              const g=range.getClientRects()[0];
+              if(!g||!(g.width>0&&g.height>0))continue;
+              const key=(g.top+g.bottom)/2;
+              let line=rows.get(key);
+              if(!line)rows.set(key,line={left:g.left,right:g.right,top:g.top,bottom:g.bottom,glyphRanges:0});
+              line.left=Math.min(line.left,g.left);
+              line.right=Math.max(line.right,g.right);
+              line.glyphRanges++;
+            }
+            return {text:chars.textContent,indent:parseFloat(getComputedStyle(p).textIndent),lines:[...rows.values()]};
+          })
+        };
+      },{cfg,paras,useDenied});
+      // Capture the current article before reading Chromium's actual per-node painted-font usage.
+      result.screenshot_sha256=digest(await page.screenshot({fullPage:true,animations:"disabled"}));
+      const {root}=await cdp.send("DOM.getDocument");
+      const {nodeIds}=await cdp.send("DOM.querySelectorAll",{nodeId:root.nodeId,selector:"article > p"});
+      assert.equal(nodeIds.length,result.paragraphs.length);
+      for(const [i,nodeId] of nodeIds.entries()){
+        const {fonts:used}=await cdp.send("CSS.getPlatformFontsForNode",{nodeId});
+        result.paragraphs[i].paintedFonts=used.map(({familyName,glyphCount,isCustomFont})=>({familyName,glyphCount,isCustomFont}))
+          .sort((a,b)=>a.familyName.localeCompare(b.familyName)||a.glyphCount-b.glyphCount);
       }
-      return answer;
-    },fallback);
-    for(const [role,e] of Object.entries(evidence)){
-      if(!blocked.has("/"+role+".woff2")||e.faceStatus!=="error"||!e.loadFailed||!e.fits
-        ||e.referenceWidth<=0||Math.abs(e.fallbackWidth-e.referenceWidth)>.01)throw new Error("fallback_unverified:"+role);
+      return result;
+    };
+    for(const role of Object.keys(fonts)){
+      try{
+        const cases=[];
+        for(const theme of themes){
+          const cfg=fallbackConfig(role,theme);
+          const denied=await draw(cfg,true),reference=await draw(cfg,false);
+          cases.push(validateFallbackCase(role,theme,source,fixtureHash,{denied,reference,
+            requestBlocked:blocked.has("/"+role+".woff2"),faceStatus:denied.faceStatus,loadFailed:denied.loadFailed}));
+        }
+        const first=cases[0];
+        answer[role]={loadFailed:first.loadFailed,faceStatus:first.faceStatus,
+          fallbackWidth:first.denied.canvasWidth,referenceWidth:first.reference.canvasWidth,
+          columnWidth:first.denied.rect.width,documentWidth:first.denied.documentWidth,fits:true,theme_evidence:cases};
+      }catch(error){
+        if(error.message==="fallback_unverified:"+role)throw error;
+        throw new Error("fallback_unverified:"+role,{cause:error});
+      }
     }
-    return evidence;
+    return answer;
   } finally {await ctx.close();}
 }
 
@@ -143,8 +262,9 @@ async function qualify({assets,stage,browserModule}){
     if(bytes.length!==3)throw new Error("missing_served_responses");
     for(const role of Object.keys(fonts))if(served[role]!==proof.roles[role].served_sha256)throw new Error("font_response_mismatch");
     const decided=decideWidths(rows.map(r=>({...r,font_sha256:served[r.profile]})),proof.roles);
-    const probe=await fallbackProbe(browser,origin,permit);
-    if(externalRequests!==0)throw new Error("external_font_request");
+    let probe;
+    try{probe=await fallbackProbe(browser,origin,permit,sample.toString("utf8"),proof.fixture_sha256);}
+    finally{if(externalRequests!==0)throw new Error("external_font_request");}
     return {...decided,proof,observed_response_sha256:served,fallback_reachability:probe,external_requests:externalRequests,
       chromium:await browser.version(),headless:true};
   } finally {

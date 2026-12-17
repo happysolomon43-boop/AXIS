@@ -84,10 +84,11 @@ export function Editor({ blocks, editable, onDocChange, onReady, onDispose, draf
         const neutral=source.type.create({...source.attrs,block_uid:null},source.content,source.marks);
         const html=view.dom.ownerDocument.createElement("div");
         html.appendChild(DOMSerializer.fromSchema(prior.schema).serializeNode(neutral,{document:view.dom.ownerDocument}));
+        const schemaHtml=html.innerHTML;
         data.setData("text/plain",plan.plain);
-        data.setData("text/html",html.innerHTML);
+        data.setData("text/html",schemaHtml);
         data.setData(COPY_MIME,ticket);
-        if(data.getData("text/plain")!==plan.plain||data.getData(COPY_MIME)!==ticket||
+        if(data.getData("text/plain")!==plan.plain||data.getData("text/html")!==schemaHtml||data.getData(COPY_MIME)!==ticket||
           !editableNow(view)||view.state!==prior)return false;
         copied={ticket,plain:plan.plain,source,generation};
       }catch{return false;}
