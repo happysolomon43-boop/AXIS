@@ -21,7 +21,8 @@ test("AXB-0102 AC1: native form, focus, frozen write and current application",as
   fireEvent.keyDown(ui.part("snapshot-name"),{key:"Escape"}); expect(form(ui)).toBeNull();
   expect(ui.calls).toHaveLength(count);
   edit(ui.view()); fireEvent.click(ui.part("snapshot")); fireEvent.change(ui.part("snapshot-name"),{target:{value:" First "}});
-  fireEvent.submit(form(ui)!); expect(post(ui)).toHaveLength(1);
+  fireEvent.submit(form(ui)!); expect(post(ui)).toHaveLength(0);
+  fireEvent.click(ui.part("snapshot-submit")); expect(post(ui)).toHaveLength(1);
   const body=post(ui)[0].body as CaptureRequest;
   expect(body).toMatchObject({base_version:b,base_revision:0,name:" First ",content:detailText.version!.content+"!"});
   expect(ui.part("snapshot-status")).toHaveTextContent("Taking snapshot…"); expect(ui.part("snapshot-name")).toHaveAttribute("readonly");
@@ -59,7 +60,7 @@ test("AXB-0102 AC3: determinate failures do not read a receipt; unknown manual r
     [415,"unsupported_media_type",null,"The snapshot could not be taken."]
   ] as const){
     const ui=mountDraft({writes:[{method:"POST",path:capturePath,reply:error(status,code,details)}]});
-    await ui.loaded(); fireEvent.click(ui.part("snapshot")); fireEvent.change(ui.part("snapshot-name"),{target:{value:" Name "}}); fireEvent.submit(form(ui)!);
+    await ui.loaded(); fireEvent.click(ui.part("snapshot")); fireEvent.change(ui.part("snapshot-name"),{target:{value:" Name "}}); fireEvent.click(ui.part("snapshot-submit"));
     await waitFor(()=>expect(ui.part("snapshot-failure")).toHaveTextContent(message));
     expect(ui.part("snapshot-name")).toHaveValue(" Name "); expect(ui.calls.filter(x=>x.path.startsWith(capturePath))).toHaveLength(1);
     if(status===400&&"errors" in details!&&details.errors[0].path==="/name"){expect(ui.part("snapshot-name")).toHaveAttribute("aria-invalid","true"); fireEvent.change(ui.part("snapshot-name"),{target:{value:"New"}});expect(ui.part("snapshot-failure")).toBeNull();}
@@ -71,7 +72,7 @@ test("AXB-0102 AC3: determinate failures do not read a receipt; unknown manual r
     {method:"POST",path:capturePath,reply:error(500,"internal")},
     {method:"GET",path:capturePath+"/"+requestId,reply:(_,n)=>n===0?reply({capture:null}):pending.promise}
   ]});
-  await ui.loaded();fireEvent.click(ui.part("snapshot"));fireEvent.submit(form(ui)!);
+  await ui.loaded();fireEvent.click(ui.part("snapshot"));fireEvent.click(ui.part("snapshot-submit"));
   await waitFor(()=>expect(ui.part("snapshot-failure")).toHaveTextContent("The snapshot could not be confirmed."));
   expect(ui.part("snapshot-submit")).toBeNull(); expect(ui.part("snapshot-name")).toHaveAttribute("readonly");
   const check=ui.part("snapshot-check-again"); (check as HTMLElement).focus(); fireEvent.click(check);

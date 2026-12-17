@@ -191,6 +191,18 @@ jobs:
           AXIS_BROWSER_MODULE: ${{ runner.temp }}/axis-browser/node_modules/playwright/index.mjs
         run: node .github/scripts/d14-browser.mjs
 
+      - name: D55 Chromium protocol composition and Snapshot admission
+        env:
+          AXIS_BROWSER_MODULE: ${{ runner.temp }}/axis-browser/node_modules/playwright/index.mjs
+        run: node .github/scripts/d55-browser.mjs
+      - name: Retain D55 browser protocol evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: d55-browser-protocol-evidence
+          path: ${{ runner.temp }}/axis-d55-native-composition.json
+          if-no-files-found: ignore
+
       - name: D15 computed History lifecycle acceptance
         env:
           AXIS_BROWSER_MODULE: ${{ runner.temp }}/axis-browser/node_modules/playwright/index.mjs

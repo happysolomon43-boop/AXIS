@@ -10,6 +10,7 @@ import "../styles/draft-identity.css";
 import "../styles/draft-pullback.css";
 import type { ToolbarPullBackRequest, ToolbarHoldOutcome, ToolbarPullBackPort, ToolbarDispatch } from "../binder/BookGroup";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import type { KeyboardEvent as ReactKeyEvent } from "react";
 import type { Node } from "prosemirror-model";
 import type { EditorView } from "prosemirror-view";
 import { captureSnapshot, getSnapshotCapture, getEditorLineageState, getDraftSync, getWriteReceipt, isDefiniteWriteFailure, putEditorDraft, writeChapter, editorDraftBody, EDITOR_DRAFT_BODY_LIMIT, validStoredContent } from "../api/endpoints";
@@ -233,7 +234,15 @@ export function Draft({ chapterId, appearanceTheme, appearanceSize, reloadToken 
   const snapshotCancel = useRef<HTMLButtonElement>(null);
   const tooltipId = useId();
   const snapshotForm = useRef<HTMLFormElement>(null);
-  const snapshotName = useRef<HTMLInputElement>(null);
+  const snapshotName = useRef<HTMLInputElement | null>(null);
+  const nameAdmission = useRef<{ input: HTMLInputElement; generation: number; active: boolean;
+    armed: boolean; ended: boolean; blockedKey: string | null; left: boolean } | null>(null);
+  const bindSnapshotName = useCallback((input: HTMLInputElement | null) => {
+    snapshotName.current = input;
+    nameAdmission.current = input === null ? null : {
+      input, generation: generation.current, active: false, armed: true, ended: false, blockedKey: null, left: false,
+    };
+  }, []);
   const snapshotCheck = useRef<HTMLButtonElement>(null);
   const snapshotReturn = useRef<HTMLButtonElement>(null);
   const reloadButton = useRef<HTMLButtonElement>(null);
@@ -292,7 +301,12 @@ export function Draft({ chapterId, appearanceTheme, appearanceSize, reloadToken 
   const device = useRef<{ number: number; scope: NonNullable<ReturnType<typeof deviceScope>>;
     episode: ReturnType<typeof createDeviceDraftEpisode> } | null>(null);
   const [deviceTick, setDeviceTick] = useState(0);
-  const deviceIme = useRef<{ view: EditorView; composing: boolean; frame: number | null; clean: () => void } | null>(null);
+  const deviceIme = useRef<{ view: EditorView; chapter: string; generation: number; nativeActive: boolean;
+    endPending: boolean; epoch: number; frame: number | null; schedule: () => void; rebind: () => void; clean: () => void } | null>(null);
+  const [admissionTick, wakeAdmission] = useState(0);
+  const [compositionRefusal, setCompositionRefusal] = useState(false);
+  const lastFinalRisk = useRef<{ generation: number; payload: ReturnType<typeof autosavePayload>; oversized: boolean } | null>(null);
+  const deferredRejection = useRef<{ generation: number; body: string; failedAt: number } | null>(null);
   const leaveDevice = useCallback(() => {
     device.current?.episode.dispose();
     device.current = null;
@@ -310,6 +324,14 @@ export function Draft({ chapterId, appearanceTheme, appearanceSize, reloadToken 
   const mounted = useRef(false);
   const editor = useRef<EditorView | null>(null);
   const lineageReader=useRef<(()=>ParagraphLineageRecord[])|null>(null);
+  const canWriteDraft = useCallback((ready: Ready) => {
+    const live = deviceIme.current;
+    const view = editor.current;
+    return mounted.current && live !== null && view !== null && live.view === view &&
+      !view.isDestroyed && live.chapter === chapterId && live.generation === generation.current &&
+      !live.nativeActive && !live.endPending && !view.composing &&
+      ready.doc.eq(view.state.doc) && !!lineageReader.current && sameLineage(ready.lineage, lineageReader.current());
+  }, [chapterId]);
   const refocus = useRef(false);
   const focusOnReady = useRef(true);
   const lastReloadToken = useRef(reloadToken);
@@ -354,6 +376,9 @@ export function Draft({ chapterId, appearanceTheme, appearanceSize, reloadToken 
   const read = useCallback(async () => {
     const end = beginOrdinary();
     const number = ++generation.current;
+    lastFinalRisk.current = null;
+    deferredRejection.current = null;
+    setCompositionRefusal(false);
     leaveDevice();
     captureCurrent.current = initialCapture;
     setCaptureUI(initialCapture);
@@ -382,6 +407,9 @@ export function Draft({ chapterId, appearanceTheme, appearanceSize, reloadToken 
       leaveDevice();
       deviceIme.current?.clean();
       deviceIme.current = null;
+      lastFinalRisk.current = null;
+      deferredRejection.current = null;
+      nameAdmission.current = null;
       generation.current++;
       baseGeneration.current++;
       ordinary.current = { generation: 0, active: 0 };
@@ -404,11 +432,13 @@ export function Draft({ chapterId, appearanceTheme, appearanceSize, reloadToken 
       return;
     }
 
+    if (!canWriteDraft(snapshot)) return;
     if (snapshot.rejectedAutosaveBody !== null && autosavePayload(snapshot).serialized === snapshot.rejectedAutosaveBody) return;
     const book = snapshot.bookId;
     const number = generation.current;
     const timer = window.setTimeout(() => {
-      if (!isCurrent(number) || ordinarySnapshot.current !== snapshot || current.current.state !== "ready") return;
+      if (!isCurrent(number) || ordinarySnapshot.current !== snapshot || current.current.state !== "ready" ||
+          !canWriteDraft(snapshot)) return;
       const payload=autosavePayload(snapshot);
       const {doc:docSent,document:documentSent,lineage:lineageSent,content,serialized}=payload;
       if (!fitsLogicalDraftLimits(payload) || encodedDraftSize(payload) > EDITOR_DRAFT_BODY_LIMIT) {
@@ -497,8 +527,10 @@ export function Draft({ chapterId, appearanceTheme, appearanceSize, reloadToken 
         } else if (stale) {
           update({ ...settled, stopped: true, conflictBase: conflict, persistedDoc: null, persistedRaw: null });
         } else if (sizeRejected) {
+          const finalized = canWriteDraft(settled);
+          deferredRejection.current = finalized ? null : { generation: number, body: serialized, failedAt: now };
           update({...settled,rejectedAutosaveBody:serialized,
-            failedAt:autosavePayload(settled).serialized===serialized ? now : null});
+            failedAt:!finalized || autosavePayload(settled).serialized===serialized ? now : null});
         } else {
           update({ ...settled, failedAt: now });
         }
@@ -508,7 +540,7 @@ export function Draft({ chapterId, appearanceTheme, appearanceSize, reloadToken 
     }, Math.max(0, fireAt(snapshot) - Date.now()));
 
     return () => window.clearTimeout(timer);
-  }, [chapterId, isCurrent, autosaveBasis, update, beginOrdinary]);
+  }, [chapterId, isCurrent, autosaveBasis, update, beginOrdinary, canWriteDraft, admissionTick]);
 
   function beginBusy(s: Ready, phase: Phase, write: Write | null, restoreFocus = true) {
     if (editor.current) {
@@ -564,10 +596,14 @@ export function Draft({ chapterId, appearanceTheme, appearanceSize, reloadToken 
     }
   }
 
-  async function start(kind: Write["kind"]) {
+  async function start(kind: Write["kind"], deliberate = false) {
     const s = current.current;
     const keepMine = kind === "keep_mine";
     if (!mounted.current || s.state !== "ready" || !(keepMine ? keepMineActive(s) : active(s, kind))) return;
+    if (!canWriteDraft(s)) {
+      if (deliberate) setCompositionRefusal(true);
+      return;
+    }
     changeCapture(initialCapture);
     failedKind.current = kind;
     const doc = s.doc;
@@ -660,6 +696,9 @@ export function Draft({ chapterId, appearanceTheme, appearanceSize, reloadToken 
     if (captureCurrent.current.form && captureCurrent.current.phase === "idle") changeCapture({ ...captureCurrent.current, form:false, name:"", invalid:false, failure:"" });
     const end = beginOrdinary();
     const number = ++generation.current;
+    lastFinalRisk.current = null;
+    deferredRejection.current = null;
+    setCompositionRefusal(false);
     leaveDevice();
     beginBusy({ ...s, reloadFailed: false }, "reloading", s.write, !inPlace);
     try {
@@ -678,6 +717,7 @@ export function Draft({ chapterId, appearanceTheme, appearanceSize, reloadToken 
       update({ ...next, editorKey: number });
     } catch {
       if (!isCurrent(number)) return;
+      deviceIme.current?.rebind();
       update({ ...s, stopped: true, reloadFailed: true });
       finishBusy();
     } finally {
@@ -867,9 +907,37 @@ export function Draft({ chapterId, appearanceTheme, appearanceSize, reloadToken 
     formFocus("reload");
     releaseCapture(a,{ ...current.current, stopped:true },{ ...initialCapture, failure:copy["draft.snapshot.unconfirmed"] });
   }
-  async function startSnapshot(fromForm = false) {
+  function liveName(input: HTMLInputElement) {
+    const name = nameAdmission.current;
+    return name?.input === input && name.generation === generation.current &&
+      captureCurrent.current.form ? name : null;
+  }
+
+  function keyOnName(event: ReactKeyEvent<HTMLInputElement>) {
+    const name = liveName(event.currentTarget);
+    if (!name || captureCurrent.current.phase !== "idle" || (event.key !== "Enter" && event.key !== "Escape")) return;
+    if (event.defaultPrevented || event.repeat || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    if (name.active || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || !name.armed) {
+      name.blockedKey = event.key;
+      return;
+    }
+    event.preventDefault();
+    if (event.key === "Enter") void startSnapshot(true, true);
+    else closeSnapshot();
+  }
+
+  async function startSnapshot(fromForm = false, deliberate = false) {
     const s=current.current, ui=captureCurrent.current;
     if (!mounted.current || !captureEligible(s) || ui.phase !== "idle" || fromForm !== ui.form) return;
+    if (fromForm) {
+      const input = snapshotName.current;
+      const name = input && liveName(input);
+      if (!input || !name || name.active || input.value !== ui.name) return;
+    }
+    if (!canWriteDraft(s)) {
+      if (deliberate) setCompositionRefusal(true);
+      return;
+    }
     const a: CaptureAttempt = { number:generation.current, doc:s.doc, lineage:s.lineage.map(r=>({...r})), name:fromForm && ui.name !== "" ? ui.name : undefined, body:null, end:beginOrdinary() };
     captureAttempt.current=a;
     changeCapture({ ...ui, phase:"taking", status:copy["draft.snapshot.taking"], failure:"", invalid:false, conflict:false });
@@ -1002,35 +1070,69 @@ export function Draft({ chapterId, appearanceTheme, appearanceSize, reloadToken 
   function stageDevice(s: Ready, view: EditorView | null) {
     const local = device.current;
     if (local?.number !== generation.current || !view || view.isDestroyed || !view.editable ||
-        view.composing || (deviceIme.current?.view === view && deviceIme.current.composing) || !due(s)) return;
+        editor.current !== view || !canWriteDraft(s) || !due(s)) return;
     local.episode.stage(autosavePayload(s).serialized);
   }
 
   function watchDeviceIme(view: EditorView) {
     deviceIme.current?.clean();
-    const state = { view, composing: false, frame: null as number | null, clean: () => {} };
-    const start = () => {
-      state.composing = true;
+    const state: NonNullable<typeof deviceIme.current> = {
+      view, chapter: chapterId, generation: generation.current, nativeActive: false,
+      endPending: false, epoch: 0, frame: null, schedule: () => {}, rebind: () => {}, clean: () => {},
+    };
+    const live = () => deviceIme.current === state && editor.current === view &&
+      state.generation === generation.current && state.chapter === chapterId && !view.isDestroyed;
+    const cancelFrame = () => {
       if (state.frame !== null) cancelAnimationFrame(state.frame);
       state.frame = null;
     };
-    const flush = () => {
-      state.frame = null;
-      if (deviceIme.current !== state || editor.current !== view || view.isDestroyed || state.composing) return;
-      if (view.composing) { state.frame = requestAnimationFrame(flush); return; }
-      const latest = current.current;
-      if (latest.state === "ready" && latest.doc.eq(view.state.doc) && lineageReader.current &&
-          sameLineage(latest.lineage, lineageReader.current())) stageDevice(latest, view);
+    state.schedule = () => {
+      if (!live() || !state.endPending || state.nativeActive || state.frame !== null) return;
+      const epoch = state.epoch;
+      state.frame = requestAnimationFrame(() => {
+        if (!live() || state.epoch !== epoch || state.nativeActive || !state.endPending) return;
+        state.frame = null;
+        if (view.composing) { state.schedule(); return; }
+        const latest = current.current;
+        if (latest.state !== "ready" || !latest.doc.eq(view.state.doc) ||
+          !lineageReader.current || !sameLineage(latest.lineage, lineageReader.current())) return;
+        state.endPending = false;
+        const rejected = deferredRejection.current;
+        deferredRejection.current = null;
+        if (rejected?.generation === state.generation && latest.rejectedAutosaveBody === rejected.body &&
+            latest.failedAt === rejected.failedAt && autosavePayload(latest).serialized !== rejected.body) {
+          update({ ...latest, failedAt: null });
+        }
+        if (current.current.state === "ready") stageDevice(current.current, view);
+        setCompositionRefusal(false);
+        wakeAdmission(count => count + 1);
+      });
+    };
+    const start = () => {
+      if (!live()) return;
+      state.epoch++;
+      state.nativeActive = true;
+      state.endPending = false;
+      cancelFrame();
+      wakeAdmission(count => count + 1);
     };
     const end = () => {
-      state.composing = false;
-      if (state.frame !== null) cancelAnimationFrame(state.frame);
-      state.frame = requestAnimationFrame(flush);
+      if (!live()) return;
+      state.nativeActive = false;
+      state.endPending = true;
+      state.schedule();
+    };
+    state.rebind = () => {
+      cancelFrame();
+      state.epoch++;
+      state.generation = generation.current;
+      state.schedule();
     };
     state.clean = () => {
+      state.epoch++;
       view.dom.removeEventListener("compositionstart", start, true);
       view.dom.removeEventListener("compositionend", end, true);
-      if (state.frame !== null) cancelAnimationFrame(state.frame);
+      cancelFrame();
     };
     view.dom.addEventListener("compositionstart", start, true);
     view.dom.addEventListener("compositionend", end, true);
@@ -1052,11 +1154,13 @@ export function Draft({ chapterId, appearanceTheme, appearanceSize, reloadToken 
       current.current = next;
       ordinarySnapshot.current = next;
       setSnapshot(next);
+      deviceIme.current?.schedule();
       return;
     }
     const next = { ...s, doc, lineage, lastChangeAt: now, outcome: null };
     update(!due(s) && due(next) ? { ...next, dirtySince: now } : next);
     stageDevice(next, editor.current);
+    deviceIme.current?.schedule();
   }
 
   async function copyChapter() {
@@ -1068,16 +1172,35 @@ export function Draft({ chapterId, appearanceTheme, appearanceSize, reloadToken 
   const isReady = snapshot.state === "ready";
   const isBusy = isReady && busy(snapshot);
 
-  const actions = useRef({ start, startSnapshot });
-  actions.current = { start, startSnapshot };
+  const actions = useRef({ start, startSnapshot, canWriteDraft });
+  actions.current = { start, startSnapshot, canWriteDraft };
+  const finalizedRisk = snapshot.state === "ready" && autosaveStatus(snapshot) === "failed" &&
+    canWriteDraft(snapshot) ? autosavePayload(snapshot) : null;
+  const finalizedOversized = snapshot.state === "ready" && finalizedRisk !== null &&
+    finalizedRisk.serialized === snapshot.rejectedAutosaveBody &&
+    (!fitsLogicalDraftLimits(finalizedRisk) || encodedDraftSize(finalizedRisk) > EDITOR_DRAFT_BODY_LIMIT);
+  useLayoutEffect(() => {
+    if (snapshot.state === "ready" && canWriteDraft(snapshot)) {
+      lastFinalRisk.current = finalizedRisk === null ? null : {
+        generation: generation.current, payload: finalizedRisk, oversized: finalizedOversized,
+      };
+    }
+  }, [snapshot, canWriteDraft, finalizedRisk, finalizedOversized]);
   useEffect(() => {
     function chord(event: KeyboardEvent) {
-      if (callbacks.current.pageOwnsText?.() || event.ctrlKey === event.metaKey || event.altKey) return;
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || callbacks.current.pageOwnsText?.() ||
+          event.ctrlKey === event.metaKey || event.altKey) return;
+      const target = event.target;
+      if (target instanceof HTMLElement && target.closest("input, textarea, select, [role=textbox], [contenteditable]:not([contenteditable=false])") &&
+          !editor.current?.dom.contains(target)) return;
+      const s = current.current;
+      if (s.state !== "ready" || !actions.current.canWriteDraft(s)) return;
       if (event.code === "KeyS" && !event.shiftKey) {
         event.preventDefault();
-        if (!event.repeat && !event.isComposing) void actions.current.startSnapshot();
+        if (!event.repeat) void actions.current.startSnapshot();
       } else if (event.code === "Enter" && event.shiftKey) {
-        event.preventDefault(); void actions.current.start("send");
+        event.preventDefault();
+        if (!event.repeat) void actions.current.start("send");
       }
     }
     window.addEventListener("keydown", chord);
@@ -1115,14 +1238,14 @@ export function Draft({ chapterId, appearanceTheme, appearanceSize, reloadToken 
   const reasonId = (part: string, inactive: boolean) => inactive ? tooltipId + "-" + part : undefined;
   const state = s.phase ?? (s.stopped ? "conflict" : (textDirty(s) || s.headProofRevoked) ? "unsaved" : "clean");
   const showConflict = s.stopped && (s.phase === null || s.phase === "reloading" || s.phase === "write-failed");
-  const autosave = autosaveStatus(s);
+  const autosave = !canWriteDraft(s) && !s.stopped && !s.autosaveInFlight && s.failedAt !== null
+    ? "failed" : autosaveStatus(s);
   const local = device.current?.number === generation.current ? device.current : null;
   const atRisk = autosave === "failed";
-  const riskPayload = atRisk ? autosavePayload(s) : null;
+  const priorRisk = lastFinalRisk.current?.generation === generation.current ? lastFinalRisk.current : null;
+  const riskPayload = atRisk ? finalizedRisk ?? priorRisk?.payload ?? null : null;
   const deviceKept = riskPayload !== null && local?.episode.kept(riskPayload.serialized) === true;
-  const rejectedPayload=autosave==="failed"&&s.rejectedAutosaveBody!==null?autosavePayload(s):null;
-  const oversizedUnkept=rejectedPayload!==null&&rejectedPayload.serialized===s.rejectedAutosaveBody&&
-    (!fitsLogicalDraftLimits(rejectedPayload)||encodedDraftSize(rejectedPayload)>EDITOR_DRAFT_BODY_LIMIT);
+  const oversizedUnkept = riskPayload !== null && (finalizedRisk !== null ? finalizedOversized : priorRisk?.oversized === true);
   const saveActive = active(s, "save");
   const sendActive = active(s, "send");
   const pullBackShown = pullBackVisible(s);
@@ -1138,7 +1261,9 @@ export function Draft({ chapterId, appearanceTheme, appearanceSize, reloadToken 
   const recoveryWrite = s.phase === "check-failed" || (s.phase === "checking" && s.write !== null && checkingWriteAgain.current);
   const failure = s.phase === "write-failed" || recoveryWrite;
   const outcome = state === "clean" || state === "conflict" ? s.outcome : null;
-  const status = state === "unsaved" && (dirty(s) && !kept(s)) ? copy["draft.unsaved"] : state === "saving" ? copy["draft.saving"]
+  const showCompositionRefusal = compositionRefusal && !showConflict && !isBusy && !failure &&
+    autosave !== "failed" && autosave !== "saving" && !ui.failure && ui.phase === "idle" && !recovery;
+  const status = showCompositionRefusal ? "Finish composing, then try again." : state === "unsaved" && (dirty(s) && !kept(s)) ? copy["draft.unsaved"] : state === "saving" ? copy["draft.saving"]
     : state === "sending" ? copy["draft.sending"] : state === "checking" ? copy["draft.checking"]
     : state === "reloading" && s.stopped ? copy["draft.reloading"] : outcome === "saved" ? copy["draft.saved"] : outcome === "sent" ? copy["draft.sent"] : "";
   return (
@@ -1161,22 +1286,51 @@ export function Draft({ chapterId, appearanceTheme, appearanceSize, reloadToken 
           {s.phase === null && !s.stopped && <button ref={snapshotButton} className="ax-button ax-button--quiet ax-draft__snapshot" type="button" data-part="snapshot" aria-disabled={!snapshotActive} aria-describedby={reasonId("launch", !snapshotActive)}
             onClick={openSnapshot}><span>{copy["draft.snapshot.action"]}</span></button>}
           <button type="button" ref={saveButton} className="ax-button ax-button--secondary" data-part="save" aria-disabled={!saveActive}
-            onClick={() => { void start("save"); }}>{copy["draft.save"]}</button>
+            onClick={() => { void start("save", true); }}>{copy["draft.save"]}</button>
           <button type="button" ref={sendButton} className={`ax-button ax-button--${sendActive ? "primary" : "secondary"}`} data-part="send"
-            aria-disabled={!sendActive} onClick={() => { void start("send"); }}>{copy["draft.send"]}</button>
+            aria-disabled={!sendActive} onClick={() => { void start("send", true); }}>{copy["draft.send"]}</button>
         </div>
-        {ui.form && <form ref={snapshotForm} className="ax-draft__snapshot-form" data-part="snapshot-form" onSubmit={event => { event.preventDefault(); void startSnapshot(true); }}
-          onKeyDown={event => { if (event.key === "Escape" && !pendingCapture) { event.preventDefault(); event.stopPropagation(); closeSnapshot(); } }}>
+        {ui.form && <form ref={snapshotForm} className="ax-draft__snapshot-form" data-part="snapshot-form" onSubmit={event => { event.preventDefault(); }}
+          onKeyDown={event => {
+            if (event.target === snapshotName.current || event.key !== "Escape" || pendingCapture || event.defaultPrevented ||
+                event.repeat || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+            event.preventDefault(); event.stopPropagation(); closeSnapshot();
+          }}>
           <div className="ax-field">
           <label className="ax-field-label" htmlFor={inputId}>{copy["draft.snapshot.label"]}</label>
-          <input className="ax-input ax-draft__snapshot-input" ref={snapshotName} id={inputId} data-part="snapshot-name" dir="auto" value={ui.name} readOnly={pendingCapture || s.toolbarHold}
+          <input className="ax-input ax-draft__snapshot-input" ref={bindSnapshotName} id={inputId} data-part="snapshot-name" dir="auto" value={ui.name} readOnly={pendingCapture || s.toolbarHold}
             aria-describedby={inputId+"-hint"+(ui.invalid ? " "+inputId+"-failure" : "")} aria-invalid={ui.invalid || undefined}
-            onChange={event=>editName(event.target.value)} />
+            onChange={event=>editName(event.target.value)}
+            onCompositionStartCapture={event => {
+              const name = liveName(event.currentTarget);
+              if (name) Object.assign(name, { active: true, armed: false, ended: false, blockedKey: null, left: false });
+            }}
+            onCompositionEndCapture={event => {
+              const name = liveName(event.currentTarget);
+              if (name?.active) Object.assign(name, { active: false, ended: true });
+            }}
+            onKeyDown={keyOnName}
+            onKeyUp={event => {
+              const name = liveName(event.currentTarget);
+              if (name?.ended && !name.active && !event.nativeEvent.isComposing &&
+                  (name.blockedKey === event.key || event.nativeEvent.keyCode !== 229) &&
+                  document.activeElement === event.currentTarget) {
+                name.armed = true; name.blockedKey = null;
+              }
+            }}
+            onBlur={event => {
+              const name = liveName(event.currentTarget);
+              if (name?.ended && !name.active && event.relatedTarget) name.left = true;
+            }}
+            onFocus={event => {
+              const name = liveName(event.currentTarget);
+              if (name?.ended && !name.active && name.left) { name.armed = true; name.left = false; }
+            }} />
           <p className="ax-draft__snapshot-hint" id={inputId+"-hint"}>{copy["draft.snapshot.hint"]}</p>
           {ui.invalid && <p className="ax-draft__snapshot-failure" id={inputId+"-failure"} role="alert" data-part="snapshot-failure"><span className="ax-draft__snapshot-error-mark" aria-hidden="true" /><span>{ui.failure}</span></p>}
           </div>
           {!recovery && <div className="ax-draft__snapshot-actions">
-            <button className="ax-button ax-button--secondary ax-draft__snapshot-button" type="submit" ref={snapshotSubmit} data-part="snapshot-submit" aria-disabled={pendingCapture || s.toolbarHold} aria-describedby={reasonId("submit", pendingCapture)}><span>{copy["draft.snapshot.submit"]}</span></button>
+            <button className="ax-button ax-button--secondary ax-draft__snapshot-button" type="button" onClick={() => { void startSnapshot(true, true); }} ref={snapshotSubmit} data-part="snapshot-submit" aria-disabled={pendingCapture || s.toolbarHold} aria-describedby={reasonId("submit", pendingCapture)}><span>{copy["draft.snapshot.submit"]}</span></button>
             <button className="ax-button ax-button--quiet ax-draft__snapshot-button" type="button" ref={snapshotCancel} data-part="snapshot-cancel" aria-disabled={pendingCapture} aria-describedby={reasonId("cancel", pendingCapture)} onClick={closeSnapshot}><span>{copy["draft.snapshot.cancel"]}</span></button>
           </div>}
         </form>}
@@ -1186,7 +1340,7 @@ export function Draft({ chapterId, appearanceTheme, appearanceSize, reloadToken 
           <button type="button" className="ax-button ax-button--secondary" ref={reloadButton} data-part="reload-latest" aria-disabled={isBusy}
             onClick={() => { void reloadLatest(); }}>{copy["draft.reloadLatest"]}</button>
           <button type="button" className="ax-button ax-button--secondary" data-part="keep-mine" aria-disabled={!keepMineActive(s)}
-            onClick={() => { void start("keep_mine"); }}>{copy["draft.keepMine"]}</button>
+            onClick={() => { void start("keep_mine", true); }}>{copy["draft.keepMine"]}</button>
           <button type="button" className="ax-button ax-button--secondary" data-part="conflict-copy"
             onClick={() => { void copyChapter(); }}>{copy["draft.copyChapter"]}</button>
           {s.reloadFailed && <p className="ax-banner__note" role="alert" data-part="reload-failure">{copy["draft.reloadFailed"]}</p>}
@@ -1240,6 +1394,8 @@ export function Draft({ chapterId, appearanceTheme, appearanceSize, reloadToken 
         }} onDispose={(view) => {
           if (editor.current === view) {
             deviceIme.current?.clean(); deviceIme.current = null;
+            lastFinalRisk.current = null; deferredRejection.current = null;
+            if (mounted.current) setCompositionRefusal(false);
             editor.current = null; lineageReader.current = null;
           }
           callbacks.current.onEditorDispose?.(view);
