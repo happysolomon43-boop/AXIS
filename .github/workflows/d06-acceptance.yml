@@ -33,6 +33,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
+      - name: D56 test-only Reading shared-field fixture
+        run: node --test server/test/reading-envelope-fixture.test.mjs
       - name: D35 real DOCX and EPUB fixture acceptance
         run: |
           python3 .github/scripts/d35_verify_formats.py
