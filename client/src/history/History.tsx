@@ -108,7 +108,8 @@ type LabelAttempt = { id:string; original:NamedSnapshot; body:SnapshotLabelActio
 type Undo = { original:NamedSnapshot; marker:SnapshotLifecycle };
 type LabelUI = {phase:"idle"|"mutating"|"checking"|"unconfirmed"; status:string; failure:string; attempt:LabelAttempt|null; undo:Undo|null};
 const initialLabel:LabelUI={phase:"idle",status:"",failure:"",attempt:null,undo:null};
-const sameSnapshot=(a:NamedSnapshot|null,b:NamedSnapshot)=>!!a&&a.name===b.name&&a.l_seq===b.l_seq&&a.created_at===b.created_at&&a.chapter_id===b.chapter_id&&a.version_id===b.version_id;
+type SnapshotNameIntent = Pick<NamedSnapshot, "chapter_id" | "version_id" | "l_seq" | "name" | "created_at">;
+const sameSnapshot=(a:NamedSnapshot|null,b:SnapshotNameIntent)=>!!a&&a.name===b.name&&a.l_seq===b.l_seq&&a.created_at===b.created_at&&a.chapter_id===b.chapter_id&&a.version_id===b.version_id;
 function usableMarker(item:HistoryItem):SnapshotLifecycle|null {
   return validSnapshotLifecycle(item.snapshot_lifecycle) && typeof item.can_name_snapshot==="boolean" &&
     (item.snapshot===null || (savedSnapshot(item)!==null && item.can_name_snapshot===false)) ? item.snapshot_lifecycle:null;
@@ -149,7 +150,7 @@ function VersionDetail({ selection, onRetry, actions, item }: { selection: Selec
   );
 }
 
-function VersionEntry({ item, timeZone, inBook, selection, onOpen, onRetry, actions, namingAction }: {
+function VersionEntry({ item, timeZone, inBook, selection, onOpen, onRetry, actions, namingAction, nameSettling }: {
   item: HistoryItem;
   timeZone?: string;
   inBook: boolean;
@@ -158,6 +159,7 @@ function VersionEntry({ item, timeZone, inBook, selection, onOpen, onRetry, acti
   onRetry: (id: string) => void;
   actions?: ReactNode;
   namingAction?: ReactNode;
+  nameSettling: boolean;
 }) {
   const button = useRef<HTMLButtonElement>(null);
   const date = formatVersionDate(item.at, timeZone);
@@ -179,7 +181,7 @@ function VersionEntry({ item, timeZone, inBook, selection, onOpen, onRetry, acti
         {inBook && <span className="ax-history__in-book" data-part="in-book">{mark}</span>}
         {selection !== null && <span className="ax-history__underline" data-part="version-underline" aria-hidden="true" />}
       </button>
-      {savedSnapshot(item) && <div className="ax-history__snapshot-name" data-part="snapshot-name">
+      {savedSnapshot(item) && <div className="ax-history__snapshot-name" data-part="snapshot-name" data-name-settle={nameSettling ? "true" : undefined}>
         <span className="ax-history__snapshot-key" aria-hidden="true">{isCheckpoint ? "A" : "S"}</span>
         <div><p className="ax-history__snapshot-source">{copy[isCheckpoint ? "history.snapshot.automaticSource" : "history.snapshot.namedSource"]}</p>
           <bdi className="ax-history__snapshot-label">{savedSnapshot(item)!.name}</bdi></div>
@@ -237,6 +239,7 @@ function MountedHistory({ chapterId, seriesId, refreshToken = 0, timeZone, locke
   const [naming, setNaming] = useState<Naming | null>(null);
   const namingRef = useRef<Naming | null>(null);
   const [nameStatus, setNameStatus] = useState("");
+  const [nameSettle, setNameSettle] = useState<SnapshotNameIntent | null>(null);
   const formId = useId();
   const reasonGroup = useId();
   const form = useRef<HTMLFormElement>(null);
@@ -307,6 +310,7 @@ function MountedHistory({ chapterId, seriesId, refreshToken = 0, timeZone, locke
   }
   function finishLabel(a:LabelAttempt,reply:SnapshotLabelResult,history?:ChapterHistory) {
     if(!live.current||labelRef.current.attempt!==a)return;
+    setNameSettle(previous => previous?.chapter_id === reply.chapter_id && previous.version_id === reply.version_id ? null : previous);
     const removed=a.body.action==="remove";
     rememberFocus(removed?"snapshot-remove-undo":"version-open",removed?undefined:a.id);
     if(history)setHistory(history);else patchLabel(reply);
@@ -525,6 +529,7 @@ function MountedHistory({ chapterId, seriesId, refreshToken = 0, timeZone, locke
     if (!live.current || labelBlocked() || operation.current || namingRef.current?.phase === "pending" || namingRef.current?.phase === "settled"
       || item.chapter_id !== initialChapter || list.state !== "ready"
       || !list.history.versions.some(row => row.id === item.id && row.chapter_id === initialChapter && row.l_seq === item.l_seq && eligible(row))) return;
+    setNameSettle(null);
     opener.current = button;
     focusNext.current = { kind: "input" };
     setNameStatus("");
@@ -559,6 +564,8 @@ function MountedHistory({ chapterId, seriesId, refreshToken = 0, timeZone, locke
       if (saved && saved.l_seq === target.cut) {
         if (form.current?.contains(document.activeElement)) focusNext.current = { kind: "row", id: target.id };
         mergeSnapshot(saved);
+        const { chapter_id, version_id, l_seq, name, created_at } = saved;
+        setNameSettle({ chapter_id, version_id, l_seq, name, created_at });
         if (labelRef.current.undo?.original.version_id === target.id) {
           rememberFocus("version-open", target.id);
           changeLabel({...labelRef.current, undo:null});
@@ -619,6 +626,12 @@ function MountedHistory({ chapterId, seriesId, refreshToken = 0, timeZone, locke
     ? freezeCompareCatalogue(initialChapter, catalogueRows) : null, [initialChapter, hasCompare, catalogueRows]);
   const visible = catalogueRows?.map((item, index) => ({ item, index }))
     .filter(({ item }) => filter === "all" || !!savedSnapshot(item)) ?? [];
+  // Only the first occurrence of an id is rendered; use the same effective projection for the cue.
+  const nameSettleHost = nameSettle ? visible.find(({ item }) => item.id === nameSettle.version_id)?.item : undefined;
+  const settledItem = nameSettle && nameSettleHost && sameSnapshot(savedSnapshot(nameSettleHost), nameSettle) ? nameSettleHost : null;
+  useLayoutEffect(() => {
+    if (list.state === "ready" && nameSettle && !settledItem) setNameSettle(null);
+  }, [list.state, nameSettle, settledItem]);
   const displayedVersions = new Set<string>();
   const comparePair = selection?.state === "ready" && compareChoices
     ? chooseComparePair(compareChoices.map(choice => choice.id), selection.id) : null;
@@ -677,7 +690,7 @@ function MountedHistory({ chapterId, seriesId, refreshToken = 0, timeZone, locke
         </>}
         <div role="group" aria-label={copy["history.snapshot.filter"]} data-part="snapshot-filter" className="ax-history__snapshot-filter">
           {(["named", "all"] as const).map(value => <button key={value} type="button" data-part={value === "named" ? "snapshot-named" : "snapshot-all"}
-            className="ax-history__snapshot-filter-button" aria-pressed={filter === value} onClick={() => setFilter(value)}>
+            className="ax-history__snapshot-filter-button" aria-pressed={filter === value} onClick={() => { if (value !== filter) { setNameSettle(null); setFilter(value); } }}>
             {copy[value === "named" ? "history.snapshot.named" : "history.snapshot.all"]}
             {filter === value && <span className="ax-history__snapshot-underline" aria-hidden="true" />}
           </button>)}
@@ -729,7 +742,7 @@ function MountedHistory({ chapterId, seriesId, refreshToken = 0, timeZone, locke
               displayedVersions.add(item.id);
               const selected = selection?.id === item.id ? selection : null;
               const restoring = restore?.state === "restoring" && restore.attempt.id === item.id;
-              return <VersionEntry key={item.id} item={item}
+              return <VersionEntry key={item.id} item={item} nameSettling={settledItem === item}
                 timeZone={timeZone} inBook={item.id === list.history.active_version_id}
                 selection={selected} namingAction={eligible(item) ? nameAction(item) : undefined} onOpen={toggleVersion} onRetry={(id) => { void readVersion(id); }}
                 actions={(onCompare || onCompareHead || index !== 0 || (savedSnapshot(item)&&usableMarker(item))) && selected?.state === "ready" &&

@@ -40,7 +40,29 @@ async function blob(s:string){
   return createHash("sha1").update("blob "+new TextEncoder().encode(s).length+"\0").update(s).digest("hex");
 }
 test("AXB-0220 AC1: pinned drawing bytes and exact append only",async()=>{
-  expect(await blob(snapshotsCss)).toBe("43f1dd63e538941e3383404a845a1e5a1774d555");
+  const d57Suffix = `
+.ax-history [data-part="snapshot-name"][data-name-settle="true"] {
+  animation: ax-history-name-settle var(--ax-dur-chip) var(--ax-ease-state);
+}
+@keyframes ax-history-name-settle {
+  from { background-color: var(--ax-tint-hover); }
+  to { background-color: transparent; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ax-history [data-part="snapshot-name"][data-name-settle="true"] {
+    animation: none;
+    background-color: transparent;
+  }
+}
+@media (forced-colors: active) {
+  .ax-history [data-part="snapshot-name"][data-name-settle="true"] {
+    animation: none;
+    background-color: transparent;
+  }
+}
+`;
+  expect(snapshotsCss.endsWith(d57Suffix)).toBe(true);
+  expect(await blob(snapshotsCss.slice(0,-d57Suffix.length))).toBe("43f1dd63e538941e3383404a845a1e5a1774d555");
   expect(await blob(lifecycleCss)).toBe("dfdb11af3dd123dc449167576118c87a6eb4d7ed");
   const suffix='\n[data-surface="history"] .ax-history__open:not([aria-expanded="true"]):is(:hover,:active) :is(.ax-history__date,.ax-history__words,.ax-history__in-book) {\n  color: var(--ax-color-text-primary);\n}\n';
   const current=historyCss;expect(current.endsWith(suffix)).toBe(true);
