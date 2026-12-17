@@ -50,12 +50,21 @@ function contrast(rgbA,rgbB) {
 }
 const composite = (front,back) => front.slice(0,3).map((n,i)=>(n*front[3]+back[i]*(255-front[3]))/255);
 
-async function inspect(host) {
-  return host.evaluate(el => {
+async function inspect(host, verifySerializations = false) {
+  return host.evaluate((el, verifySerializations) => {
     const rgba = v => {
       const ctx = document.createElement("canvas").getContext("2d",{willReadFrequently:true});
       ctx.fillStyle = v; ctx.fillRect(0,0,1,1);
       return [...ctx.getImageData(0,0,1,1).data];
+    };
+    const unpremultiplied = raw => {
+      const match = raw.match(/^((?:color\(srgb |oklab\()[^()/]+?)\s*\/\s*(\d+(?:\.\d+)?|\.\d+)\)$/);
+      if (!match || !CSS.supports("background-color",raw)) return null;
+      const opaque = match[1].trimEnd() + " / 1)";
+      if (!CSS.supports("background-color",opaque)) throw Error("Invalid opaque colour: " + opaque);
+      const rgb = rgba(opaque);
+      if (rgb[3] !== 255) throw Error("Expected opaque comparison paint: " + opaque);
+      return [...rgb.slice(0,3), Number(match[2])*255];
     };
     const box = node => { const r=node.getBoundingClientRect();return [r.x,r.y,r.width,r.height]; };
     const parentBackground = node => {
@@ -67,21 +76,23 @@ async function inspect(host) {
       throw Error("No opaque History ancestor");
     };
     const style = getComputedStyle(el), label = el.querySelector("bdi");
-    const startPaint=style.backgroundColor.match(/^color\(srgb ([\d.]+) ([\d.]+) ([\d.]+) \/ ([\d.]+)\)$/);
+    const startPaint = unpremultiplied(style.backgroundColor);
     const status = document.querySelector('[data-part="snapshot-name-status"]');
     const text = getComputedStyle(label), live = getComputedStyle(status);
     return {
       box:box(el), inner:[...el.children].map(box), label:box(label),
       widths:[el.scrollWidth,el.clientWidth,label.scrollWidth,label.clientWidth],
       documentOverflow:document.documentElement.scrollWidth > innerWidth + 1,
-      background:style.backgroundColor, fill:startPaint ? startPaint.slice(1).map(channel=>Number(channel)*255) : rgba(style.backgroundColor), ink:rgba(text.color),
+      background:style.backgroundColor, fill:startPaint ?? rgba(style.backgroundColor), explicitAlpha:startPaint !== null,
+      serializationProbes:verifySerializations ? [unpremultiplied("color(srgb 0.105882 0.109804 0.117647 / 0.06)"),unpremultiplied("oklab(0.226201 -0.000388518 -0.00412539 / 0.06)")] : undefined,
+      ink:rgba(text.color),
       statusInk:rgba(live.color), underneath:parentBackground(el.parentElement), statusSurface:parentBackground(status),
       fontSize:text.fontSize,lineHeight:text.lineHeight,weight:text.fontWeight,wrap:text.overflowWrap,
       layout:[style.display,style.gridTemplateColumns,style.gap,style.marginBlockStart,style.marginInlineStart],
       anim:[style.animationName,style.animationDuration,style.animationIterationCount,style.animationDelay,style.animationTimingFunction,style.animationFillMode],
       adjust:style.forcedColorAdjust,
     };
-  });
+  }, verifySerializations);
 }
 
 await withPreview(async () => {
@@ -207,13 +218,14 @@ await withPreview(async () => {
         await run.launch(longName);
         const host=await successView(run,longName);
         await run.page.evaluate(async()=>{await globalThis.d57Evidence;});
-        const from=await inspect(host);
+        const from=await inspect(host,matrix===0);
         assert.deepEqual(from.anim,[cue,"0.18s","1","0s","cubic-bezier(0.4, 0, 0.2, 1)","none"]);
-        assert.match(from.background,/^color\(srgb /);
+        assert.ok(from.explicitAlpha, `Unrecognized Chromium start paint: ${from.background}`);
+        if(matrix===0) assert.deepEqual(from.serializationProbes,[...Array(2)].map(()=>[...inks.light,.06*255]));
         assert.ok(Math.abs(from.fill[3]/255-.06)<.00001,`6% paint alpha: ${from.background}`);
         assert.deepEqual(from.ink.slice(0,3),inks[theme]);
         assert.deepEqual(from.statusInk.slice(0,3),inks[theme]);
-        assert.ok(from.fill.slice(0,3).every((n,i)=>Math.abs(n-inks[theme][i])<.01),`cue tint: ${from.background}`);
+        assert.deepEqual(from.fill.slice(0,3),inks[theme],`cue tint: ${from.background}`);
         assert.equal(from.layout[0],"grid");
         if(scale===16) {
           assert.deepEqual(from.layout.slice(2),["8px","4px","16px"]);
