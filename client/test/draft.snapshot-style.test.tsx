@@ -14,7 +14,7 @@ test("AXB-0104 AC1: stable native controls, labels, feedback and editor",async()
  expect(form).toHaveClass("ax-draft__snapshot-form");expect(ui.part("leaf")).not.toContainElement(form);
  expect(name).toHaveAccessibleName("Snapshot name (optional)");expect(name).toHaveAccessibleDescription("Leave blank to use the saved version’s default name.");
  expect(name).toHaveAttribute("dir","auto");expect(ui.part("snapshot-submit")).toHaveClass("ax-button--secondary");expect(ui.part("snapshot-cancel")).toHaveClass("ax-button--quiet");
- fireEvent.submit(form);expect(name).toHaveAttribute("readonly");expect(trigger).toHaveAttribute("aria-disabled","true");expect(trigger.querySelector("span")).toHaveTextContent("Snapshot");
+ fireEvent.click(ui.part("snapshot-submit"));expect(name).toHaveAttribute("readonly");expect(trigger).toHaveAttribute("aria-disabled","true");expect(trigger.querySelector("span")).toHaveTextContent("Snapshot");
  expect(ui.part("snapshot-status")).toHaveAttribute("aria-atomic","true");expect(ui.part("snapshot-status")).toHaveTextContent("Taking snapshot…");
  await act(async()=>pending.resolve(captureReply(ui.calls.find(c=>c.path===capturePath)!.body as CaptureRequest)));
  expect(ui.part("snapshot-status")).toHaveTextContent("Snapshot saved.");expect(ui.part("editor")).toBe(editor);expect(ui.root.querySelectorAll('[data-part="snapshot-status"]')).toHaveLength(1);
@@ -22,7 +22,7 @@ test("AXB-0104 AC1: stable native controls, labels, feedback and editor",async()
 });
 test("AXB-0104 AC2: invalid name has one ink marker and only its alert describes the input",async()=>{
  const ui=mountDraft({writes:[{method:"POST",path:capturePath,reply:reply({error:{code:"validation_failed",message:"invalid",details:{errors:[{path:"/name",message:"invalid"}]}}},400)}]});
- await ui.loaded();fireEvent.click(ui.part("snapshot"));fireEvent.submit(ui.part("snapshot-form"));
+ await ui.loaded();fireEvent.click(ui.part("snapshot"));fireEvent.click(ui.part("snapshot-submit"));
  await waitFor(()=>expect(ui.part("snapshot-failure")).toHaveTextContent("Use a valid name of at most 200 characters."));
  expect(ui.part("snapshot-name")).toHaveAttribute("aria-invalid","true");expect(ui.part("snapshot-name")).toHaveAccessibleDescription(/Use a valid name/);
  expect(ui.root.querySelectorAll(".ax-draft__snapshot-error-mark")).toHaveLength(1);expect(ui.root.querySelector(".ax-draft__snapshot-error-mark")).toHaveAttribute("aria-hidden","true");

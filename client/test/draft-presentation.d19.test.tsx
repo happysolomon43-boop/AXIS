@@ -20,7 +20,7 @@ test("AXB-0143 existing snapshot controls retain order and use scoped accessible
   expect(reason(trigger)).toHaveTextContent("Finish or cancel the open snapshot form.");
   act(()=>trigger.focus());expect(reason(trigger)).toBeVisible();expect(trigger).toHaveFocus();
   fireEvent.keyDown(trigger,{key:"Escape"});expect(reason(trigger)).not.toBeVisible();
-  fireEvent.submit(ui.part("snapshot-form"));
+  fireEvent.click(ui.part("snapshot-submit"));
   expect(reason(trigger)).toHaveTextContent("Taking snapshot…");
   for(const part of ["snapshot-submit","snapshot-cancel"]){
    const button=ui.part(part);expect(button).toHaveAttribute("aria-disabled","true");
@@ -73,7 +73,7 @@ test("AXB-0143 removed capture and manual readback keep original controls and on
  const ui=mountDraft({writes:[{method:"POST",path:capturePath,reply:removed},
   {method:"GET",path:capturePath+"/"+requestId,reply:(_,n)=>n===0?removed:pending.promise}]});
  try{
-  await ui.loaded();fireEvent.click(ui.part("snapshot"));fireEvent.submit(ui.part("snapshot-form"));
+  await ui.loaded();fireEvent.click(ui.part("snapshot"));fireEvent.click(ui.part("snapshot-submit"));
   await waitFor(()=>expect(ui.part("snapshot-failure")).toHaveTextContent("The snapshot could not be confirmed."));
   expect(ui.part("snapshot-submit")).toBeNull();expect(ui.part("snapshot-cancel")).toBeNull();
   expect(reason(ui.part("snapshot"))).toHaveTextContent("The snapshot could not be confirmed. Check again or return to Draft.");

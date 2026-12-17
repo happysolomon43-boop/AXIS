@@ -191,6 +191,46 @@ jobs:
           AXIS_BROWSER_MODULE: ${{ runner.temp }}/axis-browser/node_modules/playwright/index.mjs
         run: node .github/scripts/d14-browser.mjs
 
+      - name: Install pinned D55 Chromium headless shell
+        run: '"$RUNNER_TEMP/axis-browser/node_modules/.bin/playwright" install chromium --only-shell'
+      - name: D55 Chromium protocol composition and Snapshot admission
+        env:
+          AXIS_BROWSER_MODULE: ${{ runner.temp }}/axis-browser/node_modules/playwright/index.mjs
+          AXIS_BROWSER_EXECUTABLE: ''
+          AXIS_D55_CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: node .github/scripts/d55-browser.mjs
+      - name: Build exact D54 for D55 settled parity
+        run: |
+          git fetch --no-tags --depth=1 origin fcccac16c5333609928c2dcc483b07ec9b20c421
+          git worktree add --detach "$RUNNER_TEMP/axis-d55-base" fcccac16c5333609928c2dcc483b07ec9b20c421
+          test "$(git -C "$RUNNER_TEMP/axis-d55-base" rev-parse HEAD^{tree})" = a373d3e8f57625d6b5f1fc4b57e27625ff12a2d2
+          cmp client/package-lock.json "$RUNNER_TEMP/axis-d55-base/client/package-lock.json"
+          cmp server/package-lock.json "$RUNNER_TEMP/axis-d55-base/server/package-lock.json"
+          npm --prefix "$RUNNER_TEMP/axis-d55-base/client" ci --no-audit --no-fund
+          npm --prefix "$RUNNER_TEMP/axis-d55-base/server" ci --no-audit --no-fund
+          VITE_AXIS_USER=usr_alice npm --prefix "$RUNNER_TEMP/axis-d55-base/client" run build
+          npm --prefix "$RUNNER_TEMP/axis-d55-base/server" run build
+      - name: Compare D55 settled behavior against D54
+        env:
+          AXIS_BROWSER_MODULE: ${{ runner.temp }}/axis-browser/node_modules/playwright/index.mjs
+          AXIS_BROWSER_EXECUTABLE: ''
+          AXIS_D55_CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          script="$GITHUB_WORKSPACE/.github/scripts/d55-settled-parity.mjs"
+          AXIS_D55_OUTPUT="$RUNNER_TEMP/d55-candidate.json" node "$script"
+          (cd "$RUNNER_TEMP/axis-d55-base" && AXIS_D55_OUTPUT="$RUNNER_TEMP/d55-d54.json" node "$script")
+          diff -u "$RUNNER_TEMP/d55-d54.json" "$RUNNER_TEMP/d55-candidate.json"
+      - name: Retain D55 browser protocol evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: d55-browser-protocol-evidence
+          path: |
+            ${{ runner.temp }}/axis-d55-native-composition.json
+            ${{ runner.temp }}/d55-d54.json
+            ${{ runner.temp }}/d55-candidate.json
+          if-no-files-found: ignore
+
       - name: D15 computed History lifecycle acceptance
         env:
           AXIS_BROWSER_MODULE: ${{ runner.temp }}/axis-browser/node_modules/playwright/index.mjs

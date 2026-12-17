@@ -1,3 +1,5 @@
+/// <reference lib="es2024.string" />
+
 import type { Pool, PoolClient } from "pg";
 import { chapterHasVersion, commitChapterRow, readActiveVersionId, type ChapterRef } from "../corpus/repo.js";
 import { checkContent, checkHintsText, invalidHints, invalidParentVersion } from "../corpus/validate.js";
@@ -51,6 +53,13 @@ export function writeChapter(
     });
   }
   if (body.hints?.some(isNestedHint)) throw invalidHints();
+
+  if (body.parent_version !== undefined && !body.parent_version.isWellFormed()) throw invalidParentVersion();
+  if (!body.base_version.isWellFormed()) {
+    throw new AppError(400, "validation_failed", "Request validation failed", {
+      errors: [{ path: "/base_version", message: "must not contain unpaired surrogates" }],
+    });
+  }
 
   const { request_id, ...input } = body;
   const parent = input.parent_version ?? input.base_version;
