@@ -193,6 +193,11 @@ jobs:
           AXIS_BROWSER_MODULE: ${{ runner.temp }}/axis-browser/node_modules/playwright/index.mjs
         run: node .github/scripts/d14-browser.mjs
 
+      - name: D57 History name-settle computed browser acceptance
+        env:
+          AXIS_BROWSER_MODULE: ${{ runner.temp }}/axis-browser/node_modules/playwright/index.mjs
+        run: node .github/scripts/d57-browser.mjs
+
       - name: Install pinned D55 Chromium headless shell
         run: '"$RUNNER_TEMP/axis-browser/node_modules/.bin/playwright" install chromium --only-shell'
       - name: D55 Chromium protocol composition and Snapshot admission

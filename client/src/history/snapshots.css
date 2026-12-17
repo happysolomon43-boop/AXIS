@@ -282,3 +282,23 @@
     box-shadow: 0 0 0 2px Canvas;
   }
 }
+
+.ax-history [data-part="snapshot-name"][data-name-settle="true"] {
+  animation: ax-history-name-settle var(--ax-dur-chip) var(--ax-ease-state);
+}
+@keyframes ax-history-name-settle {
+  from { background-color: var(--ax-tint-hover); }
+  to { background-color: transparent; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ax-history [data-part="snapshot-name"][data-name-settle="true"] {
+    animation: none;
+    background-color: transparent;
+  }
+}
+@media (forced-colors: active) {
+  .ax-history [data-part="snapshot-name"][data-name-settle="true"] {
+    animation: none;
+    background-color: transparent;
+  }
+}
