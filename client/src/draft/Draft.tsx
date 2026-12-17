@@ -1180,7 +1180,7 @@ export function Draft({ chapterId, appearanceTheme, appearanceSize, reloadToken 
     finalizedRisk.serialized === snapshot.rejectedAutosaveBody &&
     (!fitsLogicalDraftLimits(finalizedRisk) || encodedDraftSize(finalizedRisk) > EDITOR_DRAFT_BODY_LIMIT);
   useLayoutEffect(() => {
-    if (snapshot.state === "ready" && canWriteDraft(snapshot)) {
+    if (snapshot.state === "ready" && !snapshot.autosaveInFlight && canWriteDraft(snapshot)) {
       lastFinalRisk.current = finalizedRisk === null ? null : {
         generation: generation.current, payload: finalizedRisk, oversized: finalizedOversized,
       };
