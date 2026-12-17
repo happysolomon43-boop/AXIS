@@ -498,6 +498,238 @@ async function copies(page,chapter) {
   },chapter);
 }
 
+// Add to d55-browser.mjs alongside drawingMatrix; use the existing gate(), part(), compose(), focusIs(), commitsWith().
+async function snapshotDrawingMatrix({ browser, scope, freshChapter }) {
+  const evidence = [];
+  const flags = (coarse) => [
+    ...[320,767,768,1024,1360].flatMap((width, i) => [false,true].map(stress => ({
+      coarse,width,stress,theme:["light","dark","sepia"][i%3],profile:["literary","modern","warm"][(i+(stress?1:0))%3],
+    }))),
+    ...["light","dark","sepia"].flatMap(theme => ["literary","modern","warm"].map(profile =>
+      ({ coarse,width:1024,stress:false,theme,profile }))),
+  ];
+  const colour = (value) => (value.match(/\d+(?:\.\d+)?/g) ?? []).slice(0,3).map(Number)
+    .map(n => value.startsWith("color(srgb") ? n : n/255);
+  const contrast = (a,b) => {
+    const l = (v) => colour(v).map(n => n <= .04045 ? n/12.92 : ((n+.055)/1.055)**2.4)
+      .reduce((s,n,i) => s+n*[.2126,.7152,.0722][i],0);
+    const [lo,hi] = [l(a),l(b)].sort((x,y)=>x-y);
+    return (hi+.05)/(lo+.05);
+  };
+  for (const coarse of [false,true]) {
+    const { chapter } = await freshChapter("Native Snapshot drawing fixture.");
+    const browserContext = await browser.newContext({viewport:{width:1024,height:900},hasTouch:coarse});
+    const postGate = gate(), manualGate = gate();
+    try {
+      await browserContext.addInitScript(id => {
+        localStorage.setItem("axis.lastSeriesId",id);
+        window.axisD55Trace = []; window.axisD55JSEnds = 0;
+        const dispatch = EventTarget.prototype.dispatchEvent;
+        EventTarget.prototype.dispatchEvent = function(event) {
+          if (event.type === "compositionend") window.axisD55JSEnds += 1;
+          return Reflect.apply(dispatch,this,[event]);
+        };
+        for (const type of ["compositionstart","compositionupdate","compositionend","input","focusin","keydown"])
+          document.addEventListener(type,event=>{
+            const target = event.target.closest?.('[data-part="snapshot-name"]');
+            if (target) window.axisD55Trace.push({station:"name",type,data:event.data??null,
+              trusted:event.isTrusted,key:event.key??null,composing:event.isComposing??null});
+          },true);
+      },scope.series.id);
+      const page = await browserContext.newPage();
+      const cdp = await browserContext.newCDPSession(page);
+      const target = "/api/chapters/"+chapter.id+"/snapshots";
+      const paths=[];
+      let postId = "";
+      await page.route("**"+target, async route => {
+        assert.equal(route.request().method(),"POST");
+        const count = paths.push("POST");
+        if (count === 1) {
+          await postGate.promise;
+          return route.fulfill({status:400,json:{error:{code:"validation_failed",message:"Fixture invalid name.",
+            details:{errors:[{path:"/name",message:"invalid"}]}}}});
+        }
+        assert.equal(count,2);
+        postId = route.request().postDataJSON().request_id;
+        return route.fulfill({status:500,json:{error:{code:"internal",message:"Fixture unconfirmed.",details:null}}});
+      });
+      await page.route("**"+target+"/*", async route => {
+        assert.equal(route.request().method(),"GET");
+        assert.equal(new URL(route.request().url()).pathname,target+"/"+postId);
+        const count=paths.push("GET");
+        if(count===4) await manualGate.promise;
+        return route.fulfill({status:200,json:{capture:null}});
+      });
+      await page.goto("http://localhost:4173/");
+      await page.locator('[data-chapter-id="'+chapter.id+'"] [data-part=chapter-open]').press("Enter");
+      await part(page,"editor").waitFor();
+      const open=part(page,"snapshot"), form=part(page,"snapshot-form"), name=part(page,"snapshot-name");
+      const take=part(page,"snapshot-submit"), cancel=part(page,"snapshot-cancel");
+      const check=part(page,"snapshot-check-again"), exit=part(page,"snapshot-return");
+      const active = () => page.evaluate(()=>document.activeElement?.closest("[data-part]")?.dataset.part ?? null);
+      const keys = [];
+      async function step(key, expected) {
+        await page.keyboard.press(key);
+        const found=await active();
+        assert.equal(found,expected,key+" focus");
+        keys.push([key,found]);
+      }
+      await open.focus();
+      await step("Enter","snapshot-name");
+      await step("Tab","snapshot-submit");
+      await step("Tab","snapshot-cancel");
+      await step("Shift+Tab","snapshot-submit");
+      await step("Shift+Tab","snapshot-name");
+      await step("Escape","snapshot");
+      assert.equal(await form.count(),0);
+      await step("Enter","snapshot-name");
+      await name.fill("old");
+      await page.evaluate(()=>document.fonts.ready);
+      // Object identity across baseline, refusal, and subsequent states: no replacement element used for refusal.
+      await form.evaluate(node=>{ window.d55SnapshotOriginal = node; });
+      const drawing = async (condition,state) => {
+        try {
+          await page.setViewportSize({width:condition.width,height:900});
+          await page.emulateMedia({forcedColors:condition.stress?"active":"none",reducedMotion:condition.stress?"reduce":"no-preference"});
+          await page.evaluate(({stress,theme,profile})=>{
+            document.documentElement.dir=stress?"rtl":"ltr";
+            document.documentElement.style.fontSize=stress?"200%":"";
+            document.documentElement.dataset.theme=theme;
+            document.querySelector(".ax-leaf").dataset.profile=profile;
+          },condition);
+          await form.evaluate(async node => { await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))); await Promise.all(node.getAnimations({subtree:true}).filter(a=>Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a=>a.finished.catch(()=>{}))); });
+          const row=await form.evaluate(form=>{
+            const draft=form.closest('[data-surface="draft"]');
+            const get=n=>draft.querySelector('[data-part="'+n+'"]');
+            const field=get("snapshot-name");
+            const label=form.querySelector("label");
+            const fill=node=>{
+              for(let n=node;n;n=n.parentElement){
+                const bg=getComputedStyle(n).backgroundColor;
+                if(bg!=="transparent"&&bg!=="rgba(0, 0, 0, 0)")return bg;
+              }
+              return "rgb(255, 255, 255)";
+            };
+            const anchor=form.getBoundingClientRect();
+            const info=node=>{
+              if(!node)return null;
+              const s=getComputedStyle(node),r=node.getBoundingClientRect();
+              return { role:node.getAttribute("role"), ariaDisabled:node.getAttribute("aria-disabled"),text:node.textContent.trim(),
+                type:node.getAttribute("type"), bounds:[r.x-anchor.x,r.y-anchor.y,r.width,r.height],
+                overflow:node.scrollWidth>node.clientWidth+1, foreground:s.color,background:fill(node),
+                border:s.borderTopWidth,borderColour:s.borderTopColor,animation:s.animationName,duration:s.transitionDuration,
+                outline:s.outlineWidth,outlineOffset:s.outlineOffset,forced:s.forcedColorAdjust,opacity:s.opacity,
+                font:s.fontSize,lineHeight:s.lineHeight,direction:s.direction };
+            };
+            const nodes={};for(const n of ["snapshot-form","snapshot-name","snapshot-submit","snapshot-cancel","snapshot-status",
+              "snapshot-failure","snapshot-check-again","snapshot-return","status","editor-host"]) nodes[n]=info(get(n));
+            return { nodes, sameForm:form===window.d55SnapshotOriginal, active:document.activeElement?.dataset.part??null,
+              attachedLabel:label.htmlFor===field.id, descriptions:(field.getAttribute("aria-describedby")??"").split(" ").map(id=>!!document.getElementById(id)),
+              readonly:field.readOnly,invalid:field.getAttribute("aria-invalid"), alertCount:draft.querySelectorAll('[role="alert"]').length,
+              visibleError:!!get("snapshot-failure")?.getClientRects().length,
+              regularCount:draft.querySelectorAll('p.ax-draft-status[data-part="status"]').length,
+              order:[...draft.querySelectorAll('[data-part="snapshot-form"],[data-part="snapshot-name"],[data-part="snapshot-submit"],[data-part="snapshot-cancel"],[data-part="status"],[data-part="snapshot-status"],[data-part="snapshot-failure"],[data-part="snapshot-check-again"],[data-part="snapshot-return"]')].map(n=>n.dataset.part),
+              fieldLabel:label.textContent.trim(), globalOverflow:document.documentElement.scrollWidth>innerWidth+1 };
+          });
+          const n=row.nodes;
+          assert.ok(row.sameForm&&row.attachedLabel&&row.descriptions.every(Boolean));
+          assert.ok(!row.globalOverflow&&!n["snapshot-form"].overflow);
+          assert.equal(row.regularCount,1);
+          assert.equal(n.status.text,"");
+          assert.equal(n["snapshot-status"].role,"status");
+          assert.equal(row.fieldLabel,"Snapshot name (optional)"); assert.equal(n["snapshot-status"].text,state==="pending"?"Taking snapshot…":state==="manual"?"Checking snapshot…":""); if(state==="error") assert.equal(n["snapshot-failure"].text,"Use a valid name of at most 200 characters."); if(state==="recovery") assert.equal(n["snapshot-failure"].text,"The snapshot could not be confirmed.");
+          assert.equal(n["snapshot-name"].direction,"ltr"); // field is dir=auto and controlled values here are Latin/CJK
+          assert.equal(n["snapshot-form"].direction,condition.stress?"rtl":"ltr");
+          assert.equal(row.readonly,["pending","recovery","manual"].includes(state));
+          assert.equal(n["snapshot-name"].opacity,"1");
+          assert.equal(row.invalid,state==="error"?"true":null);
+          assert.equal(row.alertCount,["error","recovery"].includes(state)?1:0);
+          assert.equal(row.visibleError,["error","recovery"].includes(state));
+          assert.equal(n["snapshot-form"].border,"1px");
+          assert.equal(n["snapshot-name"].border,"1px");
+          const recovering=["recovery","manual"].includes(state);
+          assert.equal(!!n["snapshot-submit"],!recovering);
+          assert.equal(!!n["snapshot-check-again"],recovering);
+          if (recovering) {
+            assert.equal(n["snapshot-check-again"].ariaDisabled,state==="manual"?"true":"false");
+            assert.equal(n["snapshot-return"].ariaDisabled,state==="manual"?"true":"false");
+          } else {
+            assert.equal(n["snapshot-submit"].type,"button");
+            assert.equal(n["snapshot-submit"].ariaDisabled,state==="pending"?"true":"false");
+            assert.equal(n["snapshot-cancel"].ariaDisabled,state==="pending"?"true":"false");
+          }
+          for(const control of ["snapshot-name","snapshot-submit","snapshot-cancel","snapshot-check-again","snapshot-return"]){
+            if(!n[control])continue;
+            const floor=condition.coarse?44:32;
+            assert.ok(n[control].bounds[2]>=floor && n[control].bounds[3]>=floor,control+" target");
+            assert.equal(n[control].animation,"none");
+            if(condition.stress) assert.equal(n[control].duration,"0s");
+          }
+          if(!condition.stress) {
+            assert.ok(contrast(n["snapshot-name"].foreground,n["snapshot-name"].background)>=4.5);
+            assert.ok(contrast(n["snapshot-name"].borderColour,n["snapshot-name"].background)>=3);
+          } else assert.equal(n["snapshot-name"].forced,"auto");
+          if(["baseline","refused"].includes(state)) assert.equal(row.active,"snapshot-name");
+          return {condition,state,...row};
+        } catch (e) { console.log("D55 Snapshot drawing failure",JSON.stringify({state,...condition})); throw e; }
+      };
+      const configs=flags(coarse), baseline=[];
+      for(const config of configs)baseline.push(await drawing(config,"baseline"));
+      await compose(cdp,"中");
+      await page.waitForFunction(()=>window.axisD55Trace.some(e=>e.type==="compositionupdate"&&e.trusted&&e.data==="中"));
+      assert.equal(await name.inputValue(),"old中");
+      for(const [i,config] of configs.entries()){
+        for(const key of ["Enter","Escape"]) assert.equal(await name.evaluate((el,key)=>el.dispatchEvent(new KeyboardEvent("keydown",
+          {key,isComposing:true,bubbles:true,cancelable:true})),key),true);
+        await take.dispatchEvent("click");
+        await form.dispatchEvent("submit",{cancelable:true,bubbles:true});
+        const displaced=await drawing(config,"refused");
+        const measure=(x)=>Object.fromEntries(Object.entries(x.nodes).map(([k,v])=>[k,v?.bounds??null]));
+        assert.deepEqual(displaced.order,baseline[i].order);
+        assert.deepEqual(measure(displaced),measure(baseline[i]),"Silent native-name refusal must not shift an existing element");
+        assert.deepEqual(displaced.nodes,baseline[i].nodes,"Silent refusal changes no measured drawing signature");
+        evidence.push(displaced);
+      }
+      evidence.push(...baseline);
+      assert.deepEqual(paths,[]);
+      await commitsWith(page,cdp,"name","中文");
+      assert.equal(await name.inputValue(),"old中文");
+      await name.fill("Invalid design sample");
+      await take.press("Enter");
+      await page.waitForFunction(()=>document.querySelector('[data-part="snapshot-name"]')?.readOnly);
+      for(const config of configs)evidence.push(await drawing(config,"pending"));
+      const during=paths.slice();
+      await take.press("Enter"); await cancel.press("Enter");
+      await form.dispatchEvent("submit",{cancelable:true,bubbles:true});
+      assert.deepEqual(paths,during);
+      postGate.release();
+      const error=part(page,"snapshot-failure");
+      await error.getByText("Use a valid name of at most 200 characters.",{exact:true}).waitFor();
+      for(const config of configs)evidence.push(await drawing(config,"error"));
+      await name.fill("Unconfirmed design sample");
+      await take.press("Enter");
+      await check.waitFor();
+      for(const config of configs)evidence.push(await drawing(config,"recovery"));
+      await check.focus();
+      await step("Tab","snapshot-return");
+      await step("Shift+Tab","snapshot-check-again");
+      await page.keyboard.press("Enter");
+      await page.waitForFunction(()=>document.querySelector('[data-part="snapshot-check-again"]')?.getAttribute("aria-disabled")==="true");
+      for(const config of configs)evidence.push(await drawing(config,"manual"));
+      await page.keyboard.press("Enter");
+      assert.deepEqual(paths,["POST","POST","GET","GET"]);
+      manualGate.release();
+      await page.waitForFunction(()=>document.querySelector('[data-part="snapshot-check-again"]')?.getAttribute("aria-disabled")==="false");
+      const browserEvents = await page.evaluate(()=>window.axisD55Trace);
+      evidence.push({coarse,keyboard:keys,browserEvents,paths,synthetic:"Refused keyboard ordering/form submit and route outcomes; composition from Chromium CDP",recoveryReturnControl:await exit.getAttribute("aria-disabled")});
+    } finally {
+      postGate.release(); manualGate.release(); await browserContext.close();
+    }
+  }
+  return evidence;
+}
+
+
 await withPreview(async () => {
   const scope = await request(1, "POST", "/series", 201, { title: "D55 composition acceptance" });
   const freshChapter = content => request(2, "POST", "/books/" + scope.books[0].id + "/chapters", 201, { content });
@@ -666,6 +898,7 @@ await withPreview(async () => {
     const staleScopeEvidence = await staleScope({ context, freshChapter });
     const drawingEvidence = await drawingMatrix({ browser, scope, freshChapter });
     assert.equal(drawingEvidence.length, 360);
+    const snapshotDrawingEvidence = await snapshotDrawingMatrix({ browser, scope, freshChapter });
     if (process.env.RUNNER_TEMP) await writeFile(process.env.RUNNER_TEMP + "/axis-d55-native-composition.json",
       JSON.stringify({ browser: browser.version(), candidateSHA: process.env.AXIS_D55_CANDIDATE_SHA ?? "local uncommitted fixture",
         comparisonBaselineSHA: "fcccac16c5333609928c2dcc483b07ec9b20c421", commitMethod: "CDP Input.insertText with observed compositionend; trust flags recorded",
@@ -673,7 +906,7 @@ await withPreview(async () => {
           "no early Save or PUT", "exact finalized PUT", "fresh named capture", "untouched new form Enter"],
         syntheticOrderProbes: ["pre-end name Escape/Enter and form submit", "post-end unpaired Enter and keyup",
           "unpublished DOM name"],
-        explicitEvidence, priorReplyEvidence, staleScopeEvidence, drawingEvidence, writes, events: await page.evaluate(() => window.axisD55Trace) }, null, 2));
+        explicitEvidence, priorReplyEvidence, staleScopeEvidence, drawingEvidence, snapshotDrawingEvidence, writes, events: await page.evaluate(() => window.axisD55Trace) }, null, 2));
     console.log("D55 focused Chromium composition and Snapshot admission passed", browser.version());
     await context.close();
   } finally {
