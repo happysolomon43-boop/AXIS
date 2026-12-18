@@ -290,6 +290,7 @@ jobs:
             ${{ runner.temp }}/d60-candidate.json
             ${{ runner.temp }}/d60-d59.json
             ${{ runner.temp }}/d60-openbox.log
+            ${{ runner.temp }}/d60-native-*.png
           if-no-files-found: error
       - name: Install pinned D55 Chromium headless shell
         run: '"$RUNNER_TEMP/axis-browser/node_modules/.bin/playwright" install chromium --only-shell'

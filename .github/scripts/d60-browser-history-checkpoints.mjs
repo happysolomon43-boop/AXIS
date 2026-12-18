@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {execFileSync} from "node:child_process";
+import {dirname,join} from "node:path";
 import {readFile,writeFile} from "node:fs/promises";
 import {request,withPreview} from "./preview-smoke.mjs";
 
@@ -143,7 +144,7 @@ try { await withPreview(async()=>{
     if(baseline)return;
     assert.deepEqual(evidence.parity,JSON.parse(await readFile(process.env.AXIS_D60_PARITY,"utf8")).parity,
       "D59 original drawing and native actions");
-    async function measure(page,toggle,{forced=false,reduced=false,coarse=false,root=16,guard=false,clip=true,emulated=false}={}){
+    async function measure(page,toggle,{forced=false,reduced=false,coarse=false,root=16,guard=false,clip=true,emulated=false,nativeCapture=false}={}){
       const m=await toggle.evaluate(btn=>{
         const rgb=value=>{
           const context=document.createElement("canvas").getContext("2d",{willReadFrequently:true});
@@ -215,51 +216,97 @@ try { await withPreview(async()=>{
       if(clip){
         // Calibrate CSS coordinates against separately painted fiducials, not the
         // Playwright "css" option (the native browser zoom changes its mapping).
-        const markers=await page.evaluate(()=>{
-          const colors=[[255,0,237],[17,238,37],[32,63,255],[223,41,194]];
-          return colors.map((rgb,i)=>{
+        const marks=await page.evaluate(native=>{
+          const corner=[[255,0,237],[17,238,37],[32,63,255],[223,41,194]];
+          const inset=[[242,17,143],[29,223,61],[11,110,251],[193,37,217]];
+          const place=(rgb,i,inside)=>{
             const node=document.createElement("div");
             node.dataset.d60Calibration="";
             node.style.cssText="position:fixed;width:5px;height:5px;z-index:2147483647;pointer-events:none;forced-color-adjust:none";
-            node.style[i%2?"right":"left"]="2px";
-            node.style[i>=2?"bottom":"top"]="2px";
+            // Keep authoritative native labels inside the painted content,
+            // far from both the window chrome and the ring's four probe bands.
+            node.style[i%2?"right":"left"]=inside?"24%":"2px";
+            node.style[i>=2?"bottom":"top"]=inside?"21%":"2px";
             node.style.backgroundColor="rgb("+rgb.join(",")+")";
             document.body.append(node);
             const b=node.getBoundingClientRect();
-            return {rgb,css:[b.x+b.width/2,b.y+b.height/2]};
-          });
-        });
-        let screenshot;
-        try{screenshot=await page.screenshot({scale:"device",animations:"allow"});}
-        finally{await page.evaluate(()=>document.querySelectorAll("[data-d60-calibration]").forEach(n=>n.remove()));}
-        m.paint=await page.evaluate(async({base64,markers,bounds})=>{
+            return {rgb,css:[b.x+b.width/2,b.y+b.height/2],rect:[b.x,b.y,b.width,b.height]};
+          };
+          const legacy=corner.map((rgb,i)=>place(rgb,i,false));
+          return {legacy,primary:native?inset.map((rgb,i)=>place(rgb,i,true)):legacy};
+        },nativeCapture);
+        const native=evidence.native;
+        let shot,pageShot,frame;
+        try{
+          if(nativeCapture){
+            const seq=(native.captures??=[]).length+1,dir=dirname(results);
+            frame={x11:"d60-native-"+seq+"-x11.png",page:"d60-native-"+seq+"-page.png",marks,bounds:m.bounds,viewport:m.viewport};
+            native.captures.push(frame);
+            await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+            frame.window=execFileSync("xdotool",["getactivewindow","getwindowgeometry","--shell"],{encoding:"utf8",timeout:5000});
+            // Actual X11 root-window pixels; no Playwright/native screenshot
+            // scale or clip participates in the authoritative zoom check.
+            execFileSync("scrot",["--overwrite",join(dir,frame.x11)],{timeout:5000});
+            shot=await readFile(join(dir,frame.x11));
+            // Recreate the former capture path only as diagnostic provenance.
+            try{
+              pageShot=await page.screenshot({scale:"device",animations:"allow",timeout:10000});
+              await writeFile(join(dir,frame.page),pageShot);
+            }catch(error){frame.pageError=String(error);}
+          }else shot=await page.screenshot({scale:"device",animations:"allow"});
+        }finally{await page.evaluate(()=>document.querySelectorAll("[data-d60-calibration]").forEach(n=>n.remove()));}
+        const inspect=async(image,markers,diagnostics=false,testMode="")=>page.evaluate(async({base64,markers,bounds,diagnostics,testMode})=>{
           const bitmap=await createImageBitmap(new Blob([Uint8Array.from(atob(base64),x=>x.charCodeAt(0))],{type:"image/png"}));
-          const {width,height}=bitmap;
+          const offsetTest=testMode==="offset"||testMode==="duplicate";
+          const width=bitmap.width+(offsetTest?34:testMode==="crop"?-15:0),height=bitmap.height+(offsetTest?26:0);
           const canvas=document.createElement("canvas");canvas.width=width;canvas.height=height;
-          const context=canvas.getContext("2d",{willReadFrequently:true});context.drawImage(bitmap,0,0);
+          const context=canvas.getContext("2d",{willReadFrequently:true});context.drawImage(bitmap,offsetTest?17:0,offsetTest?13:0);
+          if(testMode==="duplicate"){
+            context.fillStyle="rgb("+markers[0].rgb.join(",")+")";
+            context.fillRect(2,2,3,3);
+          }
           const data=context.getImageData(0,0,width,height).data;
-          const tally=markers.map(()=>({minX:width,maxX:-1,minY:height,maxY:-1,n:0}));
+          const tally=markers.map(()=>({minX:width,maxX:-1,minY:height,maxY:-1,n:0,points:[]}));
           const keys=new Map(markers.map(({rgb:[r,g,b]},i)=>[(r<<16)|(g<<8)|b,i]));
           for(let p=0;p<width*height;p++){
             const a=p*4,t=tally[keys.get((data[a]<<16)|(data[a+1]<<8)|data[a+2])];
             if(!t)continue;
             const x=p%width,y=Math.floor(p/width);
             t.minX=Math.min(t.minX,x);t.maxX=Math.max(t.maxX,x);
-            t.minY=Math.min(t.minY,y);t.maxY=Math.max(t.maxY,y);t.n++;
+            t.minY=Math.min(t.minY,y);t.maxY=Math.max(t.maxY,y);t.n++;t.points.push(p);
           }
-          const seen=tally.map(({minX,maxX,minY,maxY,n},i)=>{
-            if(n<9||n!==(maxX-minX+1)*(maxY-minY+1))throw Error("Missing/ambiguous calibration marker "+i);
-            return [(minX+maxX+1)/2,(minY+maxY+1)/2];
+          const viewport=[visualViewport.width,visualViewport.height,visualViewport.scale,visualViewport.offsetLeft,visualViewport.offsetTop];
+          const observed=tally.map(({minX,maxX,minY,maxY,n,points})=>{
+            const remaining=new Set(points);
+            let components=0;
+            while(remaining.size){
+              components++;
+              const pixel=remaining.values().next().value, stack=[pixel];
+              remaining.delete(pixel);
+              while(stack.length){
+                const p=stack.pop(),x=p%width;
+                for(const q of [p-width,p+width,...(x?[p-1]:[]),...(x<width-1?[p+1]:[])]){
+                  if(remaining.delete(q))stack.push(q);
+                }
+              }
+            }
+            return {bounds:n?[minX,minY,maxX,maxY]:null,n,components,
+              center:n?[(minX+maxX+1)/2,(minY+maxY+1)/2]:null,
+              solid:n>=9&&components===1&&n===(maxX-minX+1)*(maxY-minY+1)};
           });
+          const calibration={bitmap:[width,height],viewport,dpr:devicePixelRatio,observed,
+            markers:markers.map(({rect,css,rgb})=>({rect,css,rgb}))};
+          if(diagnostics)return calibration;
+          if(!observed.every(o=>o.solid))return {...calibration,error:"Missing/ambiguous calibration marker"};
+          const seen=observed.map(o=>o.center);
           const [first,second,third,fourth]=markers.map(m=>m.css);
           const sx=(seen[1][0]-seen[0][0])/(second[0]-first[0]);
           const sy=(seen[2][1]-seen[0][1])/(third[1]-first[1]);
           const ox=seen[0][0]-sx*first[0],oy=seen[0][1]-sy*first[1];
-          const viewport=[visualViewport.width,visualViewport.height,visualViewport.scale,visualViewport.offsetLeft,visualViewport.offsetTop];
           const expected=devicePixelRatio*viewport[2];
           if(Math.abs(sx-expected)>.02||Math.abs(sy-expected)>.02||
             Math.abs(seen[3][0]-(ox+sx*fourth[0]))>1||Math.abs(seen[3][1]-(oy+sy*fourth[1]))>1)
-            throw Error("Unexpected CSS-to-bitmap mapping "+JSON.stringify({seen,[ "bitmap" ]:[width,height],viewport,expected,sx,sy,ox,oy}));
+            return {...calibration,seen,mapping:[sx,sy,ox,oy],error:"Unexpected CSS-to-bitmap mapping"};
           const [x,y,w,h]=bounds;
           const sample=(cx,cy)=>{
             const px=Math.floor(ox+cx*sx),py=Math.floor(oy+cy*sy);
@@ -269,9 +316,32 @@ try { await withPreview(async()=>{
           };
           const probes=[(d,t)=>sample(x-d,y+h*t),(d,t)=>sample(x+w+d,y+h*t),
             (d,t)=>sample(x+w*t,y-d),(d,t)=>sample(x+w*t,y+h+d)];
-          return {bitmap:[width,height],viewport,dpr:devicePixelRatio,mapping:[sx,sy,ox,oy],markers:seen,
+          return {...calibration,mapping:[sx,sy,ox,oy],markers:seen,
             sides:probes.map(probe=>[.25,.5,.75].map(t=>[1,2.55,3.45,5,.45,1.55].map(d=>probe(d,t))))};
-        },{base64:screenshot.toString("base64"),markers,bounds:m.bounds});
+        },{base64:image.toString("base64"),markers,bounds:m.bounds,diagnostics,testMode});
+        if(frame){
+          frame.x11Corners=await inspect(shot,marks.legacy,true);
+          if(pageShot){
+            frame.pageCorners=await inspect(pageShot,marks.legacy,true);
+            frame.pageInset=await inspect(pageShot,marks.primary,true);
+          }
+          frame.x11Inset=await inspect(shot,marks.primary,true);
+        }
+        m.paint=await inspect(shot,marks.primary,false,emulated?"offset":"");
+        if(emulated){
+          assert.ok(m.paint.mapping&&Math.abs(m.paint.mapping[2]-17)<1&&Math.abs(m.paint.mapping[3]-13)<1,
+            "recover the known synthetic bitmap origin rather than assuming (0,0)");
+          const cropped=await inspect(shot,marks.primary,false,"crop");
+          const duplicate=await inspect(shot,marks.primary,false,"duplicate");
+          assert.equal(cropped.error,"Missing/ambiguous calibration marker");
+          assert.equal(cropped.observed[1].n,0);
+          assert.equal(duplicate.error,"Missing/ambiguous calibration marker");
+          assert.equal(duplicate.observed[0].components,2);
+          m.paint.negativeControls={cropped,duplicate};
+        }
+        if(frame)frame.authoritative=m.paint;
+        if(m.paint.error)evidence.failedPaint=m;
+        assert.ok(!m.paint.error,JSON.stringify(m.paint));
         m.renderedRing=composite(m.focusColor,m.surface);
         const expectedGap=(forced?m.surface:m.gapColor).slice(0,3);
         // In forced colours Blink can partially cover individual system
@@ -427,7 +497,7 @@ try { await withPreview(async()=>{
         assert.ok(Math.abs(during[0]/before[0]-2)<.025&&Math.abs(during[1]*2-before[1])<=4);
         assert.ok(during[1]<1262);
         evidence.native={before,during};
-        await extrema(page,{},evidence.native);
+        await extrema(page,{nativeCapture:true},evidence.native);
       }finally{execFileSync("xdotool",["key","--clearmodifiers","ctrl+0"],{timeout:5000});await ctx.close();}
     }
   }finally{await browser.close();}
