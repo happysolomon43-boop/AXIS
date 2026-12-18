@@ -1,0 +1,67 @@
+.ax-button.ax-draft__fullscreen {
+  block-size: auto;
+  min-block-size: 32px;
+  min-inline-size: 24px;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+}
+.ax-button.ax-draft__fullscreen:active:not([aria-disabled="true"]) { transition-duration: var(--ax-dur-press); }
+.ax-button.ax-draft__fullscreen[aria-pressed="true"] { background-color: var(--ax-tint-pressed); }
+.ax-button.ax-draft__fullscreen[aria-disabled="true"] { opacity: 1; }
+.ax-draft__fullscreen[aria-disabled="true"] .ax-draft__fullscreen-label > span { opacity: var(--ax-opacity-disabled); }
+.ax-draft__fullscreen-label { position: relative; min-inline-size: 0; }
+.ax-draft__fullscreen[aria-pressed="true"] .ax-draft__fullscreen-label::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: -2px;
+  block-size: 2px;
+  background-color: var(--ax-color-text-primary);
+  pointer-events: none;
+}
+
+.ax-shell__fullscreen-status {
+  grid-column: 2;
+  grid-row: 3;
+  min-inline-size: 0;
+  margin: 0;
+  background-color: var(--ax-color-surface-shell);
+  color: var(--ax-color-text-tertiary);
+  font-size: var(--ax-type-small-size);
+  line-height: var(--ax-type-small-lh);
+  font-weight: var(--ax-type-small-weight);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.ax-shell__fullscreen-status:not(:empty) {
+  display: grid;
+  place-items: center;
+  min-block-size: var(--ax-size-status-line);
+  padding-inline: var(--ax-space-6);
+}
+
+@media (pointer: coarse) {
+  .ax-button.ax-draft__fullscreen {
+    min-inline-size: var(--ax-size-hit-touch);
+    min-block-size: var(--ax-size-hit-touch);
+  }
+}
+
+@media (forced-colors: active) {
+  .ax-button.ax-draft__fullscreen {
+    color: ButtonText;
+    background-color: ButtonFace;
+    box-shadow: none;
+  }
+  .ax-button.ax-draft__fullscreen:focus-visible { outline-color: Highlight; box-shadow: 0 0 0 2px Canvas; }
+  .ax-button.ax-draft__fullscreen:is(:hover,:active):not(:focus-visible):not([aria-disabled="true"]) {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
+  .ax-button.ax-draft__fullscreen[aria-pressed="true"] .ax-draft__fullscreen-label::after {
+    forced-color-adjust: none;
+    background-color: ButtonText;
+  }
+  .ax-button.ax-draft__fullscreen[aria-disabled="true"] .ax-draft__fullscreen-label > span { color: GrayText; opacity: 1; }
+  .ax-shell__fullscreen-status { color: CanvasText; background-color: Canvas; }
+}
