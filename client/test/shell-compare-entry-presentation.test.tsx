@@ -38,7 +38,7 @@ test.each(launchCases)("AXB-0462/0463: first admitted %s commit owns exactly one
   expect(page).not.toBeNull();
   expect(document.querySelectorAll(selector)).toHaveLength(1);
   expect(page).toContainElement(screen.getByRole("heading", { name }));
-  expect(label === "Compare" ? screen.getByRole("button", { name: /^Back to text/ }) : screen.getByRole("heading", { name })).toHaveFocus();
+  expect(label === "Compare" ? screen.getByRole("button", { name: "Back to Ashfall, paragraph 1" }) : screen.getByRole("heading", { name })).toHaveFocus();
   expect(draft).toHaveAttribute("hidden");
   expect(draft).toContainElement(view.dom);
   expect(ui.container.querySelectorAll('[data-part="draft-host"]')).toHaveLength(1);
@@ -49,7 +49,7 @@ test.each(launchCases)("AXB-0462/0463: first admitted %s commit owns exactly one
   });
   await screen.findByRole("region", { name: "Text A" });
   expect(target()).toBe(page);
-  fireEvent.click(screen.getByRole("button", { name: /^Back to text/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Back to Ashfall, paragraph 1" }));
   expect(target()).toBeNull();
   expect(draft).not.toHaveAttribute("hidden");
   expect(page?.isConnected).toBe(false);

@@ -58,7 +58,7 @@ test("AXB-0211 AC2 one delayed obsolete head reply cannot publish, move the Draf
     expect(calls.slice(start).map(c => [c.method, c.path, c.body])).toEqual([
       ["GET", textPath(v1), undefined], ["GET", path, undefined], ["GET", textPath(v2), undefined], ["GET", path, undefined],
     ]);
-    fireEvent.click(screen.getByRole("button", { name: /^Back to text/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Back to Ashfall, paragraph 1" }));
     expect(liveView(ui.container)).toBe(editor);
     expect(editor.state.doc).toBe(doc);
     expect(editor.state.selection.eq(selection)).toBe(true);

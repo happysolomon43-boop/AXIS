@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { request, withPreview } from "./preview-smoke.mjs";
@@ -6,6 +7,10 @@ import { request, withPreview } from "./preview-smoke.mjs";
 const { chromium } = await import(pathToFileURL(process.env.AXIS_BROWSER_MODULE).href);
 const output = process.env.AXIS_D58_OUTPUT;
 const baseline = process.env.AXIS_D58_BASELINE === "1";
+const labelMode = process.env.AXIS_D61_LABEL_MODE;
+assert.ok(!labelMode || labelMode === "predecessor" || labelMode === "candidate");
+const nativeZoom = process.env.AXIS_D61_NATIVE_ZOOM === "1";
+assert.ok(!nativeZoom || labelMode === "candidate" && process.env.DISPLAY, "Native D61 zoom needs headed X11");
 const fixtureFile = process.env.AXIS_D58_FIXTURE;
 assert.ok(output && fixtureFile, "AXIS_D58_OUTPUT and AXIS_D58_FIXTURE must name local evidence/fixture files");
 const hostSelector = ".ax-compare-host[data-region=page]";
@@ -49,8 +54,14 @@ const isPart = (scope, name) => `${scope} [data-part="${name}"]`;
 
 // Return a layout/readability receipt separately from the ephemeral rails so
 // it can be compared byte for byte to the independently built D57 baseline.
-async function drawing(host) {
-  return host.evaluate(el => {
+async function drawing(host, equalCopy=true) {
+  return host.evaluate((el,equalCopy) => {
+    const back = el.querySelector('[data-part="compare-back"]');
+    const nodes = [...back.childNodes].filter(node => node.nodeType === Node.TEXT_NODE && node.textContent.trim());
+    if (nodes.length !== 1) throw Error("Expected one existing Back text node");
+    const label = nodes[0], natural = label.data;
+    if (equalCopy) label.data = "Back to text";
+    try {
     const box = node => {
       const {x,y,width,height}=node.getBoundingClientRect();
       return [x,y,width,height];
@@ -103,7 +114,8 @@ async function drawing(host) {
     return {parity:{host:box(el),header:box(hs),borderWidth:getComputedStyle(hs).borderBlockEndWidth,sampled,selects,
       draftHidden:draft.hidden,draftCount:el.parentElement.querySelectorAll('[data-part="draft-host"]').length},
       border:color(getComputedStyle(hs).borderBlockEndColor),pseudos,movingElements};
-  });
+    } finally { if (equalCopy) label.data = natural; }
+  },equalCopy);
 }
 
 async function observeFirst(page) {
@@ -170,12 +182,12 @@ function assertRails(m,theme,t) {
 const reports={parity:[],motion:[],quiet:[],negative:[],chromium:null};
 try {
   await withPreview(async () => {
-    // One isolated server-side fixture fixes both version and chapter IDs, so
-    // the inherited Back label and its intrinsic measured width are comparable.
+    // Use the same real fixture identifiers on both arms; label-only runs use
+    // a separate two-paragraph specimen, not the controlled drawing specimen.
     let tree,first;
-    if (baseline) {
+    if (baseline || labelMode==="predecessor") {
       tree=await request(1,"POST","/series",201,{title:"D58 Compare browser"});
-      first=await request(2,"POST",`/books/${tree.books[0].id}/chapters`,201,{content:headCopy});
+      first=await request(2,"POST",`/books/${tree.books[0].id}/chapters`,201,{content:labelMode?"First paragraph.\n\nSecond paragraph.":headCopy});
       await writeFile(fixtureFile,JSON.stringify({tree,first}));
     } else ({tree,first}=JSON.parse(await readFile(fixtureFile,"utf8")));
     const {chapter,version}=first;
@@ -187,11 +199,11 @@ try {
     const extra={...baseVersion,id:v3,parent_version:v1,l_seq:baseVersion.l_seq+1,version_no:2};
     const row=(v,at,n)=>({...v,at,word_count:n,snapshot:null,can_name_snapshot:false});
     const history=[row(extra,"2026-11-16T11:00:00Z",0),row(baseVersion,"2026-11-16T09:00:00Z",3)];
-    const browser=await chromium.launch({headless:true,...(process.env.AXIS_BROWSER_EXECUTABLE?{executablePath:process.env.AXIS_BROWSER_EXECUTABLE}:{})});
+    const browser=await chromium.launch({headless:!nativeZoom,...(nativeZoom?{args:["--window-size=1400,960"]}:{}),...(process.env.AXIS_BROWSER_EXECUTABLE?{executablePath:process.env.AXIS_BROWSER_EXECUTABLE}:{})});
     reports.chromium=browser.version();
 
-    async function mount({theme="light",width=1360,fit,coarse=false,kind="saved",media={},mode="normal"}={}) {
-      const context=await browser.newContext({viewport:{width,height:900},hasTouch:coarse,...media});
+    async function mount({theme="light",width=1360,fit,coarse=false,kind="saved",media={},mode="normal",title,zoomWindow=false}={}) {
+      const context=await browser.newContext({viewport:zoomWindow?null:{width,height:900},hasTouch:coarse,...media});
       const page=await context.newPage(), calls=[], pending=latch();
       page.setDefaultTimeout(10000);
       const firstPair=new Map(), bothHeld=latch();
@@ -204,7 +216,7 @@ try {
           await hold.promise;
         } else if(mode!=="stale" && gate) await pending.promise;
         try {
-          if(mode==="retry"&&id===v1&&n===1)await route.fulfill({status:404,json:{error:{code:"not_found",message:"Version not found",details:null}}});
+          if((mode==="retry"||mode==="failed")&&id===v1&&n===1)await route.fulfill({status:404,json:{error:{code:"not_found",message:"Version not found",details:null}}});
           else await route.fulfill({json:{chapter_id:chapter.id,version_id:id,content:id===v1?rawA:""}});
         } catch (error) {
           if(mode!=="stale"||n!==1)throw error;
@@ -224,6 +236,12 @@ try {
         calls.push([q.method(),path]);
         const n=(counts.get(path)??0)+1;
         counts.set(path,n);
+        if(labelMode && path===`/api/books/${tree.books[0].id}/chapters?view=revision-episodes`){
+          const response=await route.fetch(), data=await response.json();
+          assert.ok(response.ok());
+          assert.equal(data.chapters.filter(row=>row.id===chapter.id).length,1);
+          return route.fulfill({response,json:{...data,chapters:data.chapters.map(row=>row.id===chapter.id?{...row,title}:row)}});
+        }
         if(path===base+"/history")return route.fulfill({json:{chapter,versions:mode==="singleton"?[history[1]]:history,active_version_id:null}});
         if(path===base+`/versions/${v1}`)return route.fulfill({json:{chapter,version:baseVersion,blocks:[{ordinal:1,kind:"heading",text:"Ash"}]}});
         if(path===text(v1)||path===text(v3))return source(route,path===text(v1)?v1:v3,n);
@@ -235,6 +253,11 @@ try {
         await part(page,"chapter-open").first().click();
         const editor=part(page,"editor");
         await editor.waitFor();
+        if(labelMode) {
+          const paragraphs=editor.locator(":scope > p");
+          assert.equal(await paragraphs.count(),2);
+          await paragraphs.nth(1).click();
+        }
         await page.locator('[data-surface="draft"][data-state="clean"]').waitFor();
         if(fit)await page.locator('[data-region="text"]').evaluate((e,w)=>{e.style.inlineSize=w+"px";},fit);
         const selection=async(which=kind)=>{
@@ -501,6 +524,168 @@ try {
     }
 
     try {
+      if(labelMode) {
+        reports.naturalLabels=[];
+        for(const kind of ["saved","head"])for(const title of ["River Gate",null]){
+          const run=await mount({kind,title});
+          try {
+            const open=await run.selection(kind);
+            await native(run.page,open);
+            const host=run.compare(), back=part(host,"compare-back");
+            const expected=labelMode==="predecessor"?`Back to text · Chapter ${chapter.id} · block 2`:
+              title===null?"Back to text":"Back to River Gate, paragraph 2";
+            await host.getByRole("button",{name:expected,exact:true}).waitFor();
+            assert.equal(await back.innerText(),expected);
+            assert.equal(await back.getAttribute("type"),"button");
+            assert.equal(await back.locator("svg[aria-hidden=true]").count(),1);
+            const box=await back.boundingBox();
+            assert.ok(box && box.width>0 && box.height>0);
+            const screenshot=output.replace(/\.json$/,"")+"-"+kind+"-"+(title?"named":"unnamed")+".png";
+            await host.screenshot({path:screenshot,animations:"disabled"});
+            reports.naturalLabels.push({kind,title,visible:await back.innerText(),accessible:expected,box,screenshot});
+            assert.ok(await focused(kind==="saved"?back:part(host,"heading")));
+            run.release();
+          } finally {run.release();await run.context.close();}
+        }
+        if(labelMode==="candidate"){
+          async function designCase(spec) {
+            const {state,kind,title}=spec;
+            const run=await mount({...spec,mode:state==="failed"?"failed":state==="singleton"?"singleton":"normal"});
+            try {
+              await native(run.page,await run.selection(kind));
+              const host=run.compare(), back=part(host,"compare-back");
+              const expected=title===null?"Back to text":`Back to ${title}, paragraph 2`;
+              await host.getByRole("button",{name:expected,exact:true}).waitFor();
+              if(state!=="held")run.release();
+              if(state==="ready")await host.getByRole("region",{name:"Text B"}).waitFor();
+              else if(state==="failed"){
+                await part(host,"try-again").waitFor();
+                assert.equal(await part(host,"failure").innerText(),kind==="saved"?"These versions could not be opened.":"These texts could not be opened.");
+              }
+              else if(state==="singleton")await part(host,"one-version").waitFor();
+              else assert.match(await part(host,"status").innerText(),/^(Comparing versions…|Opening the saved version and Draft head\.)$/);
+              assert.equal(await back.innerText(),expected);
+              let zoom;
+              if(spec.zoomWindow){
+                await run.page.bringToFront();
+                const before=await run.page.evaluate(()=>[devicePixelRatio,innerWidth]);
+                for(const factor of [1.1,1.25,1.5,1.75,2]){
+                  execFileSync("xdotool",["key","--clearmodifiers","ctrl+equal"],{timeout:5000});
+                  await run.page.waitForFunction(({dpr,factor})=>Math.abs(devicePixelRatio/dpr-factor)<.025,{dpr:before[0],factor});
+                }
+                const during=await run.page.evaluate(()=>[devicePixelRatio,innerWidth]);
+                assert.ok(Math.abs(during[0]/before[0]-2)<.025&&Math.abs(during[1]*2-before[1])<=4);
+                zoom={before,during};
+              }
+              // Traverse from the heading to the actual native Back control;
+              // pointer hover and the heading's focus-ring cannot satisfy this check.
+              await part(host,"heading").focus();
+              await run.page.keyboard.press("Shift+Tab");
+              assert.ok(await focused(back));
+              const visual=await back.evaluate(el=>{
+                const c=getComputedStyle(el), box=el.getBoundingClientRect(), root=document.documentElement;
+                const node=[...el.childNodes].find(n=>n.nodeType===Node.TEXT_NODE&&n.textContent.trim());
+                const range=document.createRange(); range.selectNodeContents(node);
+                const glyph=el.firstElementChild.getBoundingClientRect();
+                return {
+                  width:innerWidth, rootPx:parseFloat(getComputedStyle(root).fontSize), coarse:matchMedia("(pointer:coarse)").matches,
+                  focused:el.matches(":focus-visible"), box:[box.x,box.y,box.width,box.height], glyph:[glyph.width,glyph.height],
+                  fit:el.closest(".ax-compare-host").getBoundingClientRect().width, max:c.maxInlineSize, min:c.minBlockSize,
+                  layout:[c.display,c.alignItems,c.textAlign,c.overflowWrap,c.textDecorationLine,c.textDecorationThickness,c.textUnderlineOffset],
+                  border:c.borderInlineStartWidth,pad:c.paddingInlineStart,paddingBlock:[c.paddingBlockStart,c.paddingBlockEnd],
+                  gap:c.columnGap,fill:c.backgroundColor,fontFamily:c.fontFamily,
+                  font:[parseFloat(c.fontSize),parseFloat(c.lineHeight),c.fontWeight],
+                  forcedColorAdjust:c.forcedColorAdjust,forced:matchMedia("(forced-colors:active)").matches,
+                  motion:[c.animationName,c.transitionDuration],outline:[c.outlineStyle,c.outlineWidth,c.outlineOffset],shadow:c.boxShadow,
+                  unclipped:box.x>=4&&box.y>=4&&box.right+4<=innerWidth&&box.bottom+4<=innerHeight,
+                  wrapsWithin:[...range.getClientRects()].every(r=>r.left+1>=box.x&&r.right<=box.right+1&&r.top+1>=box.y&&r.bottom<=box.bottom+1)
+                };
+              });
+              assert.deepEqual(visual.glyph,[16,16]);
+              assert.deepEqual(visual.layout,["flex","center","start","anywhere","underline","1px","3px"]);
+              assert.equal(visual.border,"0px");
+              assert.equal(visual.pad,"0px");
+              assert.deepEqual(visual.paddingBlock,["4px","4px"]);
+              assert.equal(visual.gap,"8px");
+              assert.match(visual.fontFamily,/^"Atkinson Hyperlegible Next", system-ui, sans-serif$/);
+              if(spec.fit!==undefined)assert.equal(visual.fit,spec.fit,"exact requested container width");
+              if(spec.width!==undefined)assert.equal(visual.width,spec.width,"exact requested viewport width");
+              assert.equal(visual.max,visual.fit<=759?"100%":"40%");
+              assert.equal(visual.coarse,Boolean(spec.coarse));
+              assert.equal(visual.min,visual.coarse?"44px":"32px");
+              assert.deepEqual(visual.font,visual.width<=767?[visual.rootPx*.9375,visual.rootPx*1.375,"400"]:[visual.rootPx*.875,visual.rootPx*1.25,"400"]);
+              assert.deepEqual(visual.motion,["none","0s"]);
+              assert.deepEqual(visual.outline,["solid","2px","2px"]);
+              assert.ok(visual.focused&&visual.unclipped&&visual.wrapsWithin,JSON.stringify(visual));
+              const raw=(await drawing(host,false)).parity.sampled.find(n=>n.part==="compare-back");
+              assert.equal(visual.forced,spec.media?.forcedColors==="active");
+              if(!visual.forced) {
+                assert.equal(visual.fill,"rgba(0, 0, 0, 0)");
+                assert.ok(contrast(raw.color,raw.surface)>=4.5);
+                assert.ok(contrast(raw.outline[3],raw.surface)>=3);
+                assert.notEqual(visual.shadow,"none");
+              } else {
+                assert.equal(visual.forcedColorAdjust,"auto");
+                assert.equal(visual.shadow,"none");
+                const outline=raw.outline[3], alpha=outline[3]/255;
+                const painted=outline.slice(0,3).map((value,i)=>Math.round(value*alpha+raw.surface[i]*(1-alpha)));
+                visual.forcedOutlinePaint={outline,painted,surface:raw.surface};
+                assert.ok(alpha>0&&contrast(painted,raw.surface)>1,"composited system outline visibly distinct from its surface");
+              }
+              if(spec.testHover){
+                assert.ok(!visual.coarse&&!zoom,"native hover fixture has a fine pointer and reachable viewport");
+                await back.hover();
+                visual.hoverUnderline=await back.evaluate(el=>getComputedStyle(el).textDecorationThickness);
+                assert.equal(visual.hoverUnderline,"2px");
+                await run.page.mouse.move(0,0);
+                assert.equal(await back.evaluate(el=>getComputedStyle(el).textDecorationThickness),"1px");
+                assert.ok(await focused(back));
+              }
+              const equalReceipt=(await drawing(host)).parity;
+              const equal=equalReceipt.sampled.find(n=>n.part==="compare-back");
+              if(!reports.d61ComparatorNegative && !zoom) {
+                const heading=part(host,"heading");
+                const style=await heading.getAttribute("style");
+                await heading.evaluate(el=>{el.style.minInlineSize=(el.getBoundingClientRect().width+7)+"px";});
+                try {
+                  const changed=(await drawing(host)).parity;
+                  assert.throws(()=>assert.deepEqual(changed,equalReceipt), {code:"ERR_ASSERTION"});
+                  const width=r=>r.sampled.find(n=>n.part==="heading").box[2];
+                  assert.ok(width(changed)>width(equalReceipt));
+                  reports.d61ComparatorNegative={before:width(equalReceipt),after:width(changed)};
+                } finally {await heading.evaluate((el,old)=>old===null?el.removeAttribute("style"):el.setAttribute("style",old),style);}
+              }
+              assert.deepEqual([raw.active,raw.outline,raw.transition],[equal.active,equal.outline,equal.transition]);
+              assert.equal(await back.innerText(),expected);
+              if(zoom) {
+                const screen=output.replace(/\.json$/,"")+"-zoom-"+spec.theme+".png";
+                execFileSync("scrot",[screen],{timeout:5000});
+                zoom.screen=screen;
+              }
+              return {spec,visible:expected,visual,raw,equal,zoom};
+            } finally {
+              if(spec.zoomWindow)execFileSync("xdotool",["key","--clearmodifiers","ctrl+0"],{timeout:5000});
+              run.release();
+              await run.context.close();
+            }
+          }
+          reports.d61Design=[];
+          const long="River Gate along the old passage beyond the courtyard and under the evening stars ".repeat(2).trim();
+          for(const [kind,states] of [["saved",["held","failed","singleton","ready"]],["head",["held","failed","ready"]]])
+            for(const state of states)for(const title of [long,null])for(const fit of [759,760])for(const width of [767,768])for(const coarse of [false,true]){
+              reports.d61Design.push(await designCase({kind,state,title,fit,width,coarse,theme:"light"}));
+            }
+          // At some fitted narrow widths the existing Binder overlay intercepts
+          // pointer events. Measure the genuine native hover on an unobscured
+          // standard-width specimen; do not force hover through the Binder.
+          for(const theme of Object.keys(themes)){
+            reports.d61Design.push(await designCase({kind:"saved",state:"held",title:long,theme,width:1360,testHover:true}));
+          }
+          for(const theme of Object.keys(themes))for(const media of [{reducedMotion:"reduce"},{forcedColors:"active"}]){
+            reports.d61Design.push(await designCase({kind:"saved",state:"held",title:long,theme,media,zoomWindow:nativeZoom&&media.reducedMotion==="reduce"}));
+          }
+        }
+      } else {
       for(const kind of ["saved","head"])for(const theme of Object.keys(themes))for(const width of [320,767,768,1360]) {
         await measure({kind,theme,width,coarse:width===320});
       }
@@ -511,6 +696,7 @@ try {
         await disarmLive();
         await negatives();
         await themeChange();
+      }
       }
     } finally { await browser.close(); }
   });

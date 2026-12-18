@@ -420,13 +420,13 @@ test("AXB-0471: a live Compare Page leaves the hidden Draft without any Full-scr
   const {view,container} = await mount();
   const previous = button(), originalDoc = view.state.doc;
   fireEvent.click(await compareEntry(container));
-  const compare = await screen.findByRole("button", {name:/^Back to text · Chapter /});
+  const compare = await screen.findByRole("button", {name:"Back to Ashfall, paragraph 1"});
   expect(compare).toHaveFocus();
   expect(part(container,"draft-host")).toHaveAttribute("hidden");
   expect(part(container,"draft-fullscreen")).toBeNull();
   fireEvent.click(previous);
   expect(a.trace()).toEqual([]);
-  fireEvent.click(screen.getByRole("button",{name:/^Back to text/}));
+  fireEvent.click(screen.getByRole("button",{name:"Back to Ashfall, paragraph 1"}));
   expect(view.dom).toHaveFocus();
   expect(view.state.doc).toBe(originalDoc);
   expect(button()).toHaveAttribute("aria-pressed","false");

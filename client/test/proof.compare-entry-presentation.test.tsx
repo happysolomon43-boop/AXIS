@@ -54,7 +54,7 @@ test("AXB-0467 BC58-3: abandoned saved responses do not take the fresh head Page
   saved.focus();
   const start = calls.length;
   fireEvent.click(saved);
-  const old = target(), firstBack = screen.getByRole("button", {name: /^Back to text/});
+  const old = target(), firstBack = screen.getByRole("button", {name: "Back to Ashfall, paragraph 1"});
   expect(old).not.toBeNull();
   expect(draft).toHaveAttribute("hidden");
   expect(draft).toContainElement(view.dom);

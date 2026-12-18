@@ -285,6 +285,8 @@ export const copy = {
   "history.snapshotLifecycle.restored": "Snapshot name restored.",
   "history.snapshotLifecycle.changed": "This snapshot name has changed.",
   "history.snapshotLifecycle.unconfirmed": "The snapshot name change could not be confirmed.",
+  "compare.returnUnknown": "Back to text",
+  "compare.returnNamed": (title: string, paragraph: number) => `Back to ${title}, paragraph ${paragraph.toString(10)}`,
   "compare.headTitle": "Compare versions and Draft head",
   "history.compareHead": "Compare with Draft head",
   "compare.headOption": "Draft head",
