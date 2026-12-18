@@ -59,6 +59,10 @@ await withPreview(async () => {
         const drawing = await page.evaluate(() => {
           const draft = document.querySelector('[data-surface="draft"]');
           const part = name => draft.querySelector('[data-part="' + name + '"]');
+          const fullscreen = part("draft-fullscreen");
+          if (fullscreen && (fullscreen.getAttribute("aria-pressed") !== "false" || document.fullscreenElement !== null)) {
+            throw new Error("D59 Full-screen must remain inactive in inherited settled parity");
+          }
           const str = name => part(name)?.textContent?.trim().replace(/\s+/g, " ") ?? null;
           const role = name => part(name)?.getAttribute("role") ?? null;
           return { activePart: document.activeElement?.closest("[data-part]")?.dataset.part ?? null,

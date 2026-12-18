@@ -287,7 +287,8 @@ jobs:
           script="$GITHUB_WORKSPACE/.github/scripts/d55-settled-parity.mjs"
           AXIS_D55_OUTPUT="$RUNNER_TEMP/d55-candidate.json" node "$script"
           (cd "$RUNNER_TEMP/axis-d55-base" && AXIS_D55_OUTPUT="$RUNNER_TEMP/d55-d54.json" node "$script")
-          diff -u "$RUNNER_TEMP/d55-d54.json" "$RUNNER_TEMP/d55-candidate.json"
+          node --test .github/scripts/d55-d59-settled-compare.test.mjs
+          node .github/scripts/d55-d59-settled-compare.mjs "$RUNNER_TEMP/d55-d54.json" "$RUNNER_TEMP/d55-candidate.json" > "$RUNNER_TEMP/d55-d59-accounting.json"
       - name: Retain D55 browser protocol evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -297,6 +298,7 @@ jobs:
             ${{ runner.temp }}/axis-d55-native-composition.json
             ${{ runner.temp }}/d55-d54.json
             ${{ runner.temp }}/d55-candidate.json
+            ${{ runner.temp }}/d55-d59-accounting.json
           if-no-files-found: ignore
 
       - name: D15 computed History lifecycle acceptance
