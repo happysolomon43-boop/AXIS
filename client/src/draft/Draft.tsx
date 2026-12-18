@@ -27,7 +27,10 @@ import { sameLineage } from "../editor/paragraphLineage";
 import { fireAt } from "./autosave";
 import { revision as validRevision, versionId } from "../api/validation";
 
+import type { DraftFullscreenAction } from "../shell/browserFullscreen";
+
 type Props = {
+  fullscreenAction?: DraftFullscreenAction;
   chapterId: string;
   appearanceTheme?: AppliedTheme;
   appearanceSize?: number;
@@ -221,7 +224,7 @@ function fromRead(detail: EditorLineageState): Ready {
   };
 }
 
-export function Draft({ chapterId, appearanceTheme, appearanceSize, reloadToken = 0, restoredVersionId, syncRefreshToken = 0, pullBackMetadataToken = syncRefreshToken, pullBackMetadataToolbarOrigin = false, onLockChange, onWritten, onEditorReady, onEditorDispose, onDocumentChange, pageOwnsText, toolbarPullBackAvailable = false, toolbarPullBackBusy = false, toolbarPullBackAutomatic = false, toolbarPullBackBookAvailable, toolbarPullBackRestoreBusy = false, toolbarPullBackAdmission, onToolbarPullBack }: Props) {
+export function Draft({ chapterId, appearanceTheme, appearanceSize, reloadToken = 0, restoredVersionId, syncRefreshToken = 0, pullBackMetadataToken = syncRefreshToken, pullBackMetadataToolbarOrigin = false, onLockChange, onWritten, onEditorReady, onEditorDispose, onDocumentChange, pageOwnsText, fullscreenAction, toolbarPullBackAvailable = false, toolbarPullBackBusy = false, toolbarPullBackAutomatic = false, toolbarPullBackBookAvailable, toolbarPullBackRestoreBusy = false, toolbarPullBackAdmission, onToolbarPullBack }: Props) {
   const [snapshot, setSnapshot] = useState<Snapshot>({ state: "loading" });
   const [identityFailed, setIdentityFailed] = useState(false);
   const current = useRef(snapshot);
@@ -229,6 +232,7 @@ export function Draft({ chapterId, appearanceTheme, appearanceSize, reloadToken 
   const captureCurrent = useRef(captureUI);
   const captureAttempt = useRef<CaptureAttempt | null>(null);
   const captureRoot = useRef<HTMLElement | null>(null);
+  const fullscreenButton = useRef<HTMLButtonElement>(null);
   const snapshotButton = useRef<HTMLButtonElement>(null);
   const snapshotSubmit = useRef<HTMLButtonElement>(null);
   const snapshotCancel = useRef<HTMLButtonElement>(null);
@@ -1285,6 +1289,13 @@ export function Draft({ chapterId, appearanceTheme, appearanceSize, reloadToken 
           </button>}
           {s.phase === null && !s.stopped && <button ref={snapshotButton} className="ax-button ax-button--quiet ax-draft__snapshot" type="button" data-part="snapshot" aria-disabled={!snapshotActive} aria-describedby={reasonId("launch", !snapshotActive)}
             onClick={openSnapshot}><span>{copy["draft.snapshot.action"]}</span></button>}
+          {fullscreenAction && <button type="button" ref={fullscreenButton} data-part="draft-fullscreen"
+            className="ax-button ax-button--quiet ax-draft__fullscreen" aria-pressed={fullscreenAction.pressed}
+            aria-disabled={fullscreenAction.pending || fullscreenAction.foreign}
+            aria-describedby={fullscreenAction.foreign ? tooltipId + "-fullscreen" : undefined}
+            onClick={() => { if (mounted.current && !pageOwnsText?.()) fullscreenAction.activate(); }}>
+            <span className="ax-draft__fullscreen-label"><span>Full-screen</span></span>
+          </button>}
           <button type="button" ref={saveButton} className="ax-button ax-button--secondary" data-part="save" aria-disabled={!saveActive}
             onClick={() => { void start("save", true); }}>{copy["draft.save"]}</button>
           <button type="button" ref={sendButton} className={`ax-button ax-button--${sendActive ? "primary" : "secondary"}`} data-part="send"
@@ -1363,6 +1374,8 @@ export function Draft({ chapterId, appearanceTheme, appearanceSize, reloadToken 
           </div>}
         </div>
       </div>
+      {fullscreenAction?.foreign && <ReasonTooltip anchor={fullscreenButton} active
+        reason="Another element is in full-screen." descriptionId={tooltipId + "-fullscreen"} />}
       {pullBackShown && pullBackBlocked && <ReasonTooltip anchor={pullBackButton} active reason={pullBackReason} descriptionId={tooltipId+"-pull-back"} />}
       {s.phase === null && !s.stopped && !snapshotActive && <ReasonTooltip anchor={snapshotButton} active reason={launchReason} descriptionId={tooltipId+"-launch"} />}
       {ui.form && !recovery && pendingCapture && <>

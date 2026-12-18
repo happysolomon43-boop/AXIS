@@ -228,6 +228,37 @@ jobs:
             ${{ runner.temp }}/d58-candidate.json
           if-no-files-found: ignore
 
+      - name: D59 native Draft Full-screen and controlled rendering
+        env:
+          AXIS_BROWSER_MODULE: ${{ runner.temp }}/axis-browser/node_modules/playwright/index.mjs
+          AXIS_D59_FIXTURE: ${{ runner.temp }}/d59-fixture.json
+          AXIS_D59_PARITY: ${{ runner.temp }}/d59-d58.json
+        run: |
+          git fetch --no-tags --depth=1 origin 986738fe154f757a103f9be9df7d8098b97e3746
+          git worktree add --detach "$RUNNER_TEMP/axis-d59-d58" 986738fe154f757a103f9be9df7d8098b97e3746
+          test "$(git -C "$RUNNER_TEMP/axis-d59-d58" rev-parse HEAD^{tree})" = 0b070e90d8b3183f405377d35a57a3f937405195
+          npm --prefix "$RUNNER_TEMP/axis-d59-d58/client" ci --no-audit --no-fund
+          npm --prefix "$RUNNER_TEMP/axis-d59-d58/server" ci --no-audit --no-fund
+          npm --prefix "$RUNNER_TEMP/axis-d59-d58/client" run build
+          npm --prefix "$RUNNER_TEMP/axis-d59-d58/server" run build
+          xvfb-run -a -s '-screen 0 1600x1000x24' bash -ec '
+            openbox > "$RUNNER_TEMP/d59-openbox.log" 2>&1 &
+            wm=$!
+            trap "kill $wm 2>/dev/null || true" EXIT
+            script="$GITHUB_WORKSPACE/.github/scripts/d59-browser-fullscreen.mjs"
+            (cd "$RUNNER_TEMP/axis-d59-d58" && AXIS_D59_BASELINE=1 AXIS_D59_OUTPUT="$AXIS_D59_PARITY" node "$script")
+            AXIS_D59_OUTPUT="$RUNNER_TEMP/d59-candidate.json" node "$script"
+          '
+      - name: Retain D59 browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: d59-draft-native-fullscreen-browser
+          path: |
+            ${{ runner.temp }}/d59-candidate.json
+            ${{ runner.temp }}/d59-d58.json
+            ${{ runner.temp }}/d59-openbox.log
+          if-no-files-found: error
       - name: Install pinned D55 Chromium headless shell
         run: '"$RUNNER_TEMP/axis-browser/node_modules/.bin/playwright" install chromium --only-shell'
       - name: D55 Chromium protocol composition and Snapshot admission
@@ -256,7 +287,8 @@ jobs:
           script="$GITHUB_WORKSPACE/.github/scripts/d55-settled-parity.mjs"
           AXIS_D55_OUTPUT="$RUNNER_TEMP/d55-candidate.json" node "$script"
           (cd "$RUNNER_TEMP/axis-d55-base" && AXIS_D55_OUTPUT="$RUNNER_TEMP/d55-d54.json" node "$script")
-          diff -u "$RUNNER_TEMP/d55-d54.json" "$RUNNER_TEMP/d55-candidate.json"
+          node --test .github/scripts/d55-d59-settled-compare.test.mjs
+          node .github/scripts/d55-d59-settled-compare.mjs "$RUNNER_TEMP/d55-d54.json" "$RUNNER_TEMP/d55-candidate.json" > "$RUNNER_TEMP/d55-d59-accounting.json"
       - name: Retain D55 browser protocol evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -266,6 +298,7 @@ jobs:
             ${{ runner.temp }}/axis-d55-native-composition.json
             ${{ runner.temp }}/d55-d54.json
             ${{ runner.temp }}/d55-candidate.json
+            ${{ runner.temp }}/d55-d59-accounting.json
           if-no-files-found: ignore
 
       - name: D15 computed History lifecycle acceptance

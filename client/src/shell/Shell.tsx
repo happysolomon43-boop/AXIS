@@ -1,4 +1,6 @@
 import "./shell.css";
+import "./fullscreen.css";
+import { useBrowserFullscreen } from "./browserFullscreen";
 import "../styles/compare.css";
 import type { EditorView } from "prosemirror-view";
 import type { EditorState } from "prosemirror-state";
@@ -229,6 +231,8 @@ function MountedShell({ tree }: { tree: SeriesTree }) {
   }, [session]);
 
   const pageOwnsText = useCallback(() => sessionRef.current !== null || settingsSessionRef.current !== null, []);
+  const fullscreen = useBrowserFullscreen(document, session !== null || settingsSession !== null ? null : openChapterId,
+    () => mounted.current && openChapterIdRef.current !== null && !pageOwnsText());
 
   function admittedSettingsEditor() {
     const live = editorRef.current;
@@ -488,7 +492,7 @@ function MountedShell({ tree }: { tree: SeriesTree }) {
             toolbarPullBackBusy={binderPort.current?.isBusy()} toolbarPullBackAutomatic={binderPort.current?.isToolbarAutomatic(openChapterId)}
             toolbarPullBackRestoreBusy={pendingRestores.current.has(openChapterId)} onToolbarPullBack={startToolbarPullBack} reloadToken={reload.token} restoredVersionId={reload.version}
             onDocumentChange={() => { documentChanges.current++; }} syncRefreshToken={syncRefreshToken} pullBackMetadataToken={pullBackMetadataToken} pullBackMetadataToolbarOrigin={pullBackMetadataToolbarOrigin} onLockChange={onLockChange} onWritten={onWritten}
-            onEditorReady={view => onEditorReady(openChapterId, view)} onEditorDispose={onEditorDispose} pageOwnsText={pageOwnsText} />
+            onEditorReady={view => onEditorReady(openChapterId, view)} onEditorDispose={onEditorDispose} pageOwnsText={pageOwnsText} fullscreenAction={fullscreen.action} />
         </div>}
         {session && <div key={session.launch} ref={pageHost} className="ax-compare-host ax-leaf" data-region="page" data-compare-entry="true"
           data-theme={appearance.theme} data-profile={appearance.profile}
@@ -510,6 +514,8 @@ function MountedShell({ tree }: { tree: SeriesTree }) {
         {settingsSession?.mode === "settings" && <SettingsPage chapterTitle={settingsSession.anchor.title}
           returnLabel={settingsSession.anchor.label} appearance={appearancePreference} onReturn={dismissSettings} />}
       </main>
+      <p className="ax-shell__fullscreen-status" data-part="draft-fullscreen-status" role="status"
+        aria-live="polite" aria-atomic="true" data-theme={appearancePreference.theme}>{fullscreen.notice}</p>
       {settingsSession?.mode === "commands" && <CommandsPalette onDismiss={dismissSettings} onSettings={chooseSettings} />}
       {historyOpen && openChapterId !== null &&
         <Drawer title={copy["history.title"]} onClose={closeHistory}>

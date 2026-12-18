@@ -68,7 +68,11 @@ test("AC1 opens History from the strip while the Draft is locked and editable", 
   const drawer = ui.drawer();
   expect(ui.door()).toHaveAttribute("aria-expanded", "true");
   expect(ui.container.querySelectorAll('[data-region="drawer"]')).toHaveLength(1);
-  expect(ui.region("text").nextElementSibling).toBe(drawer);
+  const fullscreenStatus = ui.part("draft-fullscreen-status");
+  expect(ui.region("text").nextElementSibling).toBe(fullscreenStatus);
+  expect(fullscreenStatus).toHaveAttribute("role", "status");
+  expect(fullscreenStatus).toBeEmptyDOMElement();
+  expect(fullscreenStatus.nextElementSibling).toBe(drawer);
   expect(ui.part("drawer-title")).toHaveTextContent("Version history");
   expect(ui.part("drawer-close")).toHaveTextContent("Close");
   expect(drawer).toHaveAttribute("aria-label", "Version history");

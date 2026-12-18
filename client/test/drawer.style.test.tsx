@@ -32,6 +32,8 @@ test("AC1 draws the drawer, quiet Close button, History door and open-only under
   expect(door.lastElementChild).toBe(underlines[0]);
   const drawer = container.querySelector('aside[data-region="drawer"]');
   expect(drawer).toHaveClass("ax-drawer");
+  const main=container.querySelector('[data-region="text"]')!;
+  expect(main.matches('[data-region="text"]:has(+ [data-part="draft-fullscreen-status"] + [data-region="drawer"])')).toBe(true);
   expect(part("drawer-header")).toHaveClass("ax-drawer__header");
   expect(part("drawer-title").tagName).toBe("H2");
   expect(part("drawer-title")).toHaveClass("ax-drawer__title");
@@ -41,6 +43,7 @@ test("AC1 draws the drawer, quiet Close button, History door and open-only under
   expect(door).toHaveAttribute("aria-expanded", "false");
   expect(part("history-door-underline")).toBeNull();
   expect(drawer).not.toBeInTheDocument();
+  expect(main.matches('[data-region="text"]:has(+ [data-part="draft-fullscreen-status"] + [data-region="drawer"])')).toBe(false);
 });
 
 test("AC2 declares the exact responsive drawer and door rules and passes contrast in all themes", () => {
@@ -94,7 +97,8 @@ test("AC2 declares the exact responsive drawer and door rules and passes contras
 }
 
 @media (min-width: 1262px) {
-  [data-region="text"]:has(+ [data-region="drawer"]) {
+  [data-region="text"]:has(+ [data-region="drawer"]),
+  [data-region="text"]:has(+ [data-part="draft-fullscreen-status"] + [data-region="drawer"]) {
     margin-inline-end: var(--ax-size-drawer);
   }
 }
@@ -111,7 +115,8 @@ test("AC2 declares the exact responsive drawer and door rules and passes contras
     box-shadow: var(--ax-shadow-overlay);
   }
 
-  [data-region="text"]:has(+ [data-region="drawer"]) {
+  [data-region="text"]:has(+ [data-region="drawer"]),
+  [data-region="text"]:has(+ [data-part="draft-fullscreen-status"] + [data-region="drawer"]) {
     margin-block-end: 50dvh;
   }
 }
