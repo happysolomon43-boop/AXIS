@@ -16,7 +16,7 @@ const entered = "Full-screen on this device. Your menu bar and dock stay yours; 
 const excludedWidths = [1023, 320];
 const nativeKey = (key) => execFileSync("xdotool", ["key", "--clearmodifiers", key], { timeout: 5000 });
 const text = "The gate shut.";
-const rows = { nativeRoot: [], controlled: [], parity: null };
+const rows = { nativeRoot: [], controlled: [], parity: null, drawerParity: [] };
 const themes = ["light", "dark", "sepia"];
 
 const contrast = (a,b) => {
@@ -67,6 +67,52 @@ async function sample(page) {
     tip:tip&&{box:measure(tip),css:style(tip),text:tip.textContent,haveBodyPortal:tip.parentNode===document.body},
     main:measure(main), draftText:leaf.textContent };
   },{control,status,editor});
+}
+
+const nativeChrome = [".ax-strip",'[data-region="binder"]','[data-region="text"]','[data-part="toolbar"]'];
+async function readerChrome(page) {
+  return page.evaluate(selectors=>selectors.map(selector=>{
+    const el=document.querySelector(selector);
+    if(!el)throw Error("Missing inherited element "+selector);
+    const r=el.getBoundingClientRect(),c=getComputedStyle(el);
+    const top=document.elementFromPoint(r.x+r.width/2,r.y+Math.min(r.height/2,12));
+    return {selector,visible:!el.hidden&&c.display!=="none"&&c.visibility==="visible"&&r.width>0&&r.height>0,
+      hit:!!top&&el.contains(top),bounds:[r.x,r.y,r.width,r.height]};
+  }),nativeChrome);
+}
+async function preserveChrome(page, nodes) {
+  const receipt=await readerChrome(page);
+  assert.ok(receipt.every(s=>s.visible&&s.hit),JSON.stringify(receipt));
+  for(const [i,selector] of nativeChrome.entries())
+    assert.ok(await page.locator(selector).evaluate((el,old)=>el===old,nodes[i]),selector+" must survive native state changes");
+  return receipt;
+}
+const chromeHandles = page => Promise.all(nativeChrome.map(s=>page.locator(s).elementHandle()));
+
+async function historyReservation(page) {
+  await page.locator('[data-part="history-door"]').click();
+  const named=page.locator('[data-part="snapshot-named"]');
+  await named.waitFor();
+  const result=[];
+  for(const width of [320,1024,1261,1262,1360]) {
+    await page.setViewportSize({width,height:900});
+    const actual=await named.evaluate(target=>{
+      const main=document.querySelector('[data-region="text"]');
+      const drawer=target.closest('[data-region="drawer"]');
+      const s=getComputedStyle(main), t=target.getBoundingClientRect();
+      const rect=el=>{const {x,y,width,height}=el.getBoundingClientRect();return {x,y,width,height};};
+      return {width:innerWidth,main:rect(main),drawer:rect(drawer),inline:s.marginInlineEnd,block:s.marginBlockEnd,
+        namedReachable:target.contains(document.elementFromPoint(t.x+t.width/2,t.y+t.height/2))};
+    });
+    assert.equal(actual.width,width);
+    assert.equal(actual.inline,width>=1262?"380px":"0px");
+    assert.equal(actual.block,width>=1262?"0px":"450px");
+    assert.equal(actual.namedReachable,true);
+    result.push(actual);
+  }
+  await named.click();
+  assert.equal(await named.getAttribute("aria-pressed"),"true");
+  return result;
 }
 
 async function inherited(page) {
@@ -143,12 +189,14 @@ await withPreview(async()=>{
     {
       const {ctx,page}=await ready({viewport:{width:1360,height:900}});
       rows.parity=await inherited(page);
+      rows.drawerParity=await historyReservation(page);
       if(baseline){
         assert.equal(await page.locator(control).count(),0);
         return;
       }
       const source=JSON.parse(await readFile(process.env.AXIS_D59_PARITY,"utf8"));
       assert.deepEqual(rows.parity,source.parity,"D58 inherited Draft controls and region unchanged");
+      assert.deepEqual(rows.drawerParity,source.drawerParity,"D58 History breakpoints and real Named target remain unchanged");
       await ctx.close();
     }
     for(const exit of ["Space","physical Escape"]){
@@ -156,6 +204,8 @@ await withPreview(async()=>{
       await page.bringToFront();
       const fullscreen=page.locator(control), live=page.locator(status), draft=page.locator(editor);
       const oldButton=await fullscreen.elementHandle(), oldStatus=await live.elementHandle(), oldEditor=await draft.elementHandle();
+      const chrome=await chromeHandles(page);
+      const initialChrome=await preserveChrome(page,chrome);
       const oldFocus=()=>fullscreen.evaluate((el,old)=>el===old&&el===document.activeElement,oldButton);
       const notice=()=>live.evaluate((el,old)=>el===old&&el.getAttribute("role")==="status"&&el.getAttribute("aria-live")==="polite"&&el.getAttribute("aria-atomic")==="true",oldStatus);
       assert.ok(await page.evaluate(()=>document.fullscreenEnabled&&window.top===window.self&&matchMedia("(display-mode: browser)").matches));
@@ -172,6 +222,8 @@ await withPreview(async()=>{
       assert.equal(await fullscreen.getAttribute("aria-pressed"),"true");
       const mode=await page.evaluate(()=>({browser:matchMedia("(display-mode: browser)").matches,
         fullscreen:matchMedia("(display-mode: fullscreen)").matches}));
+      const rootChrome=await preserveChrome(page,chrome);
+      assert.equal(await draft.textContent(),text);
       if(exit==="physical Escape"){
         await draft.click();
         assert.ok(await draft.evaluate(el=>el===document.activeElement));
@@ -184,7 +236,9 @@ await withPreview(async()=>{
       assert.ok(await draft.evaluate((el,old)=>el===old&&el.textContent==="The gate shut.",oldEditor));
       assert.ok(exit==="Space"?await oldFocus():await draft.evaluate(el=>el===document.activeElement));
       assert.deepEqual(trace.slice(from),[]);
-      rows.nativeRoot.push({exit,mode,currentElementNull:true,preservedFocus:true,preservedEditor:true,exactNotice:true,transport:[]});
+      const returnedChrome=await preserveChrome(page,chrome);
+      rows.nativeRoot.push({exit,mode,currentElementNull:true,preservedFocus:true,preservedEditor:true,exactNotice:true,
+        inherited:{initialChrome,rootChrome,returnedChrome},transport:[]});
       await ctx.close();
     }
     for(const theme of themes) for(const width of [1024,1360]){
@@ -271,6 +325,50 @@ await withPreview(async()=>{
       await ctx.close();
     }
     {
+      const ctx=await browser.newContext({viewport:{width:1440,height:900}});
+      const framePage=await ctx.newPage();
+      const embeddedURL="http://localhost:4173/d59-framed-evidence";
+      await ctx.addInitScript(id=>localStorage.setItem("axis.lastSeriesId",id),fixture.seriesId);
+      await framePage.route(embeddedURL,route=>route.fulfill({contentType:"text/html",
+        body:'<!doctype html><title>D59 isolated frame</title><iframe title="Embedded Draft" allow="fullscreen" style="width:1360px;height:800px" src="/"></iframe>'}));
+      await framePage.goto(embeddedURL);
+      const frame=framePage.frameLocator('iframe[title="Embedded Draft"]');
+      await frame.locator('[data-part="chapter-open"]').first().click();
+      const framedEditor=frame.locator(editor);
+      await framedEditor.waitFor();
+      assert.equal(await framedEditor.textContent(),text);
+      const properties=await framedEditor.evaluate(()=>({nested:window.top!==window.self,
+        desktop:matchMedia("(min-width: 1024px) and (hover: hover) and (pointer: fine)").matches,
+        browser:matchMedia("(display-mode: browser)").matches,
+        fullscreenEnabled:document.fullscreenEnabled, hasRequest:typeof document.documentElement.requestFullscreen==="function"}));
+      assert.deepEqual(properties,{nested:true,desktop:true,browser:true,fullscreenEnabled:true,hasRequest:true});
+      assert.equal(await frame.locator(control).count(),0);
+      assert.equal(await frame.locator(status).textContent(),"");
+      rows.controlled.push({actualFrame:properties,fullscreenControlAbsent:true});
+      await ctx.close();
+    }
+    {
+      const {ctx,page}=await ready({viewport:{width:1360,height:900}},"light",true);
+      const toggle=page.locator(control), old=await toggle.elementHandle();
+      await toggle.focus(); await page.keyboard.press("Enter");
+      await page.evaluate(()=>{d59Controlled.change("root");d59Controlled.fulfill();});
+      await page.waitForFunction(sel=>document.querySelector(sel).getAttribute("aria-disabled")==="false",control);
+      const cdp=await ctx.newCDPSession(page);
+      await cdp.send("Emulation.setTouchEmulationEnabled",{enabled:true,maxTouchPoints:1});
+      await page.waitForFunction(()=>matchMedia("(pointer: coarse)").matches);
+      const measured=await sample(page);
+      assert.ok(await toggle.evaluate((el,previous)=>el===previous,old));
+      assert.equal(measured.button.selected,"true");
+      assert.equal(measured.button.hidden,"false");
+      assert.ok(measured.button.box.w>=44&&measured.button.box.h>=44);
+      assert.deepEqual(measured.button.css.min,["44px","44px"]);
+      assert.equal(measured.overflow,false);
+      await page.evaluate(()=>d59Controlled.change(null));
+      assert.equal(await page.locator(control).count(),0);
+      rows.controlled.push({coarseRetainedActive:measured});
+      await ctx.close();
+    }
+    {
       const {ctx,page}=await ready({viewport:{width:1360,height:900},hasTouch:true},"light",true);
       assert.equal(await page.locator(control).count(),0);
       rows.controlled.push({coarseIdleAbsent:true,pointer:await page.evaluate(()=>matchMedia("(pointer:fine)").matches?"mixed":"coarse/non-fine")});
@@ -304,8 +402,15 @@ await withPreview(async()=>{
       await ctx.close();
     }
     {
-      const {ctx,page}=await ready({viewport:null});
+      const {ctx,page,trace}=await ready({viewport:null});
       await page.bringToFront();
+      const toggle=page.locator(control);
+      const old=await toggle.elementHandle(), oldDraft=await page.locator(editor).elementHandle();
+      const from=trace.length;
+      await toggle.focus();
+      nativeKey("Return");
+      await page.waitForFunction(()=>document.fullscreenElement===document.documentElement);
+      await page.waitForFunction(({status,entered})=>document.querySelector(status).textContent===entered,{status,entered});
       const initial=await page.evaluate(()=>devicePixelRatio);
       for(const factor of [1.1,1.25,1.5,1.75,2]) {
         nativeKey("ctrl+equal");
@@ -313,9 +418,22 @@ await withPreview(async()=>{
       }
       const measured=await sample(page);
       const eligible=await page.evaluate(()=>matchMedia("(min-width: 1024px) and (hover: hover) and (pointer: fine)").matches);
-      assert.equal(await page.locator(control).count(),eligible?1:0);
+      assert.equal(eligible,false,"OS zoom reduces the CSS viewport below fresh desktop admission");
+      assert.ok(await page.evaluate(()=>document.fullscreenElement===document.documentElement));
+      assert.ok(await toggle.evaluate((el,previous)=>el===previous && el===document.activeElement,old));
+      assert.equal(await toggle.textContent(),"Full-screen");
+      assert.equal(measured.button.selected,"true");
+      assert.equal(measured.button.hidden,"false");
+      assert.ok(measured.button.box.w>=24&&measured.button.box.h>=32);
+      assert.equal(measured.button.css.font.join("/"),"14px/20px/600");
+      assert.equal(measured.button.box.scroll,measured.button.box.client);
       assert.equal(measured.overflow,false);
-      rows.controlled.push({desktopZoomFactor:2,eligible,measuredWidth:measured.width,unaffectedDraft:measured.draftText});
+      assert.equal(measured.draftText,text);
+      assert.ok(await page.locator(editor).evaluate((el,previous)=>el===previous,oldDraft));
+      nativeKey("space");
+      await page.waitForFunction(()=>document.fullscreenElement===null);
+      assert.deepEqual(trace.slice(from),[]);
+      rows.nativeRoot.push({desktopZoomFactor:2,eligibleAfterExit:eligible,retainedExit:measured,transport:[]});
       nativeKey("ctrl+0");
       await ctx.close();
     }

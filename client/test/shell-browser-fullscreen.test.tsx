@@ -1,8 +1,8 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { Shell } from "../src/shell/Shell";
-import { proofRoutes } from "./d20Fixtures";
-import { openDraft, part, recordEditor } from "./d20Ui";
+import { chapterPath, ok, proofRoutes, text, textPath, v1, v3 } from "./d20Fixtures";
+import { compareEntry, openDraft, part, recordEditor } from "./d20Ui";
 import { deferred, mockBinderApi, treeA } from "./helpers";
 
 vi.mock("../src/editor/Editor", async original => {
@@ -217,8 +217,16 @@ test.each([false, true])("AXB-0475: retired operation drains once, old success=%
   expect(freshStatus).toBeEmptyDOMElement();
   const i = oldSuccess ? 2 : 1;
   fireEvent.click(button());
-  await a.finish(i, root);
+  const expected = oldSuccess ? ["request root", "exit document", "request root"] : ["request root", "request root"];
+  expect(a.trace()).toEqual(expected);
+  await act(async () => { a.element = root; a.fulfill(i); });
+  expect(freshStatus).toBeEmptyDOMElement();
+  expect(a.trace()).toEqual(expected);
+  expect(view.state.doc).toBe(editorDoc);
+  expect(part(container, "editor")).toBe(view.dom);
+  act(() => a.change(root));
   expect(freshStatus.textContent).toBe(success);
+  expect(a.trace()).toEqual(expected);
   expect(view.state.doc).toBe(editorDoc);
   expect(part(container, "editor")).toBe(view.dom);
   expect(calls.slice(before)).toEqual([]);
@@ -281,4 +289,76 @@ test("AXB-0470: foreign-target receipt cannot drain a fulfilled root lane", asyn
   expect(status()).toBeEmptyDOMElement();
   act(() => a.change(null));
   unrelated.remove();
+});
+
+test("AXB-0474: refusing native exit leaves actual root pressed and reports exact linked failure", async () => {
+  const a = adapter(), {calls} = mockBinderApi(proofRoutes);
+  const {container,view} = await mount();
+  const from = calls.length, old = button(), originalDoc = view.state.doc;
+  act(() => a.change(root));
+  act(() => a.browserMode.set(false));
+  old.focus();
+  fireEvent.click(old);
+  expect(a.trace()).toEqual(["exit document"]);
+  await act(async () => a.reject(0));
+  expect(status().textContent).toBe(failure);
+  expect(a.element).toBe(root);
+  expect(button()).toBe(old);
+  expect(old).toHaveAttribute("aria-pressed", "true");
+  expect(old).toHaveAttribute("aria-disabled", "false");
+  expect(old).toHaveFocus();
+  expect(a.trace()).toEqual(["exit document"]);
+  expect(part(container, "editor")).toBe(view.dom);
+  expect(view.state.doc).toBe(originalDoc);
+  expect(calls.slice(from)).toEqual([]);
+  act(() => { a.browserMode.set(true); a.change(null); });
+});
+
+test("AXB-0471: a live Compare Page leaves the hidden Draft without any Full-screen activation", async () => {
+  const a = adapter();
+  mockBinderApi([...proofRoutes, {method:"GET",path:textPath(v1),reply:ok(text(v1))},
+    {method:"GET",path:textPath(v3),reply:ok(text(v3))}]);
+  const {view,container} = await mount();
+  const previous = button(), originalDoc = view.state.doc;
+  fireEvent.click(await compareEntry(container));
+  const compare = await screen.findByRole("heading", {name:"Compare versions"});
+  expect(compare).toHaveFocus();
+  expect(part(container,"draft-host")).toHaveAttribute("hidden");
+  expect(part(container,"draft-fullscreen")).toBeNull();
+  fireEvent.click(previous);
+  expect(a.trace()).toEqual([]);
+  fireEvent.click(screen.getByRole("button",{name:/^Back to text/}));
+  expect(view.dom).toHaveFocus();
+  expect(view.state.doc).toBe(originalDoc);
+  expect(button()).toHaveAttribute("aria-pressed","false");
+});
+
+test("AXB-0471: Snapshot's exact held and settled feedback survives separate Full-screen transitions", async () => {
+  const a = adapter();
+  const held = deferred<{status:number; body:unknown}>();
+  const {calls} = mockBinderApi([...proofRoutes, {method:"POST",path:chapterPath+"/snapshots",reply:()=>held.promise}]);
+  const {view,container} = await mount();
+  const oldEditor = view.dom, originalDoc = view.state.doc;
+  fireEvent.click(part(container,"snapshot"));
+  fireEvent.change(part(container,"snapshot-name"),{target:{value:"Duplicate"}});
+  fireEvent.click(part(container,"snapshot-submit"));
+  const feedback = part(container,"snapshot-status");
+  expect(feedback.textContent).toBe("Taking snapshot…");
+  const before = calls.length;
+  fireEvent.click(button());
+  await a.finish(0,root);
+  expect(status().textContent).toBe(success);
+  expect(part(container,"snapshot-status")).toBe(feedback);
+  expect(feedback.textContent).toBe("Taking snapshot…");
+  await act(async()=>held.resolve({status:409,body:{error:{code:"snapshot_conflict",message:"untrusted",details:{reason:"name_exists"}}}}));
+  const existingFailure=part(container,"snapshot-failure");
+  expect(existingFailure.textContent).toBe("This version already has a snapshot name.");
+  fireEvent.click(button());
+  await a.finish(1,null);
+  expect(part(container,"snapshot-failure")).toBe(existingFailure);
+  expect(existingFailure.textContent).toBe("This version already has a snapshot name.");
+  expect(status()).toBeEmptyDOMElement();
+  expect(part(container,"editor")).toBe(oldEditor);
+  expect(view.state.doc).toBe(originalDoc);
+  expect(calls.slice(before)).toEqual([]);
 });

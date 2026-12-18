@@ -47,7 +47,8 @@
 }
 
 @media (min-width: 1262px) {
-  [data-region="text"]:has(+ [data-region="drawer"]) {
+  [data-region="text"]:has(+ [data-region="drawer"]),
+  [data-region="text"]:has(+ [data-part="draft-fullscreen-status"] + [data-region="drawer"]) {
     margin-inline-end: var(--ax-size-drawer);
   }
 }
@@ -64,7 +65,8 @@
     box-shadow: var(--ax-shadow-overlay);
   }
 
-  [data-region="text"]:has(+ [data-region="drawer"]) {
+  [data-region="text"]:has(+ [data-region="drawer"]),
+  [data-region="text"]:has(+ [data-part="draft-fullscreen-status"] + [data-region="drawer"]) {
     margin-block-end: 50dvh;
   }
 }
