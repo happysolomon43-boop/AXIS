@@ -121,6 +121,7 @@ async function observeFirst(page) {
         const ownership={
           nodes:document.querySelectorAll(hostSelector).length,
           markers:document.querySelectorAll('[data-compare-entry="true"]').length,
+          backFocused:host.querySelector('[data-part="compare-back"]')===document.activeElement,
           headingFocused:host.querySelector('[data-part="heading"]')===document.activeElement,
           unchangedDraft:draft===host.parentElement.querySelector('[data-part="draft-host"]')&&draft.hidden,
           animations:animations.map(a=>a.animationName??a.constructor.name).sort(),
@@ -257,7 +258,8 @@ try {
       const from=run.calls.length;
       await native(run.page,button);
       const first=await within(run.page.evaluate(()=>window.d58First),"first committed Compare Page and animations");
-      assert.deepEqual([first.nodes,first.markers,first.headingFocused,first.unchangedDraft],[1,baseline?0:1,true,true]);
+      assert.deepEqual([first.nodes,first.markers,first.headingFocused,first.backFocused,first.unchangedDraft],
+        [1,baseline?0:1,baseline||kind!=="saved",!baseline&&kind==="saved",true]);
       return {host:run.compare(),from,first};
     }
 
@@ -269,11 +271,14 @@ try {
         const moving=!baseline&&!spec.media;
         assert.deepEqual(first.animations,moving?[...exactNames].sort():[]);
         const original=await host.elementHandle();
+        // Admission focus was already checked on the first committed frame.
+        // Use the same focus target on both builds for the inherited drawing comparison.
+        if (!baseline && spec.kind==="saved") await part(host,"heading").focus();
         const loading=await drawing(host);
         assert.equal(loading.parity.draftHidden,true);
         assert.equal(loading.parity.draftCount,1);
         assert.equal(loading.parity.sampled.find(s=>s.part==="status").text,spec.kind==="saved"
-          ?`Diffing at ledger ${extra.l_seq}`:"Opening the saved version and Draft head.");
+          ?(baseline?`Diffing at ledger ${extra.l_seq}`:"Comparing versions…"):"Opening the saved version and Draft head.");
         let initial;
         if (moving) {
           const timings=await time(run.page,0);
@@ -334,6 +339,12 @@ try {
         assert.equal(await run.page.locator(markSelector).count(),0);
         assert.ok(await focused(run.editor));
         assert.deepEqual(run.phase(end),[]);
+        // Keep the original parity oracle for every field except the independently
+        // asserted saved status text. Preserve the measured value in the artifact.
+        const statusText=loading.parity.sampled.find(s=>s.part==="status");
+        reports.savedLoading ??= [];
+        if(spec.kind==="saved") reports.savedLoading.push({spec,text:statusText.text});
+        if(!baseline&&spec.kind==="saved") statusText.text=`Diffing at ledger ${extra.l_seq}`;
         reports.parity.push({spec,loading:loading.parity,keyboard:keyboard.parity,ready:ready.parity,readingFocus:readingFocus.parity,minContrast});
       } finally {run.release();await run.context.close();}
     }

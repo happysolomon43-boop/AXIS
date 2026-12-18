@@ -1294,7 +1294,10 @@ export function Draft({ chapterId, appearanceTheme, appearanceSize, reloadToken 
             aria-disabled={fullscreenAction.pending || fullscreenAction.foreign}
             aria-describedby={fullscreenAction.foreign ? tooltipId + "-fullscreen" : undefined}
             onClick={() => { if (mounted.current && !pageOwnsText?.()) fullscreenAction.activate(); }}>
-            <span className="ax-draft__fullscreen-label"><span>Full-screen</span></span>
+            <span className="ax-draft__fullscreen-label">
+              <span className="ax-draft__fullscreen-text">{copy["draft.fullscreen"]}</span>
+              {fullscreenAction.pressed && <span aria-hidden="true" data-part="draft-fullscreen-indicator" className="ax-draft__fullscreen-indicator" />}
+            </span>
           </button>}
           <button type="button" ref={saveButton} className="ax-button ax-button--secondary" data-part="save" aria-disabled={!saveActive}
             onClick={() => { void start("save", true); }}>{copy["draft.save"]}</button>
@@ -1375,7 +1378,7 @@ export function Draft({ chapterId, appearanceTheme, appearanceSize, reloadToken 
         </div>
       </div>
       {fullscreenAction?.foreign && <ReasonTooltip anchor={fullscreenButton} active
-        reason="Another element is in full-screen." descriptionId={tooltipId + "-fullscreen"} />}
+        reason={copy["draft.fullscreenForeign"]} descriptionId={tooltipId + "-fullscreen"} />}
       {pullBackShown && pullBackBlocked && <ReasonTooltip anchor={pullBackButton} active reason={pullBackReason} descriptionId={tooltipId+"-pull-back"} />}
       {s.phase === null && !s.stopped && !snapshotActive && <ReasonTooltip anchor={snapshotButton} active reason={launchReason} descriptionId={tooltipId+"-launch"} />}
       {ui.form && !recovery && pendingCapture && <>

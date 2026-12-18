@@ -214,7 +214,8 @@ function MountedShell({ tree }: { tree: SeriesTree }) {
   useLayoutEffect(() => {
     if (session) {
       if (textRegion.current) textRegion.current.scrollTop = 0;
-      pageHost.current?.querySelector<HTMLElement>('[data-part="heading"]')?.focus({ preventScroll: true });
+      const target = session.headEnabled ? '[data-part="heading"]' : '[data-part="compare-back"]';
+      pageHost.current?.querySelector<HTMLElement>(target)?.focus({ preventScroll: true });
       return;
     }
     const back = returning.current;

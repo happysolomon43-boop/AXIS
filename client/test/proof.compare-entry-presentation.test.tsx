@@ -54,14 +54,14 @@ test("AXB-0467 BC58-3: abandoned saved responses do not take the fresh head Page
   saved.focus();
   const start = calls.length;
   fireEvent.click(saved);
-  const old = target(), firstHeading = screen.getByRole("heading", { name: "Compare versions" });
+  const old = target(), firstBack = screen.getByRole("button", {name: /^Back to text/});
   expect(old).not.toBeNull();
   expect(draft).toHaveAttribute("hidden");
   expect(draft).toContainElement(view.dom);
-  expect(firstHeading).toHaveFocus();
+  expect(firstBack).toHaveFocus();
   await waitFor(() => expect(admittedReads(start)).toEqual(savedPair));
   const end = calls.length;
-  fireEvent.keyDown(firstHeading, { key: "Escape" });
+  fireEvent.keyDown(firstBack, { key: "Escape" });
   expect(old?.isConnected).toBe(false);
   expect(count()).toBe(0);
   expect(view.dom).toHaveFocus();

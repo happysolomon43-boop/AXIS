@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
@@ -6,6 +7,12 @@ import { reply } from "./d06.fixtures";
 import { mockApi, seriesA } from "./helpers";
 import { chapterA, historyPath, versionPath } from "./historyFixtures";
 import { a, b, c, d, e, f, day20, day21, G, GCompare, preview, rows, zone } from "./historyCheckpointDayFixtures";
+
+test("the checkpoint day label scopes tabular lining numerals to its existing text", () => {
+  const css = readFileSync("src/history/history.css", "utf8");
+  expect(css.match(/\.ax-history__checkpoint-day-label \{([^}]+)\}/)?.[1])
+    .toContain("font-variant-numeric: tabular-nums lining-nums;");
+});
 
 const row = (id: string) => document.querySelector<HTMLElement>(`[data-version-id="${id}"]`)!;
 const open = (id: string) => fireEvent.click(row(id).querySelector('[data-part="version-open"]')!);

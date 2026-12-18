@@ -231,6 +231,7 @@
 }
 
 .ax-history__checkpoint-day-label {
+  font-variant-numeric: tabular-nums lining-nums;
   min-inline-size: 0;
   white-space: normal;
   overflow-wrap: anywhere;
