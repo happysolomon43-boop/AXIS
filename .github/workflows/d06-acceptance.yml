@@ -259,6 +259,39 @@ jobs:
             ${{ runner.temp }}/d59-d58.json
             ${{ runner.temp }}/d59-openbox.log
           if-no-files-found: error
+      - name: D60 History All day disclosures, D59 parity and native zoom
+        env:
+          AXIS_BROWSER_MODULE: ${{ runner.temp }}/axis-browser/node_modules/playwright/index.mjs
+          AXIS_D60_FIXTURE: ${{ runner.temp }}/d60-fixture.json
+          AXIS_D60_PARITY: ${{ runner.temp }}/d60-d59.json
+        run: |
+          git fetch --no-tags --depth=1 origin 0805783f079f6a34290bdf8e313745fecaa90991
+          git worktree add --detach "$RUNNER_TEMP/axis-d60-d59" 0805783f079f6a34290bdf8e313745fecaa90991
+          test "$(git -C "$RUNNER_TEMP/axis-d60-d59" rev-parse HEAD^{tree})" = d0c9cf180e3bee80defc10f1357e625ecc96892d
+          for package in client server; do
+            cmp "$package/package-lock.json" "$RUNNER_TEMP/axis-d60-d59/$package/package-lock.json"
+            npm --prefix "$RUNNER_TEMP/axis-d60-d59/$package" ci --no-audit --no-fund
+            npm --prefix "$RUNNER_TEMP/axis-d60-d59/$package" run build
+          done
+          xvfb-run -a -s '-screen 0 1600x1000x24' bash -ec '
+            openbox > "$RUNNER_TEMP/d60-openbox.log" 2>&1 &
+            wm=$!
+            trap "kill $wm 2>/dev/null || true" EXIT
+            script="$GITHUB_WORKSPACE/.github/scripts/d60-browser-history-checkpoints.mjs"
+            (cd "$RUNNER_TEMP/axis-d60-d59" && AXIS_D60_BASELINE=1 AXIS_D60_OUTPUT="$AXIS_D60_PARITY" node "$script")
+            AXIS_D60_OUTPUT="$RUNNER_TEMP/d60-candidate.json" node "$script"
+          '
+      - name: Retain D60 browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: d60-history-checkpoint-days-browser
+          path: |
+            ${{ runner.temp }}/d60-candidate.json
+            ${{ runner.temp }}/d60-d59.json
+            ${{ runner.temp }}/d60-openbox.log
+            ${{ runner.temp }}/d60-native-*.png
+          if-no-files-found: error
       - name: Install pinned D55 Chromium headless shell
         run: '"$RUNNER_TEMP/axis-browser/node_modules/.bin/playwright" install chromium --only-shell'
       - name: D55 Chromium protocol composition and Snapshot admission

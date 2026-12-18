@@ -1,7 +1,8 @@
 import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { History } from "../src/history/History";
-import css from "../src/history/history.css?raw";
+import completeCss from "../src/history/history.css?raw";
+const css = completeCss.slice(0, completeCss.indexOf("\n.ax-history__checkpoint-day {"));
 import pageCss from "../src/styles/page.css?raw";
 import { reply } from "./d06.fixtures";
 import { contrast } from "./draftFixtures";

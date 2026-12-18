@@ -171,3 +171,118 @@
 [data-surface="history"] .ax-history__open:not([aria-expanded="true"]):is(:hover,:active) :is(.ax-history__date,.ax-history__words,.ax-history__in-book) {
   color: var(--ax-color-text-primary);
 }
+
+.ax-history__checkpoint-day {
+  margin: 0;
+  padding: 0;
+}
+
+.ax-history__checkpoint-day-toggle {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: 12px minmax(0, 1fr);
+  align-items: center;
+  gap: var(--ax-space-3);
+  inline-size: 100%;
+  min-inline-size: 32px;
+  min-block-size: 32px;
+  padding: var(--ax-space-2) var(--ax-space-4);
+  border: 0;
+  border-radius: var(--ax-radius-2);
+  background-color: transparent;
+  color: var(--ax-color-text-primary);
+  font-family: inherit;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  font-weight: var(--ax-type-label-weight);
+  text-align: start;
+  cursor: pointer;
+  transition: background-color var(--ax-dur-hover) var(--ax-ease-state);
+}
+
+.ax-history__checkpoint-day-toggle:not([aria-disabled="true"]):hover {
+  background-color: var(--ax-tint-hover);
+}
+
+.ax-history__checkpoint-day-toggle:not([aria-disabled="true"]):active {
+  background-color: var(--ax-tint-pressed);
+  transition-duration: var(--ax-dur-press);
+}
+
+.ax-history__checkpoint-day-glyph {
+  display: grid;
+  place-items: center;
+  inline-size: 12px;
+  block-size: 12px;
+}
+
+.ax-history__checkpoint-day-glyph span,
+.ax-history__checkpoint-day-glyph svg {
+  display: block;
+}
+
+.ax-history__checkpoint-day-glyph .ax-history__checkpoint-day-rtl,
+.ax-history__checkpoint-day-toggle:dir(rtl) .ax-history__checkpoint-day-ltr {
+  display: none;
+}
+
+.ax-history__checkpoint-day-toggle:dir(rtl) .ax-history__checkpoint-day-rtl {
+  display: block;
+}
+
+.ax-history__checkpoint-day-label {
+  min-inline-size: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.ax-history__checkpoint-day-toggle[aria-disabled="true"] {
+  opacity: 1;
+  cursor: default;
+}
+
+.ax-history__checkpoint-day-toggle[aria-disabled="true"] > span {
+  opacity: var(--ax-opacity-disabled);
+}
+
+@media (pointer: coarse) {
+  .ax-history__checkpoint-day-toggle {
+    min-inline-size: 44px;
+    min-block-size: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ax-history__checkpoint-day-toggle,
+  .ax-history__checkpoint-day-toggle:not([aria-disabled="true"]):active {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .ax-history__checkpoint-day-toggle {
+    forced-color-adjust: auto;
+    background-color: ButtonFace;
+    color: ButtonText;
+    transition: none;
+  }
+
+  .ax-history__checkpoint-day-toggle:not([aria-disabled="true"]):is(:hover, :active) {
+    background-color: ButtonFace;
+    transition: none;
+  }
+
+  .ax-history__checkpoint-day-toggle[aria-disabled="true"] > span {
+    color: GrayText;
+    opacity: 1;
+  }
+
+  .ax-history__checkpoint-day-toggle:focus-visible {
+    outline-color: Highlight;
+  }
+
+  .ax-history__checkpoint-day-toggle:not([aria-disabled="true"]):not(:focus-visible):is(:hover, :active) {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
+}
