@@ -24,10 +24,13 @@ function mount(read:Handler["reply"],label:Handler["reply"]=reply(removal),name:
   const row=()=>ui.container.querySelector<HTMLElement>('[data-version-id="'+named.id+'"]')!;
   const action=()=>ui.container.querySelector<HTMLElement>('[data-target-version="'+named.id+'"]')!;
   const ready=()=>waitFor(()=>expect(p("snapshot-all")).toBeInTheDocument());
-  const open=async()=>{await ready();fireEvent.click(row().querySelector('[data-part="version-open"]')!);await waitFor(()=>expect(p("snapshot-remove")).toBeInTheDocument());};
+  const reveal=()=>{const member=row();if(!member.hidden)return;
+    const day=[...ui.container.querySelectorAll('[data-part="checkpoint-day"]')].find(button=>button.getAttribute("aria-controls")?.split(" ").includes(member.id));
+    expect(day).toBeVisible();fireEvent.click(day!);expect(member).toBeVisible();};
+  const open=async()=>{await ready();reveal();fireEvent.click(row().querySelector('[data-part="version-open"]')!);await waitFor(()=>expect(p("snapshot-remove")).toBeInTheDocument());};
   const remove=async()=>{await open();p("snapshot-remove").focus();fireEvent.click(p("snapshot-remove"));await waitFor(()=>expect(p("snapshot-remove-undo")).toBeInTheDocument());};
   const edit=()=>{fireEvent.click(action());fireEvent.change(p("snapshot-name-input"),{target:{value:"Revised checkpoint"}});};
-  return {...ui,...api,p,row,action,ready,open,remove,edit,notify,refresh:(token:number,key="old")=>ui.rerender(element(token,key))};
+  return {...ui,...api,p,row,action,ready,reveal,open,remove,edit,notify,refresh:(token:number,key="old")=>ui.rerender(element(token,key))};
 }
 test("AXB-0218 AC1: remove, name and refresh the same checkpoint with one naming POST and no stale Undo",async()=>{
   const held=deferred<ReturnType<typeof reply>>();
@@ -98,7 +101,7 @@ test("AXB-0218 AC4: only served eligibility exposes action; newest Named fallbac
     const ui=mount(reply(history(item)));await ui.ready();expect(ui.action()).toBeNull();ui.unmount();
   }
   const noSeries=mount(reply(history(unnamed)),reply(removal),reply({snapshot:replacement},201),false);await noSeries.ready();expect(noSeries.action()).toBeNull();noSeries.unmount();
-  const ui=mount(reply(history(unnamed)));await ui.ready();expect(ui.action()).toHaveAttribute("aria-label","Name this version, version 2");
+  const ui=mount(reply(history(unnamed)));await ui.ready();ui.reveal();expect(ui.action()).toHaveAttribute("aria-label","Name this version, version 2");
   ui.action().focus();fireEvent.click(ui.action());expect(ui.p("snapshot-name-input")).toHaveFocus();fireEvent.click(ui.p("snapshot-name-cancel"));expect(ui.action()).toHaveFocus();
   fireEvent.click(ui.p("snapshot-named"));expect(ui.action()).toBeNull();expect(ui.p("snapshot-empty")).toHaveTextContent("No snapshots yet.");expect(ui.p("snapshot-name-action")).toHaveAttribute("data-target-version",eligible.id);
   expect(ui.calls).toHaveLength(1);

@@ -24,10 +24,13 @@ function mount(read:Handler["reply"],label:Handler["reply"]=reply(removal),name:
   const row=()=>ui.container.querySelector<HTMLElement>('[data-version-id="'+named.id+'"]')!;
   const action=()=>ui.container.querySelector<HTMLElement>('[data-target-version="'+named.id+'"]')!;
   const ready=()=>waitFor(()=>expect(p("snapshot-all")).toBeInTheDocument());
-  const open=async()=>{await ready();fireEvent.click(row().querySelector('[data-part="version-open"]')!);await waitFor(()=>expect(p("snapshot-remove")).toBeInTheDocument());};
+  const reveal=()=>{const member=row();if(!member.hidden)return;
+    const day=[...ui.container.querySelectorAll('[data-part="checkpoint-day"]')].find(button=>button.getAttribute("aria-controls")?.split(" ").includes(member.id));
+    expect(day).toBeVisible();fireEvent.click(day!);expect(member).toBeVisible();};
+  const open=async()=>{await ready();reveal();fireEvent.click(row().querySelector('[data-part="version-open"]')!);await waitFor(()=>expect(p("snapshot-remove")).toBeInTheDocument());};
   const remove=async()=>{await open();p("snapshot-remove").focus();fireEvent.click(p("snapshot-remove"));await waitFor(()=>expect(p("snapshot-remove-undo")).toBeInTheDocument());};
   const edit=()=>{fireEvent.click(action());fireEvent.change(p("snapshot-name-input"),{target:{value:"Revised checkpoint"}});};
-  return {...ui,...api,p,row,action,ready,open,remove,edit,notify,refresh:(token:number,key="old")=>ui.rerender(element(token,key))};
+  return {...ui,...api,p,row,action,ready,reveal,open,remove,edit,notify,refresh:(token:number,key="old")=>ui.rerender(element(token,key))};
 }
 import snapshotsCss from "../src/history/snapshots.css?raw";
 import lifecycleCss from "../src/history/snapshot-lifecycle.css?raw";
@@ -65,13 +68,14 @@ test("AXB-0220 AC1: pinned drawing bytes and exact append only",async()=>{
   expect(await blob(snapshotsCss.slice(0,-d57Suffix.length))).toBe("43f1dd63e538941e3383404a845a1e5a1774d555");
   expect(await blob(lifecycleCss)).toBe("dfdb11af3dd123dc449167576118c87a6eb4d7ed");
   const suffix='\n[data-surface="history"] .ax-history__open:not([aria-expanded="true"]):is(:hover,:active) :is(.ax-history__date,.ax-history__words,.ax-history__in-book) {\n  color: var(--ax-color-text-primary);\n}\n';
-  const current=historyCss;expect(current.endsWith(suffix)).toBe(true);
+  const split=historyCss.indexOf("\n.ax-history__checkpoint-day {");expect(split).toBeGreaterThan(0);
+  const current=historyCss.slice(0,split);expect(current.endsWith(suffix)).toBe(true);
   expect(await blob(current.slice(0,-suffix.length))).toBe("1f7dcd66d9d14633a50c52f02b5736116819808b");
 });
 test("AXB-0220 AC1: same native row, automatic origin, local form and pending/settled feedback",async()=>{
   const held=deferred<ReturnType<typeof reply>>();
   const ui=mount((_,n)=>reply(history(n===0?checkpoint:renamed)),reply(removal),()=>held.promise);
-  await ui.ready();const row=ui.row(),open=row.querySelector<HTMLElement>('[data-part="version-open"]')!;
+  await ui.ready();ui.reveal();const row=ui.row(),open=row.querySelector<HTMLElement>('[data-part="version-open"]')!;
   expect(open.tagName).toBe("BUTTON");expect(open).toHaveClass("ax-history__open");expect(open).toHaveAttribute("aria-expanded","false");
   expect([...open.children].slice(0,3).map(e=>e.getAttribute("data-part"))).toEqual(["version-date","version-source","version-words"]);
   expect(row.querySelector('[data-part="version-source"]')).toHaveTextContent("Checkpoint");

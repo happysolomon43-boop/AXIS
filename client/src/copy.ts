@@ -241,6 +241,7 @@ export const copy = {
   "history.restoredKept": "Restored as a new version. The text in your draft was not replaced.",
   "history.checkpointNote": "Your unsaved text was kept as the snapshot “Before restore”.",
   "history.snapshot.filter": "Snapshot filter",
+  "history.checkpointDay": (label: string, count: number) => `Checkpoints — ${label} (${count})`,
   "history.snapshot.named": "Named",
   "history.snapshot.all": "All",
   "history.snapshot.empty": "No snapshots yet.",
