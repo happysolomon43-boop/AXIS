@@ -44,7 +44,7 @@ try { await withPreview(async()=>{
     text_hash:"0".repeat(64),hints_hash:"0".repeat(64),parent_version:ids[i+1]??null,l_seq:6-i,at:dates[i],word_count:2,
     can_name_snapshot:false,snapshot_lifecycle:null,
     snapshot:i===0?{chapter_id:chapter.id,version_id:id,kind:"snapshot",name:"Before restore",l_seq:6,pack_pins:{},created_at:dates[0]}:null}));
-  async function ready({theme="light",rich=false,width=1360,forced=false,reduced=false,coarse=false,root=16,dpr=1}={}){
+  async function ready({theme="light",rich=false,width=1360,forced=false,reduced=false,coarse=false,root=16,dpr=1,numeric=false}={}){
     const ctx=await browser.newContext({viewport:width===null?null:{width,height:900},timezoneId:"America/New_York",
       ...(width===null?{}:{deviceScaleFactor:dpr}),hasTouch:coarse,isMobile:coarse,forcedColors:forced?"active":"none",reducedMotion:reduced?"reduce":"no-preference"});
     await ctx.addInitScript(({id,theme})=>{
@@ -54,6 +54,8 @@ try { await withPreview(async()=>{
     const page=await ctx.newPage(),trace=[];
     const extras=rich?Array.from({length:24},(_,i)=>({...versions[3],id:"ver_0000000000"+(10+i).toString(36),
       at:new Date(Date.UTC(2026,8,30-i,12)).toISOString(),parent_version:null,snapshot:null})): [];
+    if(numeric) extras.push(...Array.from({length:10},(_,i)=>({...versions[3],
+      id:"ver_0000000000"+(60+i).toString(36)})));
     const scoped=rich?versions.map((item,i)=>i===2?{...item,can_name_snapshot:true}:item):versions;
     const routePath="/api/chapters/"+chapter.id;
     await page.route("**"+routePath+"/history",route=>route.fulfill({json:{chapter,active_version_id:ids[5],
@@ -167,6 +169,7 @@ try { await withPreview(async()=>{
             r.top-Math.max(0,d.top),Math.min(innerHeight,d.top+body.clientHeight)-r.bottom],
           bounds:[r.x,r.y,r.width,r.height],drawer:[d.x,d.y,d.width,d.height],scroll:[body.scrollTop,body.scrollHeight-body.clientHeight],
           viewport:[innerWidth,innerHeight,devicePixelRatio],padding:[css.paddingBlockStart,css.paddingInlineStart],grid:css.gridTemplateColumns,
+          numeric:lc.fontVariantNumeric,
           labelFits:[...text.getClientRects()].every(t=>t.left>=r.left&&t.right<=r.right&&t.top>=r.top&&t.bottom<=r.bottom)
             && label.scrollWidth<=label.clientWidth&&document.documentElement.scrollWidth<=innerWidth,
           hit:btn.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)),
@@ -186,6 +189,7 @@ try { await withPreview(async()=>{
       assert.deepEqual(m.padding,["4px","12px"]);
       assert.equal(m.gap,"8px");assert.equal(m.radius,"5px");assert.match(m.grid,/^12px /);
       assert.deepEqual(m.svg,[12,12,"1.5px","false","true"]);
+      assert.match(m.numeric,/^(lining-nums tabular-nums|tabular-nums lining-nums)$/);
       assert.ok(m.labelFits);
       if(clip){
         assert.ok(m.focused&&m.hit, JSON.stringify(m));
@@ -472,6 +476,54 @@ try { await withPreview(async()=>{
       evidence.direction={closed,rtl,open};
       await ctx.close();
     }
+    {
+      const {ctx,page}=await ready({width:320,numeric:true});
+      evidence.numericCounts=[];
+      for(const dir of ["ltr","rtl"]){
+        await page.evaluate(value=>document.documentElement.dir=value,dir);
+        for(const name of [exact[0],"Checkpoints — 20 Oct 2026 (11)"]){
+          const control=page.getByRole("button",{name,exact:true});
+          assert.equal(await control.count(),1);
+          const values=await control.evaluate(el=>{
+            const label=el.lastElementChild, glyph=el.firstElementChild;
+            const rect=label.getBoundingClientRect(), g=glyph.getBoundingClientRect();
+            return {label:label.textContent,variant:getComputedStyle(label).fontVariantNumeric,
+              placement:Math.sign(rect.x-g.x),wrap:getComputedStyle(label).overflowWrap,
+              noOverflow:document.documentElement.scrollWidth===innerWidth};
+          });
+          assert.equal(values.label,name);
+          assert.match(values.variant,/^(lining-nums tabular-nums|tabular-nums lining-nums)$/);
+          assert.equal(values.placement,dir==="rtl"?-1:1);
+          assert.equal(values.wrap,"anywhere");
+          assert.ok(values.noOverflow);
+          evidence.numericCounts.push({dir,...values});
+        }
+      }
+      // Hold an actual version response while disclosure focus changes, then settle it.
+      const disclosure=page.getByRole("button",{name:exact[0],exact:true});
+      let release, arrived;
+      const gate=new Promise(resolve=>release=resolve);
+      const request=new Promise(resolve=>arrived=resolve);
+      await page.route("**/versions/"+ids[0],async route=>{
+        arrived();
+        await gate;
+        await route.fallback();
+      },{times:1});
+      await disclosure.click();
+      await targetRow(page,0).click();
+      await request;
+      await disclosure.click();
+      await disclosure.click();
+      const reply=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith("/versions/"+ids[0]));
+      release();
+      await (await reply).finished();
+      await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+      assert.equal(await disclosure.count(),1);
+      assert.ok(await disclosure.evaluate(el=>el===document.activeElement));
+      assert.match(await disclosure.evaluate(el=>getComputedStyle(el.lastElementChild).fontVariantNumeric),/^(lining-nums tabular-nums|tabular-nums lining-nums)$/);
+      evidence.numericLatePreview={label:exact[0],focusPreserved:true};
+      await ctx.close();
+    }
     if(local){
       evidence.emulatedScale=[];
       for(const dpr of [1.25,2]){
@@ -498,6 +550,21 @@ try { await withPreview(async()=>{
         assert.ok(during[1]<1262);
         evidence.native={before,during};
         await extrema(page,{nativeCapture:true},evidence.native);
+        await page.evaluate(()=>document.documentElement.dir="rtl");
+        const label=page.getByRole("button",{name:exact[0],exact:true});
+        assert.equal(await label.count(),1);
+        const rtl=await label.evaluate(el=>{
+          const text=el.lastElementChild, g=el.firstElementChild, b=el.getBoundingClientRect();
+          const range=document.createRange(); range.selectNodeContents(text);
+          return {label:text.textContent, variant:getComputedStyle(text).fontVariantNumeric, targetHeight:b.height,
+            mirrored:g.getBoundingClientRect().x>text.getBoundingClientRect().x,
+            wrapsWithin:[...range.getClientRects()].every(r=>r.left>=b.left&&r.right<=b.right&&r.top>=b.top&&r.bottom<=b.bottom),
+            noOverflow:document.documentElement.scrollWidth<=innerWidth};
+        });
+        assert.equal(rtl.label,exact[0]);
+        assert.match(rtl.variant,/^(lining-nums tabular-nums|tabular-nums lining-nums)$/);
+        assert.ok(rtl.targetHeight>=32 && rtl.mirrored && rtl.wrapsWithin && rtl.noOverflow);
+        evidence.native.numericRtl=rtl;
       }finally{execFileSync("xdotool",["key","--clearmodifiers","ctrl+0"],{timeout:5000});await ctx.close();}
     }
   }finally{await browser.close();}

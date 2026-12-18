@@ -273,7 +273,7 @@ export function ComparePage({ chapterId, versions, a, b, timeZone, headEnabled =
         <VersionChip side="A" choice={choiceA} />
       </div>}
       {(pair.state === "loading" || deriving) && <div className="ax-compare__reading">
-        <p role="status" data-part="status">{headPair ? copy["compare.headLoading"] : `Diffing at ledger ${Math.max(choiceA!.l_seq, choiceB!.l_seq)}`}</p>
+        <p role="status" data-part="status">{headPair ? copy["compare.headLoading"] : copy["compare.savedLoading"]}</p>
         <div className="ax-reading-rule" aria-hidden="true" />
       </div>}
       {pair.state === "failed" && <div className="ax-compare__failure">

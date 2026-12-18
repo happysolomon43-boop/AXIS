@@ -56,12 +56,17 @@ async function sample(page) {
         min:[c.minInlineSize,c.minBlockSize], duration:c.transitionDuration, wrap:c.overflowWrap };
     };
     const inner=button?.firstElementChild?.firstElementChild;
-    const underline=button&&getComputedStyle(button.firstElementChild,"::after");
+    const indicator=button?.querySelector('[data-part="draft-fullscreen-indicator"]');
+    const underline=indicator&&getComputedStyle(indicator);
+    const pseudo=button&&getComputedStyle(button.firstElementChild,"::after");
     const tip=document.querySelector('[role="tooltip"]:not([hidden])');
     return { theme:document.documentElement.dataset.theme, width:innerWidth, overflow:document.documentElement.scrollWidth>innerWidth, button:button&&{
       box:measure(button), css:style(button), label:style(inner), focus:button.matches(":focus-visible"),
       selected:button.getAttribute("aria-pressed"), hidden:button.getAttribute("aria-disabled"),
-      underline:[underline.content,underline.blockSize,underline.pointerEvents,rgba(underline.backgroundColor)],
+      pseudoContent:pseudo.content,
+      underline:indicator&&[indicator.getAttribute("aria-hidden"),underline.blockSize,underline.pointerEvents,
+        rgba(underline.backgroundColor),underline.position,underline.insetInlineStart,underline.insetInlineEnd,
+        underline.insetBlockEnd,underline.forcedColorAdjust,indicator.hasAttribute("tabindex")],
       surface:rgba(getComputedStyle(main).backgroundColor),
     }, status:note&&{box:measure(note),css:style(note),text:note.textContent},
     tip:tip&&{box:measure(tip),css:style(tip),text:tip.textContent,haveBodyPortal:tip.parentNode===document.body},
@@ -322,7 +327,11 @@ await withPreview(async()=>{
       assert.deepEqual(await page.evaluate(()=>d59Controlled.calls),["entry"]);
       await page.evaluate(()=>d59Controlled.change("root"));
       const matched=await sample(page);
-      assert.deepEqual(matched.button.underline.slice(0,3),['""',"2px","none"]);
+      assert.deepEqual(matched.button.underline.slice(0,3),["true","2px","none"]);
+      assert.equal(matched.button.pseudoContent,"none");
+      assert.deepEqual(matched.button.underline.slice(4),["absolute","0px","0px","-2px","auto",false]);
+      assert.deepEqual(matched.button.underline[3],matched.button.css.color);
+      assert.equal(pending.button.underline,null);
       assert.equal(await note.textContent(),"");
       await page.evaluate(()=>d59Controlled.fulfill());
       await page.waitForFunction(({status,entered})=>document.querySelector(status).textContent===entered,{status,entered});
@@ -350,6 +359,7 @@ await withPreview(async()=>{
       const describedId=await toggle.getAttribute("aria-describedby");
       assert.equal(await tip.getAttribute("id"),describedId);
       const foreign=await sample(page);
+      assert.equal(foreign.button.underline,null);
       assert.ok(foreign.tip.haveBodyPortal&&foreign.tip.box.scroll<=foreign.tip.box.client);
       assert.ok(contrast(foreign.tip.css.color,foreign.tip.css.bg)>=4.5);
       assert.deepEqual(foreign.button.css.outline.slice(0,3),["solid","2px","2px"]);
@@ -406,6 +416,10 @@ await withPreview(async()=>{
       const measured=await sample(page);
       assert.ok(await toggle.evaluate((el,previous)=>el===previous,old));
       assert.equal(measured.button.selected,"true");
+      assert.equal(measured.button.pseudoContent,"none");
+      assert.deepEqual(measured.button.underline.slice(0,3),["true","2px","none"]);
+      assert.deepEqual(measured.button.underline.slice(4),["absolute","0px","0px","-2px","auto",false]);
+      assert.deepEqual(measured.button.underline[3],measured.button.css.color);
       assert.equal(measured.button.hidden,"false");
       assert.ok(measured.button.box.w>=44&&measured.button.box.h>=44);
       assert.deepEqual(measured.button.css.min,["44px","44px"]);
@@ -430,7 +444,10 @@ await withPreview(async()=>{
       assert.equal(s.button.css.duration,"0s");
       assert.equal(s.button.label.opacity,1);
       assert.equal(s.button.css.opacity,1);
-      assert.deepEqual(s.button.underline.slice(0,3),['""',"2px","none"]);
+      assert.deepEqual(s.button.underline.slice(0,3),["true","2px","none"]);
+      assert.equal(s.button.pseudoContent,"none");
+      assert.deepEqual(s.button.underline.slice(4),["absolute","0px","0px","-2px","none",false]);
+      assert.deepEqual(s.button.underline[3],s.button.css.color);
       assert.deepEqual(s.button.css.outline.slice(0,3),["solid","2px","2px"]);
       assert.equal(await toggle.evaluate(b=>{
         const span=b.firstElementChild.firstElementChild;
@@ -470,6 +487,10 @@ await withPreview(async()=>{
       assert.ok(await toggle.evaluate((el,previous)=>el===previous && el===document.activeElement,old));
       assert.equal(await toggle.textContent(),"Full-screen");
       assert.equal(measured.button.selected,"true");
+      assert.equal(measured.button.pseudoContent,"none");
+      assert.deepEqual(measured.button.underline.slice(0,3),["true","2px","none"]);
+      assert.deepEqual(measured.button.underline.slice(4),["absolute","0px","0px","-2px","auto",false]);
+      assert.deepEqual(measured.button.underline[3],measured.button.css.color);
       assert.equal(measured.button.hidden,"false");
       assert.ok(measured.button.box.w>=24&&measured.button.box.h>=32);
       assert.equal(measured.button.css.font.join("/"),"14px/20px/600");

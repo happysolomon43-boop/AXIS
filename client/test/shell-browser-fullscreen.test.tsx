@@ -1,5 +1,8 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { copy } from "../src/copy";
+import { useBrowserFullscreen } from "../src/shell/browserFullscreen";
 import { Shell } from "../src/shell/Shell";
 import { chapterPath, ok, proofRoutes, text, textPath, v1, v3 } from "./d20Fixtures";
 import { compareEntry, openDraft, part, recordEditor } from "./d20Ui";
@@ -18,6 +21,41 @@ const failure = "Full-screen could not be changed.";
 const root = document.documentElement;
 const status = () => part(document, "draft-fullscreen-status");
 const button = () => screen.getByRole("button", { name: "Full-screen" });
+
+test("Full-screen has one deck owner for each exact string", () => {
+  const files = Object.fromEntries(["copy.ts", "draft/Draft.tsx", "shell/browserFullscreen.ts"].map(name =>
+    [name, readFileSync("src/" + name, "utf8")]));
+  for (const [key, literal, owner] of [
+    ["draft.fullscreen", "Full-screen", "draft/Draft.tsx"],
+    ["draft.fullscreenForeign", "Another element is in full-screen.", "draft/Draft.tsx"],
+    ["draft.fullscreenEntered", success, "shell/browserFullscreen.ts"],
+    ["draft.fullscreenRefused", failure, "shell/browserFullscreen.ts"],
+  ] as const) {
+    expect(copy[key]).toBe(literal);
+    expect(Object.values(files).flatMap(file => file.split(JSON.stringify(literal)).slice(1))).toHaveLength(1);
+    expect(files[owner]).toContain(`copy["${key}"]`);
+  }
+});
+
+test("the pressed Full-screen underline is hidden from accessibility and follows actual ownership", async () => {
+  const a = adapter();
+  mockBinderApi(proofRoutes);
+  const { container } = render(<Shell tree={treeA} />);
+  await openDraft(container);
+  const selected = () => part(button(), "draft-fullscreen-indicator");
+  expect(selected()).toBeNull();
+  fireEvent.click(button());
+  expect(selected()).toBeNull();
+  await a.finish(0, root);
+  expect(selected()).toHaveAttribute("aria-hidden", "true");
+  expect(selected()).not.toHaveAttribute("tabindex");
+  expect(selected()).toBeEmptyDOMElement();
+  const foreign = document.createElement("div");
+  document.body.append(foreign);
+  act(() => a.change(foreign));
+  expect(selected()).toBeNull();
+  foreign.remove();
+});
 
 function media(initial: boolean, query: string) {
   const target = new EventTarget();
@@ -314,6 +352,67 @@ test("AXB-0474: refusing native exit leaves actual root pressed and reports exac
   act(() => { a.browserMode.set(true); a.change(null); });
 });
 
+test("AX-011/012: an old Document exit settles after the new Document enters without changing its witness", async () => {
+  function makeDocument() {
+    const doc = document.implementation.createHTMLDocument("independent fullscreen owner");
+    const docRoot = doc.documentElement;
+    let element: Element | null = null;
+    const enter = deferred<void>(), exit = deferred<void>();
+    const request = vi.fn(() => enter.promise), requestExit = vi.fn(() => exit.promise);
+    const view = { matchMedia: (query: string) => media(true, query) };
+    Object.assign(view, { top: view });
+    Object.defineProperties(doc, {
+      defaultView: { value: view },
+      fullscreenElement: { get: () => element },
+      fullscreenEnabled: { value: true },
+      exitFullscreen: { value: requestExit },
+    });
+    Object.defineProperty(docRoot, "requestFullscreen", { value: request });
+    return { doc, enter, exit, request, requestExit,
+      set(next: Element | null) {
+        element = next;
+        const event = doc.createEvent("Event");
+        event.initEvent("fullscreenchange", true, false);
+        docRoot.dispatchEvent(event);
+      },
+    };
+  }
+  // Shell passes the Document to this production hook. Use separate Documents
+  // here to exercise the actual lane WeakMap; Shell DOM/indicator is tested above.
+  function Witness({doc}: {doc: Document}) {
+    const { action, notice } = useBrowserFullscreen(doc, "owner", () => true);
+    return <><button onClick={action?.activate} aria-pressed={action?.pressed} aria-busy={action?.pending}>Witness</button>
+      <output>{notice}</output></>;
+  }
+  const a=makeDocument(), b=makeDocument();
+  const first=render(<Witness doc={a.doc}/>);
+  act(()=>a.set(a.doc.documentElement));
+  const retired=first.getByRole("button");
+  expect(retired).toHaveAttribute("aria-pressed","true");
+  fireEvent.click(retired);
+  expect(a.requestExit).toHaveBeenCalledTimes(1);
+  expect(retired).toHaveAttribute("aria-busy","true");
+  first.unmount();
+  const second=render(<Witness doc={b.doc}/>);
+  const active=second.getByRole("button"), live=second.getByRole("status");
+  fireEvent.click(active);
+  await act(async()=>b.enter.reject(new Error("controlled refusal")));
+  expect(active).toHaveAttribute("aria-pressed","false");
+  expect(live.textContent).toBe(failure);
+  // A new adapter receipt for B is deliberately independent from A's exit.
+  const retry=deferred<void>();
+  b.request.mockImplementationOnce(()=>retry.promise);
+  fireEvent.click(active);
+  await act(async()=>{ b.set(b.doc.documentElement); retry.resolve(undefined); });
+  expect(active).toHaveAttribute("aria-pressed","true");
+  expect(live.textContent).toBe(success);
+  expect(b.request).toHaveBeenCalledTimes(2);
+  await act(async()=>{ a.set(null); a.exit.resolve(undefined); });
+  expect(second.getByRole("button")).toBe(active);
+  expect(active).toHaveAttribute("aria-pressed","true");
+  expect(live.textContent).toBe(success);
+});
+
 test("AXB-0471: a live Compare Page leaves the hidden Draft without any Full-screen activation", async () => {
   const a = adapter();
   mockBinderApi([...proofRoutes, {method:"GET",path:textPath(v1),reply:ok(text(v1))},
@@ -321,7 +420,7 @@ test("AXB-0471: a live Compare Page leaves the hidden Draft without any Full-scr
   const {view,container} = await mount();
   const previous = button(), originalDoc = view.state.doc;
   fireEvent.click(await compareEntry(container));
-  const compare = await screen.findByRole("heading", {name:"Compare versions"});
+  const compare = await screen.findByRole("button", {name:/^Back to text · Chapter /});
   expect(compare).toHaveFocus();
   expect(part(container,"draft-host")).toHaveAttribute("hidden");
   expect(part(container,"draft-fullscreen")).toBeNull();

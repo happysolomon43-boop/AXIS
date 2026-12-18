@@ -46,7 +46,7 @@ test("AC1 keeps the same Draft, backwards selection, document, undo history and 
   main.scrollTop = 73;
   const compare = await compareEntry(container);
   fireEvent.click(compare);
-  expect(heading()).toHaveFocus();
+  expect(screen.getByRole("button", { name: `Back to text · Chapter ${chapter.id} · block 2` })).toHaveFocus();
   expect(drawer()).toBeNull();
   expect(main.firstElementChild).toBe(draftHost);
   expect(draftHost.nextElementSibling).toBe(page());
@@ -121,7 +121,10 @@ test("AC3 Page keys never run Draft commands and Escape and the History door ret
   select.addEventListener("keydown", event => event.preventDefault(), { once: true });
   fireEvent.keyDown(select, { key: "Escape" });
   expect(page()).not.toBeNull();
-  fireEvent.keyDown(heading(), { key: "Escape" });
+  const back = screen.getByRole("button", { name: /^Back to text/ });
+  fireEvent.keyDown(back, { key: "Escape", isComposing: true });
+  expect(page()).not.toBeNull();
+  fireEvent.keyDown(back, { key: "Escape" });
   expect(page()).toBeNull();
   expect(view.dom).toHaveFocus();
   expect(part(container, "draft-host")).not.toHaveAttribute("hidden");
@@ -147,7 +150,7 @@ test("AC4 an accepted chapter switch discards the read and leaves the next chapt
   const { container } = render(<Shell tree={treeA} />);
   const old = await openDraft(container);
   fireEvent.click(await compareEntry(container));
-  expect(await screen.findByText("Diffing at ledger 43")).toHaveAttribute("role","status");
+  expect(await screen.findByText("Comparing versions…")).toHaveAttribute("role","status");
   await waitFor(() => expect(calls.some(call => call.path === textPath(v1))).toBe(true));
   fireEvent.click(screen.getByRole("button", { name: /Open Chapter 2/ }));
   await screen.findByRole("textbox", { name: "Chapter text" });

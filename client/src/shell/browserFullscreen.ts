@@ -1,9 +1,10 @@
 import { useLayoutEffect, useRef, useState } from "react";
+import { copy } from "../copy";
 
 const browserQuery = "(display-mode: browser)";
 const desktopQuery = "(min-width: 1024px) and (hover: hover) and (pointer: fine)";
-const entered = "Full-screen on this device. Your menu bar and dock stay yours; press Esc to leave.";
-const refused = "Full-screen could not be changed.";
+const entered = copy["draft.fullscreenEntered"];
+const refused = copy["draft.fullscreenRefused"];
 const dwellNote = 6000;
 
 type View = { available: boolean; pressed: boolean; pending: boolean; foreign: boolean };

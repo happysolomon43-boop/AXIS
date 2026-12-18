@@ -8,10 +8,9 @@
 .ax-button.ax-draft__fullscreen:active:not([aria-disabled="true"]) { transition-duration: var(--ax-dur-press); }
 .ax-button.ax-draft__fullscreen[aria-pressed="true"] { background-color: var(--ax-tint-pressed); }
 .ax-button.ax-draft__fullscreen[aria-disabled="true"] { opacity: 1; }
-.ax-draft__fullscreen[aria-disabled="true"] .ax-draft__fullscreen-label > span { opacity: var(--ax-opacity-disabled); }
+.ax-draft__fullscreen[aria-disabled="true"] .ax-draft__fullscreen-text { opacity: var(--ax-opacity-disabled); }
 .ax-draft__fullscreen-label { position: relative; min-inline-size: 0; }
-.ax-draft__fullscreen[aria-pressed="true"] .ax-draft__fullscreen-label::after {
-  content: "";
+.ax-draft__fullscreen-indicator {
   position: absolute;
   inset-inline: 0;
   inset-block-end: -2px;
@@ -58,10 +57,10 @@
     outline: 1px solid Highlight;
     outline-offset: -1px;
   }
-  .ax-button.ax-draft__fullscreen[aria-pressed="true"] .ax-draft__fullscreen-label::after {
+  .ax-button.ax-draft__fullscreen .ax-draft__fullscreen-indicator {
     forced-color-adjust: none;
     background-color: ButtonText;
   }
-  .ax-button.ax-draft__fullscreen[aria-disabled="true"] .ax-draft__fullscreen-label > span { color: GrayText; opacity: 1; }
+  .ax-button.ax-draft__fullscreen[aria-disabled="true"] .ax-draft__fullscreen-text { color: GrayText; opacity: 1; }
   .ax-shell__fullscreen-status { color: CanvasText; background-color: Canvas; }
 }
