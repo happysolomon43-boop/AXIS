@@ -43,9 +43,9 @@ try { await withPreview(async()=>{
     text_hash:"0".repeat(64),hints_hash:"0".repeat(64),parent_version:ids[i+1]??null,l_seq:6-i,at:dates[i],word_count:2,
     can_name_snapshot:false,snapshot_lifecycle:null,
     snapshot:i===0?{chapter_id:chapter.id,version_id:id,kind:"snapshot",name:"Before restore",l_seq:6,pack_pins:{},created_at:dates[0]}:null}));
-  async function ready({theme="light",rich=false,width=1360,forced=false,reduced=false,coarse=false,root=16}={}){
+  async function ready({theme="light",rich=false,width=1360,forced=false,reduced=false,coarse=false,root=16,dpr=1}={}){
     const ctx=await browser.newContext({viewport:width===null?null:{width,height:900},timezoneId:"America/New_York",
-      hasTouch:coarse,isMobile:coarse,forcedColors:forced?"active":"none",reducedMotion:reduced?"reduce":"no-preference"});
+      ...(width===null?{}:{deviceScaleFactor:dpr}),hasTouch:coarse,isMobile:coarse,forcedColors:forced?"active":"none",reducedMotion:reduced?"reduce":"no-preference"});
     await ctx.addInitScript(({id,theme})=>{
       localStorage.setItem("axis.lastSeriesId",id);
       localStorage.setItem("axis.device-appearance.v1",JSON.stringify({theme,pageSize:16}));
@@ -143,7 +143,7 @@ try { await withPreview(async()=>{
     if(baseline)return;
     assert.deepEqual(evidence.parity,JSON.parse(await readFile(process.env.AXIS_D60_PARITY,"utf8")).parity,
       "D59 original drawing and native actions");
-    async function measure(page,toggle,{forced=false,reduced=false,coarse=false,root=16,guard=false,clip=true}={}){
+    async function measure(page,toggle,{forced=false,reduced=false,coarse=false,root=16,guard=false,clip=true,emulated=false}={}){
       const m=await toggle.evaluate(btn=>{
         const rgb=value=>{
           const context=document.createElement("canvas").getContext("2d",{willReadFrequently:true});
@@ -159,7 +159,9 @@ try { await withPreview(async()=>{
         const r=btn.getBoundingClientRect(),body=btn.closest(".ax-drawer__body"),d=body.getBoundingClientRect();
         const css=getComputedStyle(btn),lc=getComputedStyle(label),gc=getComputedStyle(glyph),pc=getComputedStyle(path);
         const text=document.createRange();text.selectNodeContents(label);
+        const list=btn.closest('[data-part="version-list"]'),listStyle=getComputedStyle(list),listRect=list.getBoundingClientRect();
         return {
+          listTopRule:{y:listRect.top,width:parseFloat(listStyle.borderTopWidth),color:rgb(listStyle.borderTopColor)},
           clip:[r.left-Math.max(0,d.left),Math.min(innerWidth,d.left+body.clientWidth)-r.right,
             r.top-Math.max(0,d.top),Math.min(innerHeight,d.top+body.clientHeight)-r.bottom],
           bounds:[r.x,r.y,r.width,r.height],drawer:[d.x,d.y,d.width,d.height],scroll:[body.scrollTop,body.scrollHeight-body.clientHeight],
@@ -211,16 +213,95 @@ try { await withPreview(async()=>{
         if(reduced)assert.equal(m.duration,"0s");
       }
       if(clip){
-        const screenshot=await page.screenshot({scale:"css",animations:"allow"});
-        m.pixels=await page.evaluate(async({base64,x,y})=>{
+        // Calibrate CSS coordinates against separately painted fiducials, not the
+        // Playwright "css" option (the native browser zoom changes its mapping).
+        const markers=await page.evaluate(()=>{
+          const colors=[[255,0,237],[17,238,37],[32,63,255],[223,41,194]];
+          return colors.map((rgb,i)=>{
+            const node=document.createElement("div");
+            node.dataset.d60Calibration="";
+            node.style.cssText="position:fixed;width:5px;height:5px;z-index:2147483647;pointer-events:none;forced-color-adjust:none";
+            node.style[i%2?"right":"left"]="2px";
+            node.style[i>=2?"bottom":"top"]="2px";
+            node.style.backgroundColor="rgb("+rgb.join(",")+")";
+            document.body.append(node);
+            const b=node.getBoundingClientRect();
+            return {rgb,css:[b.x+b.width/2,b.y+b.height/2]};
+          });
+        });
+        let screenshot;
+        try{screenshot=await page.screenshot({scale:"device",animations:"allow"});}
+        finally{await page.evaluate(()=>document.querySelectorAll("[data-d60-calibration]").forEach(n=>n.remove()));}
+        m.paint=await page.evaluate(async({base64,markers,bounds})=>{
           const bitmap=await createImageBitmap(new Blob([Uint8Array.from(atob(base64),x=>x.charCodeAt(0))],{type:"image/png"}));
-          const canvas=document.createElement("canvas");canvas.width=bitmap.width;canvas.height=bitmap.height;
-          const context=canvas.getContext("2d");context.drawImage(bitmap,0,0);
-          return [-4,-3,-2,-1,-5].map(offset=>Array.from(context.getImageData(Math.floor(x)+offset,Math.floor(y),1,1).data).slice(0,3));
-        },{base64:screenshot.toString("base64"),x:m.bounds[0],y:m.bounds[1]+m.bounds[3]/2});
+          const {width,height}=bitmap;
+          const canvas=document.createElement("canvas");canvas.width=width;canvas.height=height;
+          const context=canvas.getContext("2d",{willReadFrequently:true});context.drawImage(bitmap,0,0);
+          const data=context.getImageData(0,0,width,height).data;
+          const tally=markers.map(()=>({minX:width,maxX:-1,minY:height,maxY:-1,n:0}));
+          const keys=new Map(markers.map(({rgb:[r,g,b]},i)=>[(r<<16)|(g<<8)|b,i]));
+          for(let p=0;p<width*height;p++){
+            const a=p*4,t=tally[keys.get((data[a]<<16)|(data[a+1]<<8)|data[a+2])];
+            if(!t)continue;
+            const x=p%width,y=Math.floor(p/width);
+            t.minX=Math.min(t.minX,x);t.maxX=Math.max(t.maxX,x);
+            t.minY=Math.min(t.minY,y);t.maxY=Math.max(t.maxY,y);t.n++;
+          }
+          const seen=tally.map(({minX,maxX,minY,maxY,n},i)=>{
+            if(n<9||n!==(maxX-minX+1)*(maxY-minY+1))throw Error("Missing/ambiguous calibration marker "+i);
+            return [(minX+maxX+1)/2,(minY+maxY+1)/2];
+          });
+          const [first,second,third,fourth]=markers.map(m=>m.css);
+          const sx=(seen[1][0]-seen[0][0])/(second[0]-first[0]);
+          const sy=(seen[2][1]-seen[0][1])/(third[1]-first[1]);
+          const ox=seen[0][0]-sx*first[0],oy=seen[0][1]-sy*first[1];
+          const viewport=[visualViewport.width,visualViewport.height,visualViewport.scale,visualViewport.offsetLeft,visualViewport.offsetTop];
+          const expected=devicePixelRatio*viewport[2];
+          if(Math.abs(sx-expected)>.02||Math.abs(sy-expected)>.02||
+            Math.abs(seen[3][0]-(ox+sx*fourth[0]))>1||Math.abs(seen[3][1]-(oy+sy*fourth[1]))>1)
+            throw Error("Unexpected CSS-to-bitmap mapping "+JSON.stringify({seen,[ "bitmap" ]:[width,height],viewport,expected,sx,sy,ox,oy}));
+          const [x,y,w,h]=bounds;
+          const sample=(cx,cy)=>{
+            const px=Math.floor(ox+cx*sx),py=Math.floor(oy+cy*sy);
+            if(px<0||py<0||px>=width||py>=height)throw Error("Focus paint probe outside bitmap");
+            const i=(py*width+px)*4;
+            return {css:[cx,cy],pixel:[px,py],rgb:Array.from(data.slice(i,i+3))};
+          };
+          const probes=[(d,t)=>sample(x-d,y+h*t),(d,t)=>sample(x+w+d,y+h*t),
+            (d,t)=>sample(x+w*t,y-d),(d,t)=>sample(x+w*t,y+h+d)];
+          return {bitmap:[width,height],viewport,dpr:devicePixelRatio,mapping:[sx,sy,ox,oy],markers:seen,
+            sides:probes.map(probe=>[.25,.5,.75].map(t=>[1,2.55,3.45,5,.45,1.55].map(d=>probe(d,t))))};
+        },{base64:screenshot.toString("base64"),markers,bounds:m.bounds});
         m.renderedRing=composite(m.focusColor,m.surface);
-        assert.ok(m.pixels.slice(0,2).some(color=>closeEnough(color,m.renderedRing)),"rendered full-ink ring: "+JSON.stringify(m));
-        assert.ok(m.pixels.slice(2,4).every(color=>closeEnough(color,(forced?m.surface:m.gapColor).slice(0,3))),"rendered surface gap");
+        const expectedGap=(forced?m.surface:m.gapColor).slice(0,3);
+        // In forced colours Blink can partially cover individual system
+        // Highlight pixels. Require the actual pixel to match the expected ink
+        // mixed only with the measured adjacent surface, and independently
+        // require rendered contrast against both adjacent pixels. The
+        // separately labelled local synthetic transform uses the same model;
+        // ordinary and true native non-forced contexts require exact ink.
+        m.paint.accepted=m.paint.sides.map((side,edge)=>side.flatMap(([primary,near,far,outside,innerGap,outerGap],segment)=>{
+          const gap=forced&&edge>=2?[primary,innerGap,outerGap].find(p=>closeEnough(p.rgb,expectedGap))??primary:primary;
+          // Sample both interior positions in the positive horizontal gap:
+          // at 1× one raster row can be occupied by an inherited border or
+          // neighboring paint while the other remains the genuine gap.
+          const gapIsSurface=closeEnough(gap.rgb,expectedGap);
+          if(edge<2&&(!gapIsSurface||!closeEnough(outside.rgb,m.surface.slice(0,3))))return [];
+          if(forced&&edge>=2&&!gapIsSurface)return [];
+          return [near,far].flatMap(({rgb},sample)=>{
+            const ratios=[contrast(rgb,gap.rgb),contrast(rgb,outside.rgb)];
+            const adjacentSurfacePass=ratios.every(r=>r>=3);
+            if(!forced&&!emulated)return closeEnough(rgb,m.renderedRing)&&adjacentSurfacePass?[{segment,sample,ratios}]:[];
+            const delta=m.renderedRing.map((v,i)=>v-outside.rgb[i]);
+            const norm=delta.reduce((sum,v)=>sum+v*v,0);
+            const coverage=norm?Math.max(0,Math.min(1,delta.reduce((sum,v,i)=>sum+v*(rgb[i]-outside.rgb[i]),0)/norm)):0;
+            const painted=outside.rgb.map((v,i)=>Math.round(v+coverage*delta[i]));
+            return closeEnough(rgb,painted)&&adjacentSurfacePass?[{segment,sample,ratios,coverage,gapIsSurface}]:[];
+          });
+        }));
+        const ok=m.paint.accepted.every(side=>side.length>0);
+        if(!ok)evidence.failedPaint=m;
+        assert.ok(ok,"rendered focus band and adjacent contrast on all four sides: "+JSON.stringify(m));
       }
       return m;
     }
@@ -320,6 +401,18 @@ try { await withPreview(async()=>{
       assert.notEqual(rtl,open);assert.notEqual(closed,open);
       evidence.direction={closed,rtl,open};
       await ctx.close();
+    }
+    if(local){
+      evidence.emulatedScale=[];
+      for(const dpr of [1.25,2]){
+        const {ctx,page}=await ready({width:676,rich:true,dpr});
+        await page.locator('[data-surface="history"]').evaluate(el=>el.style.transform="translate(.25px,.5px)");
+        const receipt={dpr};
+        await extrema(page,{emulated:true},receipt);
+        assert.equal(receipt.top.paint.dpr,dpr);
+        evidence.emulatedScale.push(receipt);
+        await ctx.close();
+      }
     }
     if(!local){
       const {ctx,page}=await ready({width:null,rich:true});
