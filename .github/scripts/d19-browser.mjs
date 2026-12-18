@@ -23,6 +23,19 @@ async function loaded(page,url,series){
  await page.goto(url);await part(page,"chapter-open").first().click();await part(page,"editor").waitFor();
 }
 function nativeOrder(page){return page.locator('[data-surface="draft"]').evaluate(root=>Array.from(root.querySelectorAll("[data-part]")).map(e=>[e.getAttribute("data-part"),e.tagName,e.getAttribute("aria-label"),e.matches("button")?e.textContent:null]));}
+async function compareNativeOrder(baseline,page,prior,current,phase){
+ const partId="draft-fullscreen";
+ assert.equal(prior.filter(([name])=>name===partId).length,0);
+ assert.equal(current.filter(([name])=>name===partId).length,1);
+ const i=current.findIndex(([name])=>name===partId);
+ assert.deepEqual(current[i],[partId,"BUTTON",null,"Full-screen"]);
+ assert.equal(current[i-1]?.[0],"snapshot");
+ assert.equal(current[i+1]?.[0],"save");
+ assert.deepEqual(await part(page,partId).evaluate(b=>[b.type,b.disabled,b.getAttribute("aria-disabled"),b.getAttribute("aria-pressed"),document.fullscreenElement===null]),["button",false,"false","false",true]);
+ assert.equal(await part(baseline,partId).count(),0);
+ if(artifact)await writeFile(join(artifact,"native-order-"+phase+".json"),JSON.stringify({baseline:prior,candidate:current,accounted:{index:i,record:current[i]}},null,2)+"\n");
+ assert.deepEqual([...current.slice(0,i),...current.slice(i+1)],prior);
+}
 function tooltip(page,reason){return page.locator('[role="tooltip"]').filter({hasText:reason});}
 const reason="Finish or cancel the open snapshot form.";
 async function assertGeometry(page,tip){
@@ -64,11 +77,11 @@ await withPreview(async()=>{
   const before=await snap(editor,"d19-clean");
   if(root){
    const baseline=await context.newPage();await loaded(baseline,"http://localhost:4174/",tree.series.id);
-   assert.deepEqual(await nativeOrder(baseline),initialOrder);
+   await compareNativeOrder(baseline,page,await nativeOrder(baseline),initialOrder,"clean");
    assert.ok((await snap(part(baseline,"editor"),"d18-clean")).equals(before),"D19 clean manuscript differs from predecessor");
    await part(baseline,"snapshot").click();
    await trigger.click();
-   assert.deepEqual(await nativeOrder(baseline),await nativeOrder(page));
+   await compareNativeOrder(baseline,page,await nativeOrder(baseline),await nativeOrder(page),"snapshot-open");
    await baseline.close();
   }else{await trigger.click();}
   const tip=tooltip(page,reason);
