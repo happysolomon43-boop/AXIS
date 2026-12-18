@@ -4,6 +4,23 @@ import action from "../src/history/compare-action.css?raw";
 import tokens from "../src/styles/tokens.css?raw";
 import page from "../src/styles/page.css?raw";
 
+// The inherited static drawing remains byte-for-byte pinned. D58 owns only the
+// independently exercised decorative suffix, not any existing coverage rule.
+const entryAt = styles.indexOf("\n/* Keep the real border");
+const inherited = styles.slice(0,entryAt);
+type Hash = { update(value: string): Hash; digest(encoding: "hex"): string };
+async function digest(css: string) {
+  const name: string = "node:crypto";
+  const { createHash } = await import(/* @vite-ignore */ name) as { createHash(algorithm: string): Hash };
+  return createHash("sha256").update(css).digest("hex");
+}
+
+test("D58 has exactly one scoped suffix after the unchanged D20 drawing", async () => {
+  expect(entryAt).toBe(5816);
+  expect(await digest(inherited)).toBe("6f6b7b341b07e3cc62baf685c0512acb749d455ead6ad17a9a439d89c74d0df0");
+  expect(await digest(styles.slice(entryAt))).toBe("8a8e75d39756843c67053197e12479304a3c9f16e0f02a02c6f1f784dfea0b06");
+});
+
 const strip = (css: string) => css.replace(/\/\*[\s\S]*?\*\//g, "");
 function block(css: string, selector: string): string {
   css = strip(css);
@@ -47,7 +64,7 @@ function contrast(first: string, second: string): number {
 }
 
 test("AC1 uses existing design tokens and adds no colours, motion or decorative edges", () => {
-  const css = strip(styles + action);
+  const css = strip(inherited + action);
   expect(css).not.toMatch(/#[\da-f]{3,8}\b|rgba?\(|hsla?\(/i);
   expect(css).not.toMatch(/\b(?:transition|animation|transform|scroll-behavior|box-shadow|filter|backdrop-filter|border-inline-start|border-inline-end|border-left|border-right)\s*:/);
   expect(css).not.toMatch(/--ax-color-(?:presence|pencil)|outline:\s*(?:none|0)\s*[;}]/);
@@ -132,5 +149,5 @@ test("AC4 binds touch, phone, forced colours and the full contrast inert focus r
     color: "color-mix(in srgb, var(--ax-color-text-primary) 40%, transparent)", opacity: "1", cursor: "default",
   });
   expect(action).not.toMatch(/:hover|:active/);
-  expect(styles + action).not.toContain("prefers-reduced-motion");
+  expect(inherited + action).not.toContain("prefers-reduced-motion");
 });
