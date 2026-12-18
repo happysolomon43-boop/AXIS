@@ -16,7 +16,7 @@ const entered = "Full-screen on this device. Your menu bar and dock stay yours; 
 const excludedWidths = [1023, 320];
 const nativeKey = (key) => execFileSync("xdotool", ["key", "--clearmodifiers", key], { timeout: 5000 });
 const text = "The gate shut.";
-const rows = { nativeRoot: [], controlled: [], parity: null, drawerParity: [] };
+const rows = { nativeRoot: [], nativeProgress: [], controlled: [], parity: null, drawerParity: [] };
 const themes = ["light", "dark", "sepia"];
 
 const contrast = (a,b) => {
@@ -88,6 +88,54 @@ async function preserveChrome(page, nodes) {
   return receipt;
 }
 const chromeHandles = page => Promise.all(nativeChrome.map(s=>page.locator(s).elementHandle()));
+
+// Read browser receipts only: never dispatch fullscreenchange or override any native API.
+async function observeNative(page, label) {
+  const progress={label,events:[],last:null};
+  rows.nativeProgress.push(progress);
+  await page.evaluate(({control,status})=>{
+    globalThis.d59NativeEvents=[];
+    document.addEventListener("fullscreenchange",event=>{
+      const current=document.fullscreenElement, toggle=document.querySelector(control);
+      const events=globalThis.d59NativeEvents;
+      events.push({ordinal:events.length+1,trusted:event.isTrusted,targetIsRoot:event.target===document.documentElement,
+        element:current===document.documentElement?"root":current===null?"none":"foreign",
+        pressedAtEvent:toggle?.getAttribute("aria-pressed")??null,statusAtEvent:document.querySelector(status).textContent,
+        browserMode:matchMedia("(display-mode: browser)").matches});
+    },{capture:true});
+  },{control,status});
+  async function sampleNative() {
+    const sample=await page.evaluate(({control,status})=>{
+      const current=document.fullscreenElement, toggle=document.querySelector(control);
+      return {events:globalThis.d59NativeEvents,current:current===document.documentElement?"root":current===null?"none":"foreign",
+        pressed:toggle?.getAttribute("aria-pressed")??null,status:document.querySelector(status).textContent,
+        focused:document.activeElement?.getAttribute("data-part")??null,width:innerWidth,dpr:devicePixelRatio,
+        browserMode:matchMedia("(display-mode: browser)").matches};
+    },{control,status});
+    progress.events=sample.events;
+    progress.last=sample;
+    return sample;
+  }
+  return async function waitNative(ordinal, element, pressed, expectedStatus, originalButton) {
+    try {
+      await page.waitForFunction(({ordinal,element,pressed,expectedStatus,control,status,originalButton})=>{
+        const receipt=globalThis.d59NativeEvents[ordinal-1];
+        if(!receipt?.trusted||!receipt.targetIsRoot||receipt.element!==element)return false;
+        const native=element==="root"?document.documentElement:null;
+        const toggle=document.querySelector(control);
+        return document.fullscreenElement===native&&document.querySelector(status).textContent===expectedStatus &&
+          (pressed===null ? toggle===null : toggle===originalButton && toggle.getAttribute("aria-pressed")===pressed);
+      },{ordinal,element,pressed,expectedStatus,control,status,originalButton},{timeout:10000});
+    } catch(error) {
+      const actual=await sampleNative();
+      console.error("D59 native settlement "+JSON.stringify({label,ordinal,element,pressed,actual}));
+      throw error;
+    }
+    const sample=await sampleNative();
+    assert.equal(sample.events.length,ordinal,"Only the expected native fullscreenchange receipts");
+    return sample;
+  };
+}
 
 async function historyReservation(page) {
   await page.locator('[data-part="history-door"]').click();
@@ -211,12 +259,12 @@ await withPreview(async()=>{
       assert.ok(await page.evaluate(()=>document.fullscreenEnabled&&window.top===window.self&&matchMedia("(display-mode: browser)").matches));
       assert.ok(await notice());
       assert.equal(await live.textContent(),"");
+      const waitNative=await observeNative(page,exit);
       await fullscreen.focus();
       assert.ok(await oldFocus());
       const from=trace.length;
       nativeKey("Return");
-      await page.waitForFunction(()=>document.fullscreenElement===document.documentElement);
-      await page.waitForFunction(({status,entered})=>document.querySelector(status).textContent===entered,{status,entered});
+      const entryEvidence=await waitNative(1,"root","true",entered,oldButton);
       assert.ok(await oldFocus());
       assert.ok(await notice());
       assert.equal(await fullscreen.getAttribute("aria-pressed"),"true");
@@ -229,8 +277,7 @@ await withPreview(async()=>{
         assert.ok(await draft.evaluate(el=>el===document.activeElement));
         nativeKey("Escape");
       } else nativeKey("space");
-      await page.waitForFunction(()=>document.fullscreenElement===null);
-      await page.waitForFunction(status=>document.querySelector(status).textContent==="",status);
+      const exitEvidence=await waitNative(2,"none","false","",oldButton);
       assert.equal(await fullscreen.getAttribute("aria-pressed"),"false");
       assert.ok(await notice());
       assert.ok(await draft.evaluate((el,old)=>el===old&&el.textContent==="The gate shut.",oldEditor));
@@ -238,7 +285,7 @@ await withPreview(async()=>{
       assert.deepEqual(trace.slice(from),[]);
       const returnedChrome=await preserveChrome(page,chrome);
       rows.nativeRoot.push({exit,mode,currentElementNull:true,preservedFocus:true,preservedEditor:true,exactNotice:true,
-        inherited:{initialChrome,rootChrome,returnedChrome},transport:[]});
+        inherited:{initialChrome,rootChrome,returnedChrome},entryEvidence,exitEvidence,transport:[]});
       await ctx.close();
     }
     for(const theme of themes) for(const width of [1024,1360]){
@@ -406,12 +453,12 @@ await withPreview(async()=>{
       await page.bringToFront();
       const toggle=page.locator(control);
       const old=await toggle.elementHandle(), oldDraft=await page.locator(editor).elementHandle();
+      const waitNative=await observeNative(page,"200% desktop zoom");
       const from=trace.length;
       await toggle.focus();
-      nativeKey("Return");
-      await page.waitForFunction(()=>document.fullscreenElement===document.documentElement);
-      await page.waitForFunction(({status,entered})=>document.querySelector(status).textContent===entered,{status,entered});
       const initial=await page.evaluate(()=>devicePixelRatio);
+      nativeKey("Return");
+      const entryEvidence=await waitNative(1,"root","true",entered,old);
       for(const factor of [1.1,1.25,1.5,1.75,2]) {
         nativeKey("ctrl+equal");
         await page.waitForFunction(({initial,factor})=>Math.abs(devicePixelRatio/initial-factor)<.025,{initial,factor});
@@ -431,9 +478,11 @@ await withPreview(async()=>{
       assert.equal(measured.draftText,text);
       assert.ok(await page.locator(editor).evaluate((el,previous)=>el===previous,oldDraft));
       nativeKey("space");
-      await page.waitForFunction(()=>document.fullscreenElement===null);
+      const exitEvidence=await waitNative(2,"none",null,"",old);
+      assert.equal(await toggle.count(),0,"Sub-desktop width retires the control after native exit");
+      assert.ok(await page.locator(editor).evaluate((el,previous)=>el===previous,oldDraft));
       assert.deepEqual(trace.slice(from),[]);
-      rows.nativeRoot.push({desktopZoomFactor:2,eligibleAfterExit:eligible,retainedExit:measured,transport:[]});
+      rows.nativeRoot.push({desktopZoomFactor:2,eligibleAfterExit:eligible,retainedExit:measured,entryEvidence,exitEvidence,transport:[]});
       nativeKey("ctrl+0");
       await ctx.close();
     }
