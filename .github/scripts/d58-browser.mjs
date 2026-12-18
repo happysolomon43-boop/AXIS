@@ -339,13 +339,28 @@ try {
         assert.equal(await run.page.locator(markSelector).count(),0);
         assert.ok(await focused(run.editor));
         assert.deepEqual(run.phase(end),[]);
-        // Keep the original parity oracle for every field except the independently
-        // asserted saved status text. Preserve the measured value in the artifact.
-        const statusText=loading.parity.sampled.find(s=>s.part==="status");
-        reports.savedLoading ??= [];
-        if(spec.kind==="saved") reports.savedLoading.push({spec,text:statusText.text});
-        if(!baseline&&spec.kind==="saved") statusText.text=`Diffing at ledger ${extra.l_seq}`;
-        reports.parity.push({spec,loading:loading.parity,keyboard:keyboard.parity,ready:ready.parity,readingFocus:readingFocus.parity,minContrast});
+        // Keep raw measurements; only the approved saved-pending copy differs
+        // from D57. Every other field still goes through exact parity.
+        let loadingParity=loading.parity, keyboardParity=keyboard.parity;
+        if(spec.kind==="saved") {
+          const legacy=`Diffing at ledger ${extra.l_seq}`;
+          const expected=baseline?legacy:"Comparing versions…";
+          const assertStatus=parity=>{
+            const matches=parity.sampled.filter(node=>node.part==="status");
+            assert.equal(matches.length,1,"one saved pending status per parity slot");
+            assert.equal(matches[0].text,expected,"exact saved pending status before parity normalization");
+            return matches[0].text;
+          };
+          reports.savedLoading ??= [];
+          reports.savedLoading.push({spec,text:assertStatus(loadingParity),keyboardText:assertStatus(keyboardParity)});
+          if(!baseline) {
+            const forParity=parity=>({...parity,sampled:parity.sampled.map(node=>
+              node.part==="status"?{...node,text:legacy}:node)});
+            loadingParity=forParity(loadingParity);
+            keyboardParity=forParity(keyboardParity);
+          }
+        }
+        reports.parity.push({spec,loading:loadingParity,keyboard:keyboardParity,ready:ready.parity,readingFocus:readingFocus.parity,minContrast});
       } finally {run.release();await run.context.close();}
     }
 
