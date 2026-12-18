@@ -130,6 +130,24 @@ function MountedShell({ tree }: { tree: SeriesTree }) {
   const returning = useRef<{ session: CompareSession; focusEditor: boolean } | null>(null);
   const appearance = usePageAppearance(session ? editor?.view : undefined);
 
+  const compareLaunch = session?.launch;
+  useLayoutEffect(() => {
+    const host = pageHost.current;
+    if (compareLaunch === undefined || !host || typeof window.matchMedia !== "function") return;
+    const quietQueries = [
+      window.matchMedia("(prefers-reduced-motion: reduce)"),
+      window.matchMedia("(forced-colors: active)"),
+    ];
+    const disarm = (event?: MediaQueryListEvent) => {
+      if (event?.matches || quietQueries.some(query => query.matches)) host.dataset.compareEntryQuiet = "true";
+    };
+    disarm();
+    for (const query of quietQueries) query.addEventListener("change", disarm);
+    return () => {
+      for (const query of quietQueries) query.removeEventListener("change", disarm);
+    };
+  }, [compareLaunch]);
+
   function onEditorReady(chapterId: string, view: EditorView) {
     if (openChapterIdRef.current !== chapterId) return;
     editorRef.current?.detach();
@@ -472,7 +490,7 @@ function MountedShell({ tree }: { tree: SeriesTree }) {
             onDocumentChange={() => { documentChanges.current++; }} syncRefreshToken={syncRefreshToken} pullBackMetadataToken={pullBackMetadataToken} pullBackMetadataToolbarOrigin={pullBackMetadataToolbarOrigin} onLockChange={onLockChange} onWritten={onWritten}
             onEditorReady={view => onEditorReady(openChapterId, view)} onEditorDispose={onEditorDispose} pageOwnsText={pageOwnsText} />
         </div>}
-        {session && <div ref={pageHost} className="ax-compare-host ax-leaf" data-region="page"
+        {session && <div key={session.launch} ref={pageHost} className="ax-compare-host ax-leaf" data-region="page" data-compare-entry="true"
           data-theme={appearance.theme} data-profile={appearance.profile}
           style={{ "--ax-page-size": appearancePreference.size + "px" } as CSSProperties} onKeyDown={event => {
             if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing) return;

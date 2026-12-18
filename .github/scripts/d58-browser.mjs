@@ -1,0 +1,496 @@
+import assert from "node:assert/strict";
+import { readFile, writeFile } from "node:fs/promises";
+import { pathToFileURL } from "node:url";
+import { request, withPreview } from "./preview-smoke.mjs";
+
+const { chromium } = await import(pathToFileURL(process.env.AXIS_BROWSER_MODULE).href);
+const output = process.env.AXIS_D58_OUTPUT;
+const baseline = process.env.AXIS_D58_BASELINE === "1";
+const fixtureFile = process.env.AXIS_D58_FIXTURE;
+assert.ok(output && fixtureFile, "AXIS_D58_OUTPUT and AXIS_D58_FIXTURE must name local evidence/fixture files");
+const hostSelector = ".ax-compare-host[data-region=page]";
+const markSelector = '[data-compare-entry="true"]';
+const headCopy = "Keep my line.";
+const rawA = "# Ash\r\n\r\nLyra  waits.\n";
+const exactNames = ["ax-compare-entry-out", "ax-compare-entry-in"];
+const themes = {
+  light: [[252,252,250], [211,209,202]],
+  dark: [[14,16,18], [38,41,45]],
+  sepia: [[246,238,221], [191,175,143]],
+};
+const part = (scope, name) => scope.locator(`[data-part="${name}"]`);
+const latch = () => {
+  let open;
+  const promise = new Promise(resolve => { open = resolve; });
+  return { promise, open };
+};
+const contrast = (rgbA, rgbB) => {
+  const lum = rgb => rgb.slice(0,3).map(c => c/255).map(c => c<=.04045 ? c/12.92 : ((c+.055)/1.055)**2.4)
+    .reduce((a,c,i) => a+c*[.2126,.7152,.0722][i],0);
+  const a=lum(rgbA), b=lum(rgbB);
+  return (Math.max(a,b)+.05)/(Math.min(a,b)+.05);
+};
+const sameNode = (locator, ref) => locator.evaluate((node, original) => node === original, ref);
+const focused = locator => locator.evaluate(node => node === document.activeElement);
+async function native(page, control) {
+  await control.focus();
+  await page.keyboard.press("Enter");
+}
+const twoFrames = page => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+async function within(promise, label) {
+  let timer;
+  try {
+    return await Promise.race([promise, new Promise((_, reject) => {
+      timer=setTimeout(()=>reject(Error("Timed out: "+label)),15000);
+    })]);
+  } finally { clearTimeout(timer); }
+}
+const isPart = (scope, name) => `${scope} [data-part="${name}"]`;
+
+// Return a layout/readability receipt separately from the ephemeral rails so
+// it can be compared byte for byte to the independently built D57 baseline.
+async function drawing(host) {
+  return host.evaluate(el => {
+    const box = node => {
+      const {x,y,width,height}=node.getBoundingClientRect();
+      return [x,y,width,height];
+    };
+    const color = s => {
+      if (!CSS.supports("color",s)) throw Error("Not a computed color: "+s);
+      const ctx=document.createElement("canvas").getContext("2d",{willReadFrequently:true});
+      ctx.fillStyle=s;
+      ctx.fillRect(0,0,1,1);
+      return [...ctx.getImageData(0,0,1,1).data];
+    };
+    const surface = node => {
+      for(let n=node;n;n=n.parentElement) {
+        const paint=color(getComputedStyle(n).backgroundColor);
+        if(paint[3]===255)return paint;
+      }
+      throw Error("No opaque text surface");
+    };
+    const hs=el.firstElementChild;
+    const sels=["compare-back","heading","controls","status","panels","text","source"];
+    const sampled = sels.flatMap(part => [...el.querySelectorAll(`[data-part="${part}"]`)].map(node => {
+      const css=getComputedStyle(node);
+      const checkColor=["compare-back","heading","status","text","source"].includes(part);
+      return {part,box:box(node),opacity:css.opacity,font:[css.fontSize,css.lineHeight,css.fontWeight],
+        outline:[css.outlineStyle,css.outlineWidth,css.outlineOffset,color(css.outlineColor)],color:checkColor?color(css.color):null,
+        surface:checkColor?surface(node):null,active:node===document.activeElement,
+        text:["source","status","heading"].includes(part)?node.textContent:null,
+        transition:[css.transitionProperty,css.transitionDuration,css.transitionTimingFunction],
+        columns:part==="panels"?css.gridTemplateColumns.split(" ").length:null};
+    }));
+    const selects = [...el.querySelectorAll("select")].map(node => {
+      const css=getComputedStyle(node);
+      return { box:box(node), font:[css.fontSize,css.lineHeight], opacity:css.opacity };
+    });
+    const pseudos=["::before","::after"].map(pseudo=>{
+      const p=getComputedStyle(hs,pseudo);
+      return {name:p.animationName,opacity:Number(p.opacity),paint:color(p.backgroundColor),content:p.content,
+        pointer:p.pointerEvents,position:p.position,duration:p.animationDuration,delay:p.animationDelay,
+        count:p.animationIterationCount,curve:p.animationTimingFunction,fill:p.animationFillMode,
+        blockSize:p.blockSize,inlineSize:p.inlineSize,blockEnd:p.insetBlockEnd,
+        inlineStart:p.insetInlineStart,inlineEnd:p.insetInlineEnd};
+    });
+    const draft = el.parentElement.querySelector('[data-part="draft-host"]');
+    // No CSS activity may target a live element or any Draft descendant.
+    const props = [el,hs,...el.querySelectorAll("*"),draft,...draft.querySelectorAll("*")];
+    const movingElements = props.filter(node=> {
+      const css=getComputedStyle(node);
+      return css.animationName !== "none";
+    }).map(node=>[node.getAttribute("data-part"),node.getAttribute("class")]);
+    return {parity:{host:box(el),header:box(hs),borderWidth:getComputedStyle(hs).borderBlockEndWidth,sampled,selects,
+      draftHidden:draft.hidden,draftCount:el.parentElement.querySelectorAll('[data-part="draft-host"]').length},
+      border:color(getComputedStyle(hs).borderBlockEndColor),pseudos,movingElements};
+  });
+}
+
+async function observeFirst(page) {
+  await page.evaluate(({hostSelector,baseline,exactNames}) => {
+    window.d58First = new Promise((resolve,reject) => {
+      const draft = document.querySelector('[data-part="draft-host"]');
+      const observer = new MutationObserver(() => {
+        const host=document.querySelector(hostSelector);
+        if(!host)return;
+        observer.disconnect();
+        const header=host.firstElementChild;
+        const animations=host.getAnimations({subtree:true}).filter(a=>typeof a.animationName==="string");
+        const rails=exactNames.map(name=>animations.find(a=>a.animationName===name));
+        window.d58Entry={host,header,draft,rails};
+        const ownership={
+          nodes:document.querySelectorAll(hostSelector).length,
+          markers:document.querySelectorAll('[data-compare-entry="true"]').length,
+          headingFocused:host.querySelector('[data-part="heading"]')===document.activeElement,
+          unchangedDraft:draft===host.parentElement.querySelector('[data-part="draft-host"]')&&draft.hidden,
+          animations:animations.map(a=>a.animationName??a.constructor.name).sort(),
+        };
+        if (baseline || rails.every(a=>!a)) { resolve(ownership); return; }
+        if(rails.some(a=>!a)){reject(Error("Only one rail animation appeared"));return;}
+        Promise.all(rails.map(async a=>{a.pause();await a.ready;a.currentTime=0;})).then(()=>resolve(ownership),reject);
+      });
+      observer.observe(document.querySelector('[data-region="text"]'),{subtree:true,childList:true,attributes:true});
+    });
+  },{hostSelector,baseline,exactNames});
+}
+async function time(page, t) {
+  return page.evaluate(t => {
+    const {rails,header}=window.d58Entry;
+    if (rails.some(a => !a || !header.getAnimations({subtree:true}).includes(a))) throw Error("Entry rails did not retain identity");
+    for(const a of rails)a.currentTime=t;
+    return rails.map(a=>({duration:a.effect.getTiming().duration,end:a.effect.getComputedTiming().endTime,
+      owner:a.effect.target===header || a.effect.target?.element===header,
+      pseudo:a.effect.pseudoElement??a.effect.target?.type??null}));
+  },t);
+}
+function assertQuiet(m) {
+  assert.equal(m.border[3],255,"real border remains present");
+  for(const p of m.pseudos)assert.ok(["none","normal"].includes(p.content) && p.name==="none","no quiet pseudo");
+}
+function assertRails(m,theme,t) {
+  assert.deepEqual(m.movingElements,[],"no real element animation or transition");
+  assert.equal(m.border[3],0,"only the real border paint is replaced");
+  assert.equal(m.parity.borderWidth,"1px");
+  const curves=["cubic-bezier(0.7, 0, 0.84, 0)","cubic-bezier(0.16, 1, 0.3, 1)"];
+  for(const [i,p] of m.pseudos.entries()) {
+    assert.deepEqual([p.name,p.content,p.pointer,p.position,p.duration,p.delay,p.count,p.curve,p.fill],
+      [exactNames[i],'""',"none","absolute","0.2s","0s","1",curves[i],"forwards"]);
+    assert.deepEqual([p.blockSize,p.blockEnd,p.inlineStart,p.inlineEnd],["1px","-1px","0px","0px"]);
+    assert.equal(parseFloat(p.inlineSize),m.parity.header[2]);
+    assert.deepEqual(p.paint,[...themes[theme][i],255]);
+  }
+  const opacity=m.pseudos.map(p=>p.opacity);
+  if(t===0)assert.deepEqual(opacity,[1,0]);
+  else if(t>=200)assert.deepEqual(opacity,[0,1]);
+  else assert.ok(opacity.every(x=>x>0&&x<1),`interior rails: ${opacity}`);
+  return opacity;
+}
+
+const reports={parity:[],motion:[],quiet:[],negative:[],chromium:null};
+try {
+  await withPreview(async () => {
+    // One isolated server-side fixture fixes both version and chapter IDs, so
+    // the inherited Back label and its intrinsic measured width are comparable.
+    let tree,first;
+    if (baseline) {
+      tree=await request(1,"POST","/series",201,{title:"D58 Compare browser"});
+      first=await request(2,"POST",`/books/${tree.books[0].id}/chapters`,201,{content:headCopy});
+      await writeFile(fixtureFile,JSON.stringify({tree,first}));
+    } else ({tree,first}=JSON.parse(await readFile(fixtureFile,"utf8")));
+    const {chapter,version}=first;
+    const v1=version.id, v3="ver_00000000000c";
+    const base=`/api/chapters/${chapter.id}`;
+    const work=`${base}/working-state?view=editor-lineage`;
+    const text=id=>`${base}/versions/${id}/text`;
+    const {content:_, ...baseVersion}=version;
+    const extra={...baseVersion,id:v3,parent_version:v1,l_seq:baseVersion.l_seq+1,version_no:2};
+    const row=(v,at,n)=>({...v,at,word_count:n,snapshot:null,can_name_snapshot:false});
+    const history=[row(extra,"2026-11-16T11:00:00Z",0),row(baseVersion,"2026-11-16T09:00:00Z",3)];
+    const browser=await chromium.launch({headless:true,...(process.env.AXIS_BROWSER_EXECUTABLE?{executablePath:process.env.AXIS_BROWSER_EXECUTABLE}:{})});
+    reports.chromium=browser.version();
+
+    async function mount({theme="light",width=1360,fit,coarse=false,kind="saved",media={},mode="normal"}={}) {
+      const context=await browser.newContext({viewport:{width,height:900},hasTouch:coarse,...media});
+      const page=await context.newPage(), calls=[], pending=latch();
+      page.setDefaultTimeout(10000);
+      const firstPair=new Map(), bothHeld=latch();
+      let gate=true;
+      const source=async(route,id,n)=>{
+        if (mode==="stale" && n===1) {
+          const hold=latch();
+          firstPair.set(id,{...hold,done:latch()});
+          if(firstPair.size===2)bothHeld.open();
+          await hold.promise;
+        } else if(mode!=="stale" && gate) await pending.promise;
+        try {
+          if(mode==="retry"&&id===v1&&n===1)await route.fulfill({status:404,json:{error:{code:"not_found",message:"Version not found",details:null}}});
+          else await route.fulfill({json:{chapter_id:chapter.id,version_id:id,content:id===v1?rawA:""}});
+        } catch (error) {
+          if(mode!=="stale"||n!==1)throw error;
+          // The retired instance may already have canceled its transport.
+          if (!/abort|cancel|closed/i.test(String(error))) throw error;
+        } finally {
+          if(mode==="stale"&&n===1)firstPair.get(id).done.open();
+        }
+      };
+      const counts=new Map();
+      await context.addInitScript(({id,theme})=>{
+        localStorage.setItem("axis.lastSeriesId",id);
+        localStorage.setItem("axis.device-appearance.v1",JSON.stringify({theme,pageSize:null}));
+      },{id:tree.series.id,theme});
+      await page.route(url=>url.pathname.startsWith("/api/"),async route=>{
+        const q=route.request(), u=new URL(q.url()), path=u.pathname+u.search;
+        calls.push([q.method(),path]);
+        const n=(counts.get(path)??0)+1;
+        counts.set(path,n);
+        if(path===base+"/history")return route.fulfill({json:{chapter,versions:mode==="singleton"?[history[1]]:history,active_version_id:null}});
+        if(path===base+`/versions/${v1}`)return route.fulfill({json:{chapter,version:baseVersion,blocks:[{ordinal:1,kind:"heading",text:"Ash"}]}});
+        if(path===text(v1)||path===text(v3))return source(route,path===text(v1)?v1:v3,n);
+        if(path===work&&n>1&&gate&&mode!=="stale")await pending.promise;
+        return route.continue();
+      });
+      try {
+        await page.goto("http://localhost:4173/");
+        await part(page,"chapter-open").first().click();
+        const editor=part(page,"editor");
+        await editor.waitFor();
+        await page.locator('[data-surface="draft"][data-state="clean"]').waitFor();
+        if(fit)await page.locator('[data-region="text"]').evaluate((e,w)=>{e.style.inlineSize=w+"px";},fit);
+        const selection=async(which=kind)=>{
+          await part(page,"history-door").click();
+          await part(page.locator(`[data-version-id="${v1}"]`),"version-open").click();
+          const button=page.getByRole("button",{name:which==="saved"?"Compare":"Compare with Draft head",exact:true});
+          await button.waitFor();
+          return button;
+        };
+        const compare=()=>page.locator(hostSelector);
+        const phase=(from,to=calls.length)=>calls.slice(from,to).filter(([m,p])=>m!=="GET"||p===work||p===text(v1)||p===text(v3)).sort();
+        const pairs={saved:[["GET",text(v1)],["GET",text(v3)]].sort(),head:[["GET",text(v1)],["GET",work]].sort()};
+        return {context,page,editor,selection,compare,phase,pairs,calls,firstPair,bothHeld:bothHeld.promise,release(){gate=false;pending.open();}};
+      } catch(e) { pending.open();await context.close();throw e; }
+    }
+
+    async function launch(run,kind) {
+      const button=await run.selection(kind);
+      await run.page.evaluate(()=>document.fonts.ready.then(()=>true));
+      await observeFirst(run.page);
+      const from=run.calls.length;
+      await native(run.page,button);
+      const first=await within(run.page.evaluate(()=>window.d58First),"first committed Compare Page and animations");
+      assert.deepEqual([first.nodes,first.markers,first.headingFocused,first.unchangedDraft],[1,baseline?0:1,true,true]);
+      return {host:run.compare(),from,first};
+    }
+
+    async function measure(spec) {
+      console.log("D58 computed browser case",JSON.stringify(spec));
+      const run=await mount(spec);
+      try {
+        const {host,from,first}=await launch(run,spec.kind);
+        const moving=!baseline&&!spec.media;
+        assert.deepEqual(first.animations,moving?[...exactNames].sort():[]);
+        const original=await host.elementHandle();
+        const loading=await drawing(host);
+        assert.equal(loading.parity.draftHidden,true);
+        assert.equal(loading.parity.draftCount,1);
+        assert.equal(loading.parity.sampled.find(s=>s.part==="status").text,spec.kind==="saved"
+          ?`Diffing at ledger ${extra.l_seq}`:"Opening the saved version and Draft head.");
+        let initial;
+        if (moving) {
+          const timings=await time(run.page,0);
+          for (const t of timings) {assert.ok(t.owner);assert.deepEqual([t.duration,t.end],[200,200]);}
+          initial=assertRails(loading,spec.theme,0);
+        } else assertQuiet(loading);
+        const back=part(host,"compare-back");
+        await run.page.keyboard.press("Shift+Tab");
+        assert.ok(await focused(back));
+        const keyboard=await drawing(host);
+        if(moving)assertRails(keyboard,spec.theme,0);
+        await part(host,"heading").focus();
+        run.release();
+        const a=host.getByRole("region",{name:"Text A"}), b=host.getByRole("region",{name:"Text B"});
+        await b.waitFor();
+        assert.equal(await a.textContent(),rawA);
+        assert.equal(await b.textContent(),spec.kind==="saved"?"":headCopy);
+        assert.ok(await sameNode(host,original));
+        assert.ok(await focused(part(host,"heading")));
+        await run.page.evaluate(()=>document.fonts.ready.then(()=>true));
+        const ready=await drawing(host);
+        let interior,late,settled;
+        if(moving) {
+          assert.deepEqual(assertRails(ready,spec.theme,0),initial);
+          await time(run.page,60);
+          const mid=await drawing(host);
+          interior=assertRails(mid,spec.theme,60);
+          await time(run.page,130);
+          const endMid=await drawing(host);
+          late=assertRails(endMid,spec.theme,130);
+          assert.ok(late[0]<interior[0]&&late[1]>interior[1],"both rails move monotonically");
+          await time(run.page,200);
+          const end=await drawing(host);
+          settled=assertRails(end,spec.theme,200);
+          for(const m of [mid,endMid,end])assert.deepEqual(m.parity,ready.parity,"real Ready content unchanged throughout the transition");
+          reports.motion.push({spec,initial,interior,late,settled,geometry:[ready.parity.header[2],1],colors:ready.pseudos.map(p=>p.paint)});
+        } else assertQuiet(ready);
+        await a.focus(); // the active keyboard modality from Shift+Tab remains in force
+        const readingFocus=await drawing(host);
+        const textOutline=readingFocus.parity.sampled.find(x=>x.part==="text"&&x.active);
+        assert.deepEqual(textOutline?.outline.slice(0,3),["solid","2px","2px"]);
+        assert.ok(contrast(textOutline.outline[3],textOutline.surface)>=3,"inherited text focus ring contrast");
+        const colors=sample=>sample.parity.sampled.filter(x=>x.color).map(x=>contrast(x.color,x.surface));
+        const minContrast=Math.min(...colors(loading),...colors(ready),...colors(keyboard),...colors(readingFocus));
+        assert.ok(minContrast>=4.5,`text contrast: ${minContrast}`);
+        for(const m of [loading,keyboard,ready])assert.ok(m.parity.sampled.every(x=>x.opacity==="1"));
+        const selects=ready.parity.selects;
+        const expectedMin=spec.coarse?44:32;
+        assert.ok([ready.parity.sampled.find(x=>x.part==="compare-back").box[3],...selects.map(x=>x.box[3])].every(h=>h>=expectedMin));
+        if(spec.fit) {
+          assert.equal(ready.parity.host[2],spec.fit);
+          assert.equal(ready.parity.sampled.find(x=>x.part==="panels").columns,spec.fit===759?1:2);
+        }
+        assert.deepEqual(run.phase(from),run.pairs[spec.kind]);
+        const end=run.calls.length;
+        await native(run.page,back);
+        assert.equal(await run.compare().count(),0);
+        assert.equal(await run.page.locator(markSelector).count(),0);
+        assert.ok(await focused(run.editor));
+        assert.deepEqual(run.phase(end),[]);
+        reports.parity.push({spec,loading:loading.parity,keyboard:keyboard.parity,ready:ready.parity,readingFocus:readingFocus.parity,minContrast});
+      } finally {run.release();await run.context.close();}
+    }
+
+    async function preferences(media) {
+      const run=await mount({kind:"head",media});
+      try {
+        const {host,from,first}=await launch(run,"head");
+        assert.deepEqual(first.animations,[]);
+        assertQuiet(await drawing(host));
+        const original=await host.elementHandle();
+        assert.equal(await host.getAttribute("data-compare-entry-quiet"),"true");
+        await run.page.emulateMedia({reducedMotion:"no-preference",forcedColors:"none"});
+        await twoFrames(run.page);
+        assertQuiet(await drawing(host));
+        run.release();
+        await host.getByRole("region",{name:"Text B"}).waitFor();
+        assertQuiet(await drawing(host));
+        assert.ok(await sameNode(host,original));
+        const refresh=part(host,"refresh-head"), index=run.calls.length;
+        await native(run.page,refresh);
+        assert.ok(await focused(part(host,"heading")));
+        await host.getByRole("region",{name:"Text B"}).waitFor();
+        assert.deepEqual(run.phase(from,index),run.pairs.head);
+        assert.deepEqual(run.phase(index),run.pairs.head);
+        assertQuiet(await drawing(host));
+        assert.ok(await sameNode(host,original));
+        reports.quiet.push({media,changed:"normal",rearmed:false,refresh:run.phase(index)});
+      } finally {run.release();await run.context.close();}
+    }
+
+    async function disarmLive() {
+      const run=await mount();
+      try {
+        const {host,first}=await launch(run,"saved");
+        assert.deepEqual(first.animations,[...exactNames].sort());
+        assertRails(await drawing(host),"light",0);
+        await run.page.emulateMedia({reducedMotion:"reduce"});
+        await host.locator("xpath=self::*[@data-compare-entry-quiet='true']").waitFor();
+        assertQuiet(await drawing(host));
+        await run.page.emulateMedia({reducedMotion:"no-preference"});
+        await twoFrames(run.page);
+        run.release();
+        await host.getByRole("region",{name:"Text A"}).waitFor();
+        assertQuiet(await drawing(host));
+        reports.quiet.push({media:"normal → reduced → normal",rearmed:false});
+      } finally {run.release();await run.context.close();}
+    }
+
+    async function themeChange() {
+      const run=await mount({theme:"match_system",media:{colorScheme:"light"}});
+      try {
+        const {host}=await launch(run,"saved");
+        const original=await host.elementHandle();
+        await time(run.page,60);
+        const before=assertRails(await drawing(host),"light",60);
+        await run.page.emulateMedia({colorScheme:"dark"});
+        await run.page.waitForFunction(()=>document.documentElement.dataset.theme==="dark");
+        await time(run.page,60);
+        const after=assertRails(await drawing(host),"dark",60);
+        assert.deepEqual(after,before);
+        assert.ok(await sameNode(host,original));
+        run.release();
+        await host.getByRole("region",{name:"Text A"}).waitFor();
+        await time(run.page,200);
+        assertRails(await drawing(host),"dark",200);
+        reports.negative.push("system theme change retains the same host and rail timing");
+      } finally {run.release();await run.context.close();}
+    }
+
+    async function negatives() {
+      const refused=await mount();
+      try {
+        const button=await refused.selection();
+        const boundary=refused.calls.length;
+        await refused.editor.evaluate(e=>e.dispatchEvent(new CompositionEvent("compositionstart",{bubbles:true})));
+        await refused.page.waitForFunction(sel=>document.querySelector(sel)?.getAttribute("aria-disabled")==="true",isPart('[data-surface="history"]',"compare"));
+        await native(refused.page,button);
+        assert.ok(await focused(button));
+        assert.equal(await refused.compare().count(),0);
+        await refused.editor.evaluate(e=>e.dispatchEvent(new CompositionEvent("compositionend",{bubbles:true})));
+        await twoFrames(refused.page);
+        assert.equal(await button.getAttribute("aria-disabled"),null);
+        assert.equal(await refused.compare().count(),0);
+        assert.deepEqual(refused.phase(boundary),[]);
+        reports.negative.push("composing refusal and no replay");
+      } finally {refused.release();await refused.context.close();}
+
+      const retry=await mount({mode:"retry"});
+      try {
+        const button=await retry.selection();
+        await observeFirst(retry.page);
+        const from=retry.calls.length;
+        await button.evaluate(b=>{b.click();b.click();});
+        const first=await within(retry.page.evaluate(()=>window.d58First),"duplicate activation first commit");
+        assert.equal(first.nodes,1);
+        const host=retry.compare(), node=await host.elementHandle();
+        retry.release();
+        await part(host,"try-again").waitFor();
+        assert.deepEqual(retry.phase(from),retry.pairs.saved);
+        const next=retry.calls.length;
+        assert.equal(await part(host,"failure").textContent(),"These versions could not be opened.");
+        await native(retry.page,part(host,"try-again"));
+        assert.ok(await focused(part(host,"heading")));
+        await host.getByRole("region",{name:"Text A"}).waitFor();
+        await native(retry.page,part(host,"swap"));
+        assert.deepEqual(retry.phase(next),retry.pairs.saved);
+        assert.ok(await sameNode(host,node));
+        await time(retry.page,200);
+        assertRails(await drawing(host),"light",200);
+        reports.negative.push("double activation, retry and ready Swap use one rail identity");
+      } finally {retry.release();await retry.context.close();}
+
+      const stale=await mount({mode:"stale"});
+      try {
+        const old=await launch(stale,"saved"), oldNode=await old.host.elementHandle();
+        // Wait for both routed GETs before returning. The browser can cancel
+        // them; the deterministic client probe separately proves delivery of both.
+        await within(stale.bothHeld,"both old saved requests reached their held routes");
+        assert.deepEqual(stale.phase(old.from),stale.pairs.saved);
+        await stale.page.keyboard.press("Escape");
+        assert.equal(await stale.compare().count(),0);
+        assert.ok(await focused(stale.editor));
+        const fresh=await launch(stale,"head");
+        assert.equal(await oldNode.evaluate(e=>e.isConnected),false);
+        const arrival=await fresh.host.elementHandle();
+        await fresh.host.getByRole("region",{name:"Text B"}).waitFor();
+        for(const p of stale.firstPair.values())p.open();
+        await within(Promise.all([...stale.firstPair.values()].map(p=>p.done.promise)),"both stale routes released");
+        assert.ok(await sameNode(fresh.host,arrival));
+        assert.equal(await fresh.host.getByRole("region",{name:"Text A"}).textContent(),rawA);
+        assert.equal(await fresh.host.getByRole("region",{name:"Text B"}).textContent(),headCopy);
+        assert.ok(await focused(part(fresh.host,"heading")));
+        assert.deepEqual(stale.phase(fresh.from),stale.pairs.head);
+        await time(stale.page,200);
+        assertRails(await drawing(fresh.host),"light",200);
+        reports.negative.push("two stale routes retire without taking current head or rail");
+      } finally {for(const p of stale.firstPair.values())p.open();stale.release();await stale.context.close();}
+    }
+
+    try {
+      for(const kind of ["saved","head"])for(const theme of Object.keys(themes))for(const width of [320,767,768,1360]) {
+        await measure({kind,theme,width,coarse:width===320});
+      }
+      for(const kind of ["saved","head"])for(const fit of [759,760])await measure({kind,theme:"light",width:1360,fit});
+      if(!baseline) {
+        await preferences({reducedMotion:"reduce"});
+        await preferences({forcedColors:"active"});
+        await disarmLive();
+        await negatives();
+        await themeChange();
+      }
+    } finally { await browser.close(); }
+  });
+  await writeFile(output,JSON.stringify(reports,null,2)+"\n");
+  console.log(`D58 ${baseline?"D57 baseline":"candidate"}: ${reports.parity.length} layout/focus rows, ${reports.motion.length} motion rows, ${reports.quiet.length} quiet cases, ${reports.negative.length} negative cases`);
+} catch(error) {
+  await writeFile(output,JSON.stringify({...reports,error:error?.stack&&String(error.stack)},null,2)+"\n");
+  throw error;
+}

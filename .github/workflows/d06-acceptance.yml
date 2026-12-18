@@ -198,6 +198,36 @@ jobs:
           AXIS_BROWSER_MODULE: ${{ runner.temp }}/axis-browser/node_modules/playwright/index.mjs
         run: node .github/scripts/d57-browser.mjs
 
+      - name: D58 Compare Page entry and exact D57 drawing parity
+        env:
+          AXIS_BROWSER_MODULE: ${{ runner.temp }}/axis-browser/node_modules/playwright/index.mjs
+          AXIS_D58_FIXTURE: ${{ runner.temp }}/d58-fixture.json
+        run: |
+          git fetch --no-tags --depth=1 origin c21204086f5252a29db37c0abe2f31b07db12a31
+          git worktree add --detach "$RUNNER_TEMP/axis-d58-d57" c21204086f5252a29db37c0abe2f31b07db12a31
+          test "$(git -C "$RUNNER_TEMP/axis-d58-d57" rev-parse HEAD^{tree})" = 5bcbc2e8d9b95e8c1e548a91e41243ab0eb989d3
+          npm --prefix "$RUNNER_TEMP/axis-d58-d57/client" ci --no-audit --no-fund
+          npm --prefix "$RUNNER_TEMP/axis-d58-d57/server" ci --no-audit --no-fund
+          npm --prefix "$RUNNER_TEMP/axis-d58-d57/client" run build
+          npm --prefix "$RUNNER_TEMP/axis-d58-d57/server" run build
+          script="$GITHUB_WORKSPACE/.github/scripts/d58-browser.mjs"
+          (cd "$RUNNER_TEMP/axis-d58-d57" && AXIS_D58_BASELINE=1 AXIS_D58_OUTPUT="$RUNNER_TEMP/d58-d57.json" node "$script")
+          AXIS_D58_OUTPUT="$RUNNER_TEMP/d58-candidate.json" node "$script"
+          node --input-type=module -e 'import assert from "node:assert/strict"; import {readFileSync} from "node:fs";
+            const [before,after]=process.argv.slice(1).map(p=>JSON.parse(readFileSync(p)));
+            assert.equal(before.parity.length,28); assert.deepEqual(after.parity,before.parity);
+            console.log("D58 inherited Compare drawing/focus matches all 28 exact D57 baselines.");' \
+            "$RUNNER_TEMP/d58-d57.json" "$RUNNER_TEMP/d58-candidate.json"
+      - name: Retain D58 browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: d58-compare-entry-browser
+          path: |
+            ${{ runner.temp }}/d58-d57.json
+            ${{ runner.temp }}/d58-candidate.json
+          if-no-files-found: ignore
+
       - name: Install pinned D55 Chromium headless shell
         run: '"$RUNNER_TEMP/axis-browser/node_modules/.bin/playwright" install chromium --only-shell'
       - name: D55 Chromium protocol composition and Snapshot admission
