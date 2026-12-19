@@ -669,6 +669,26 @@ try {
                 assert.ok(Math.abs(during[0]/before[0]-2)<.025&&Math.abs(during[1]*2-before[1])<=4);
                 zoom={before,during};
               }
+              // Fit-only laboratory cases size the query container, not the
+              // surrounding scroll room. A classic scrollbar can consume part
+              // of that room's inline size, unlike overlay/headless scrollbars.
+              // Prove the measured shortfall is precisely that native gutter
+              // before setting the control specimen's container input.
+              const fitReceipt=spec.fit===undefined?null:await host.evaluate((el,requested)=>{
+                const room=el.closest('[data-region="text"]');
+                const cs=getComputedStyle(room);
+                const border=parseFloat(cs.borderLeftWidth)+parseFloat(cs.borderRightWidth);
+                const roomWidth=room.getBoundingClientRect().width;
+                const roomClient=room.clientWidth;
+                const gutter=room.offsetWidth-roomClient-border;
+                const before=el.getBoundingClientRect().width;
+                if(before!==requested){
+                  if(roomWidth!==requested || before!==roomClient || !(gutter>0) || before+gutter!==requested)
+                    throw Error("Non-scrollbar fit discrepancy: "+JSON.stringify({requested,roomWidth,roomClient,gutter,before}));
+                  el.style.inlineSize=requested+"px";
+                }
+                return {requested,roomWidth,roomClient,gutter,before,after:el.getBoundingClientRect().width,viewport:innerWidth};
+              },spec.fit);
               // Traverse from the heading to the actual native Back control;
               // pointer hover and the heading's focus-ring cannot satisfy this check.
               await part(host,"heading").focus();
@@ -821,7 +841,7 @@ try {
                 execFileSync("scrot",[screen],{timeout:5000});
                 zoom.screen=screen;
               }
-              return {spec,visible:compact?"Back":expected,natural,visual,raw,equal,zoom};
+              return {spec,visible:compact?"Back":expected,natural,visual,raw,equal,zoom,fitReceipt};
             } finally {
               if(spec.zoomWindow)execFileSync("xdotool",["key","--clearmodifiers","ctrl+0"],{timeout:5000});
               run.release();
