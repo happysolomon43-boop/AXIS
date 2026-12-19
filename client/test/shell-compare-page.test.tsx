@@ -1,16 +1,20 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { redoDepth, undo, undoDepth } from "prosemirror-history";
-import { TextSelection } from "prosemirror-state";
+import { EditorState, TextSelection } from "prosemirror-state";
+import { Schema } from "prosemirror-model";
+import { EditorView } from "prosemirror-view";
 import { expect, test, vi } from "vitest";
 import { Shell } from "../src/shell/Shell";
 import { binderChapter, chapter, chapterPath, head, history, ok, preview, proofRoutes, text, textPath, v1, v3, working } from "./d20Fixtures";
 import { compareEntry, liveView, openDraft, recordEditor, part } from "./d20Ui";
 import { chaptersPath, deferred, mockBinderApi as mockApi, treeA } from "./helpers";
 
+let attachReplacement: ((view: EditorView) => void) | undefined;
 vi.mock("../src/editor/Editor", async (original) => {
   const { Editor } = await original<typeof import("../src/editor/Editor")>();
   return { Editor: (props: Parameters<typeof Editor>[0]) => <Editor {...props} onReady={view => {
     recordEditor(view);
+    attachReplacement = props.onReady;
     props.onReady?.(view);
   }} /> };
 });
@@ -65,7 +69,15 @@ test("AC1 keeps the same Draft, backwards selection, document, undo history and 
   expect(main.scrollTop).toBe(0);
   await screen.findByRole("region", { name: "Text A" });
   main.scrollTop = 19;
+  act(() => view.dispatch(view.state.tr.setSelection(TextSelection.create(doc, selection.head))));
+  const dispatch = vi.spyOn(view, "dispatch");
   fireEvent.click(back);
+  expect(dispatch).toHaveBeenCalledTimes(1);
+  const transaction = dispatch.mock.calls[0][0];
+  expect(transaction.steps).toEqual([]);
+  expect(transaction.selection).toBe(selection);
+  expect(transaction.getMeta("addToHistory")).toBe(false);
+  dispatch.mockRestore();
   expect(page()).toBeNull();
   expect(main.firstElementChild).toBe(draftHost);
   expect(draftHost).not.toHaveAttribute("hidden");
@@ -180,7 +192,7 @@ test("AXB-0488 uses the neutral name when the admitted chapter has no title", as
   expect(back.textContent).toBe("Back to text");
 });
 
-test("AXB-0491 two retired A reads leave the pending B place, transport and live return unchanged", async () => {
+test("AXB-0499 retired A cannot move or focus either Draft; B recovers its own opening selection", async () => {
   const other = { ...chapter, id: "ch_000000000002", order_key: "0000002000" };
   const nextBase = "/api/chapters/" + other.id;
   const nextIds = new Map([[v1, "ver_000000000011"], [history.active_version_id!, "ver_000000000012"], [v3, "ver_000000000013"]]);
@@ -197,7 +209,7 @@ test("AXB-0491 two retired A reads leave the pending B place, transport and live
   const draft = { ...working.draft!, blocks, content: blocks.map(row => row.text).join("\n\n") };
   const next = { ...working, active_version_id: B2, draft: { ...draft, base_version: B3 }, chapter: other, version: nextVersion(working.version!) };
   const paths = [textPath(v1), textPath(v3), nextBase + "/versions/" + B1 + "/text", nextBase + "/versions/" + B3 + "/text"];
-  const { calls } = mockApi([
+  const { allCalls } = mockApi([
     { method: "GET", path: chaptersPath, reply: ok({ chapters: [
       { ...binderChapter, title: "River Gate" }, { ...binderChapter, ...other, title: "Wood Hall", version_id: B3, active_version_id: B2 },
     ] }) },
@@ -208,39 +220,47 @@ test("AXB-0491 two retired A reads leave the pending B place, transport and live
     ...paths.map((path, i) => ({ path, method: "GET", reply: () => [...a, ...b][i].promise })),
     ...proofRoutes,
   ]);
-  const { container } = render(<Shell tree={treeA} />);
-  function select(view: ReturnType<typeof liveView>, index: number) {
-    let offset = 0;
-    for (let i = 0; i < index; i++) offset += view.state.doc.child(i).nodeSize;
-    act(() => view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, offset + 5, offset + 2))));
+  const { container, unmount } = render(<Shell tree={treeA} />);
+  function select(view: EditorView, anchor: number, head: number) {
+    act(() => view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, anchor, head))));
     return view.state.selection;
   }
   const old = await openDraft(container);
-  const oldSelection = select(old, 13);
+  const oldSelection = select(old, 8, 2);
   fireEvent.click(await compareEntry(container));
-  const oldBack = await screen.findByRole("button", { name: "Back to River Gate, paragraph 14" });
-  const reads = () => calls.filter(call => /\/versions\/[^/]+\/text$/.test(call.path)).map(call => call.path);
-  await waitFor(() => expect(reads()).toEqual(paths.slice(0, 2)));
-  fireEvent.click(oldBack);
-  expect(old.state.selection.eq(oldSelection)).toBe(true);
+  await screen.findByRole("button", { name: "Back to River Gate, paragraph 1" });
+  const reads = () => allCalls.filter(call => /^\/api\/chapters\/[^/]+\/versions\/[^/]+\/text$/.test(call.path))
+    .map(call => [call.method, call.path, call.body]);
+  const expectedReads = paths.map(path => ["GET", path, undefined]);
+  await waitFor(() => expect(reads()).toEqual(expectedReads.slice(0, 2)));
+  const oldDocument = old.state.doc;
+  const oldFocus = vi.spyOn(old, "focus"), oldDispatch = vi.spyOn(old, "dispatch");
   fireEvent.click(screen.getByRole("button", { name: /Open Chapter 2/ }));
   await waitFor(() => expect(liveView(container)).not.toBe(old));
   const current = liveView(container);
-  const selection = select(current, 1);
+  const selection = select(current, 7, 3);
+  const currentDocument = current.state.doc;
   fireEvent.click(part(container, "history-door"));
   const nextRow = `[data-version-id="${B1}"] [data-part=version-open]`;
   await waitFor(() => expect(container.querySelector(nextRow)).toBeInTheDocument());
   fireEvent.click(container.querySelector(nextRow)!);
   fireEvent.click(await screen.findByRole("button", { name: "Compare" }));
-  const currentBack = await screen.findByRole("button", { name: "Back to Wood Hall, paragraph 2" });
-  await waitFor(() => expect(reads()).toEqual(paths));
+  const currentBack = await screen.findByRole("button", { name: "Back to Wood Hall, paragraph 1" });
+  await waitFor(() => expect(reads()).toEqual(expectedReads));
+  oldFocus.mockClear();
+  oldDispatch.mockClear();
   await act(async () => { a[0].resolve(ok(text(v1))); a[1].resolve(ok(text(v3))); });
+  expect(old.state.selection.eq(oldSelection)).toBe(true);
+  expect(old.state.doc).toBe(oldDocument);
+  expect(oldFocus).not.toHaveBeenCalled();
+  expect(oldDispatch).not.toHaveBeenCalled();
   expect(currentBack).toHaveFocus();
-  expect(screen.getByRole("button", { name: "Back to Wood Hall, paragraph 2" })).toBe(currentBack);
-  expect(screen.queryByRole("button", { name: "Back to River Gate, paragraph 14" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Back to Wood Hall, paragraph 1" })).toBe(currentBack);
+  expect(screen.queryByRole("button", { name: "Back to River Gate, paragraph 1" })).toBeNull();
   expect(page()?.querySelectorAll('[data-part="compare-back"]')).toHaveLength(1);
   expect(screen.getByText("Comparing versions…")).toHaveAttribute("role", "status");
   expect(screen.queryByRole("region", { name: "Text A" })).toBeNull();
+  select(current, 4, 4);
   await act(async () => {
     b[0].resolve(ok({ ...text(v1), chapter_id: other.id, version_id: B1 }));
     b[1].resolve(ok({ ...text(v3), chapter_id: other.id, version_id: B3 }));
@@ -251,9 +271,16 @@ test("AXB-0491 two retired A reads leave the pending B place, transport and live
   expect(liveView(container)).toBe(current);
   expect(current.dom).toHaveFocus();
   expect(current.state.selection.eq(selection)).toBe(true);
-  expect(reads()).toEqual(paths);
-  expect(calls.filter(call => paths.includes(call.path)).every(call => call.body === undefined)).toBe(true);
-  expect(calls.every(call => call.method === "GET")).toBe(true);
+  expect(current.state.doc).toBe(currentDocument);
+  expect(old.state.selection.eq(oldSelection)).toBe(true);
+  expect(old.state.doc).toBe(oldDocument);
+  expect(oldFocus).not.toHaveBeenCalled();
+  expect(oldDispatch).not.toHaveBeenCalled();
+  oldFocus.mockRestore();
+  oldDispatch.mockRestore();
+  await act(async () => unmount());
+  expect(reads()).toEqual(expectedReads);
+  expect(allCalls.every(call => call.method === "GET")).toBe(true);
 });
 
 test("AXB-0487 captures the named place at admission, not the subsequent live selection", async () => {
@@ -281,5 +308,129 @@ test("AXB-0487 captures the named place at admission, not the subsequent live se
   expect(screen.getByRole("button", { name: "Back to River Gate, paragraph 14" })).toBe(back);
   fireEvent.click(back);
   expect(view.dom).toHaveFocus();
-  expect(view.state.selection.head).toBe(2);
+  expect(view.state.selection.head).toBe(pos);
+});
+
+test("AXB-0495 AC3 sends no return transaction when the opening selection already matches", async () => {
+  mockApi([...proofRoutes, ...pairReads]);
+  const { container } = render(<Shell tree={treeA} />);
+  const view = await openDraft(container);
+  fireEvent.click(await compareEntry(container));
+  const selection = view.state.selection;
+  const dispatch = vi.spyOn(view, "dispatch");
+  fireEvent.click(part(container, "compare-back"));
+  expect(dispatch).not.toHaveBeenCalled();
+  expect(view.state.selection).toBe(selection);
+  dispatch.mockRestore();
+});
+
+test.each([false, true])("AXB-0498 returns native stored marks for range=%s", async range => {
+  const { calls } = mockApi([...proofRoutes, ...pairReads]);
+  const { container } = render(<Shell tree={treeA} />);
+  const view = await openDraft(container);
+  // Draft does not expose mark editing. Verify the restoration aperture
+  // using the same real view and a test-only compatible schema, before capture.
+  expect(view.state.schema.marks.em).toBeUndefined();
+  const original = view.state;
+  const schema = new Schema({
+    nodes: original.schema.spec.nodes,
+    marks: { em: { toDOM: () => ["em", 0] } },
+  });
+  const markedDoc = schema.nodeFromJSON(original.doc.toJSON());
+  act(() => view.updateState(EditorState.create({ doc: markedDoc, plugins: original.plugins })));
+  expect(view.state.doc.toJSON()).toEqual(original.doc.toJSON());
+  const mark = schema.marks.em.create();
+  act(() => view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, range ? 8 : 3, range ? 2 : 3))));
+  const opening = view.state.selection, doc = view.state.doc;
+  fireEvent.click(await compareEntry(container));
+  act(() => view.dispatch(view.state.tr.setSelection(TextSelection.create(doc, 5)).setStoredMarks([mark])));
+  expect(view.state.storedMarks?.map(m => m.type.name)).toEqual(["em"]);
+  fireEvent.click(part(container, "compare-back"));
+  expect(view.state.selection.eq(opening)).toBe(true);
+  expect(view.state.storedMarks).toEqual(range ? null : [mark]);
+  expect(view.state.doc).toBe(doc);
+  expect(calls.every(c => c.method === "GET")).toBe(true);
+});
+
+test.each(["doc", "replacement", "detach", "shell-compose", "view-compose", "History", "Pad"] as const)(
+  "AXB-0498 invalid or non-user return %s never replays opening coordinates", async branch => {
+    mockApi([...proofRoutes, ...pairReads]);
+    const { container } = render(<Shell tree={treeA} />);
+    const original = await openDraft(container);
+    const select = (view: EditorView, a: number, h = a) =>
+      view.state.tr.setSelection(TextSelection.create(view.state.doc, a, h));
+    act(() => original.dispatch(select(original, 8, 2)));
+    fireEvent.click(await compareEntry(container));
+    act(() => original.dispatch(select(original, 5)));
+    const before = original.state.selection;
+    const old = vi.spyOn(original, "dispatch");
+    let replacement: EditorView | undefined, parent: HTMLElement | null = null, composing: {mockRestore():void} | undefined;
+    try {
+      if (branch === "doc") {
+        act(() => {
+          const changed = original.state.apply(original.state.tr.insertText("x", 2));
+          const state = changed.apply(changed.tr.setSelection(TextSelection.create(changed.doc, 3)));
+          original.updateState(state);
+        });
+      } else if (branch === "replacement") {
+        const mount = document.createElement("div");
+        original.dom.parentElement!.append(mount);
+        replacement = new EditorView({ mount }, { state: original.state });
+        act(() => attachReplacement!(replacement!));
+      } else if (branch === "detach") {
+        parent = original.dom.parentElement;
+        original.dom.remove();
+      } else if (branch === "shell-compose") {
+        fireEvent.compositionStart(original.dom);
+        composing = vi.spyOn(original, "composing", "get").mockReturnValue(false);
+      } else if (branch === "view-compose") {
+        composing = vi.spyOn(original, "composing", "get").mockReturnValue(true);
+      }
+      const witness = replacement ? vi.spyOn(replacement, "dispatch") : null;
+      if (branch === "doc" || branch === "replacement") fireEvent.keyDown(part(container, "compare-back"), { key: "Escape" });
+      else if (branch === "History" || branch === "Pad") fireEvent.click(part(container, branch === "History" ? "history-door" : "pad-door"));
+      else fireEvent.click(part(container, "compare-back"));
+      expect(page()).toBeNull();
+      expect(old).not.toHaveBeenCalled();
+      if (branch === "doc") expect(original.state.selection.head).toBe(3);
+      else expect(original.state.selection).toBe(before);
+      if (branch === "replacement") {
+        expect(witness).not.toHaveBeenCalled();
+        expect(replacement?.state.selection.head).toBe(5);
+        expect(replacement?.dom).toHaveFocus();
+      }
+      if (branch === "detach") expect(part(container, "history-door")).toHaveFocus();
+      if (branch === "History" || branch === "Pad") expect(original.dom).not.toHaveFocus();
+    } finally {
+      composing?.mockRestore();
+      if (branch === "shell-compose") fireEvent.compositionEnd(original.dom);
+      if (branch === "replacement") {
+        act(() => attachReplacement!(original));
+        replacement?.destroy();
+        replacement?.dom.remove();
+      }
+      if (parent) parent.append(original.dom);
+      old.mockRestore();
+    }
+  },
+);
+
+test("AXB-0497 pair settlement and selection do not re-focus Back", async () => {
+  const held = deferred<ReturnType<typeof ok>>();
+  mockApi([...proofRoutes,
+    { ...pairReads[0], reply: () => held.promise }, pairReads[1],
+    { method: "GET", path: textPath(history.active_version_id!), reply: ok(text(history.active_version_id!)) },
+  ]);
+  const { container } = render(<Shell tree={treeA} />);
+  await openDraft(container);
+  fireEvent.click(await compareEntry(container));
+  expect(part(container, "compare-back")).toHaveFocus();
+  const pair = screen.getByRole("combobox", { name: "Version A" });
+  pair.focus();
+  await act(async () => held.resolve(ok(text(v1))));
+  await screen.findByRole("region", { name: "Text A" });
+  expect(pair).toHaveFocus();
+  fireEvent.change(pair, { target: { value: history.active_version_id! } });
+  await screen.findByRole("region", { name: "Text A" });
+  expect(pair).toHaveFocus();
 });
