@@ -57,6 +57,7 @@ test("AXB-0151 one delayed V1 response cannot overwrite the accepted V2/V3 pair 
     expect(calls.filter(call => call.path.endsWith("/text")).map(call => call.path)).toEqual([
       textPath(v1), textPath(v3), textPath(v2), textPath(v3),
     ]);
+    act(() => view.dispatch(view.state.tr.setSelection(TextSelection.create(doc, 3))));
     fireEvent.click(screen.getByRole("button", { name: "Back to Ashfall, paragraph 1" }));
     expect(calls).toHaveLength(total);
     expect(calls.every(call => call.method === "GET")).toBe(true);

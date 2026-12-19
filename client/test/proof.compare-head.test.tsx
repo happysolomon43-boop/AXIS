@@ -37,6 +37,7 @@ test("AXB-0211 AC2 one delayed obsolete head reply cannot publish, move the Draf
     await compareEntry(ui.container);
     const start = calls.length;
     fireEvent.click(screen.getByRole("button", { name: "Compare with Draft head" }));
+    expect(screen.getByRole("button", { name: "Back to Ashfall, paragraph 1" })).toHaveFocus();
     await waitFor(() => expect(calls.slice(start).map(c => c.path)).toEqual([textPath(v1), path]));
     expect(pending).toBe(1);
     expect(screen.queryAllByRole("region").filter(el=>el.getAttribute("data-part")!=="parts")).toHaveLength(0);

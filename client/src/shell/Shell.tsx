@@ -3,7 +3,7 @@ import "./fullscreen.css";
 import { useBrowserFullscreen } from "./browserFullscreen";
 import "../styles/compare.css";
 import type { EditorView } from "prosemirror-view";
-import type { EditorState } from "prosemirror-state";
+import { TextSelection, type EditorState } from "prosemirror-state";
 import { CommandsPalette } from "../settings/CommandsPalette";
 import { SettingsPage } from "../settings/SettingsPage";
 import { useDeviceAppearance } from "../settings/useDeviceAppearance";
@@ -37,6 +37,12 @@ type SettingsAnchor = {
 };
 type SettingsSession = { mode: "commands" | "settings"; anchor: SettingsAnchor };
 
+type CompareOpening = Readonly<{
+  view: EditorView;
+  doc: EditorState["doc"];
+  selection: EditorState["selection"];
+}>;
+
 type CompareSession = {
   launch: number;
   chapterId: string;
@@ -46,6 +52,7 @@ type CompareSession = {
   headEnabled: boolean;
   returnPlace: ReturnPlace;
   scrollTop: number;
+  opening: CompareOpening;
 };
 
 function currentBlock(view: EditorView): number {
@@ -188,9 +195,10 @@ function MountedShell({ tree }: { tree: SeriesTree }) {
       || sessionRef.current || settingsSessionRef.current || lockedRef.current || live.composing || live.view.composing
       || (headEnabled && pendingRestores.current.has(chapterId))) return false;
 
-    const next = { launch: ++launch.current, chapterId, versions, a, b, headEnabled,
+    const { doc, selection } = live.view.state;
+    const next: CompareSession = { launch: ++launch.current, chapterId, versions, a, b, headEnabled,
       returnPlace: compareReturnPlace(chapterTitle.current, currentBlock(live.view)),
-      scrollTop: textRegion.current.scrollTop };
+      scrollTop: textRegion.current.scrollTop, opening: { view: live.view, doc, selection } };
     sessionRef.current = next;
     setSession(next);
     setHistoryOpen(false);
@@ -215,21 +223,35 @@ function MountedShell({ tree }: { tree: SeriesTree }) {
   useLayoutEffect(() => {
     if (session) {
       if (textRegion.current) textRegion.current.scrollTop = 0;
-      const target = session.headEnabled ? '[data-part="heading"]' : '[data-part="compare-back"]';
-      pageHost.current?.querySelector<HTMLElement>(target)?.focus({ preventScroll: true });
+      pageHost.current?.querySelector<HTMLButtonElement>('[data-part="compare-back"]')?.focus({ preventScroll: true });
       return;
     }
     const back = returning.current;
     returning.current = null;
     if (!back || back.session.chapterId !== openChapterIdRef.current) return;
-    if (textRegion.current) textRegion.current.scrollTop = back.session.scrollTop;
-    if (!back.focusEditor) return;
+    const room = textRegion.current;
+    if (!back.focusEditor) {
+      if (room) room.scrollTop = back.session.scrollTop;
+      return;
+    }
     const current = editorRef.current;
-    if (current?.chapterId === back.session.chapterId && !current.view.isDestroyed && current.view.dom.isConnected) {
-      current.view.focus();
+    if (current?.chapterId === back.session.chapterId && !current.view.isDestroyed &&
+        current.view.dom.isConnected && room?.contains(current.view.dom)) {
+      const { view } = current;
+      const { opening } = back.session;
+      const { doc, selection, storedMarks } = view.state;
+      if (view === opening.view && doc === opening.doc && !current.composing && !view.composing &&
+          !selection.eq(opening.selection)) {
+        const tr = view.state.tr.setSelection(opening.selection).setMeta("addToHistory", false);
+        const caret = opening.selection instanceof TextSelection ? opening.selection.$cursor : null;
+        if (caret && storedMarks !== null) tr.setStoredMarks(caret.parent.type.allowedMarks(storedMarks));
+        view.dispatch(tr);
+      }
+      view.focus();
     } else {
       historyDoor.current?.focus({ preventScroll: true });
     }
+    if (room) room.scrollTop = back.session.scrollTop;
   }, [session]);
 
   const pageOwnsText = useCallback(() => sessionRef.current !== null || settingsSessionRef.current !== null, []);

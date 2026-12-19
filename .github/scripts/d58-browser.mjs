@@ -282,7 +282,7 @@ try {
       await native(run.page,button);
       const first=await within(run.page.evaluate(()=>window.d58First),"first committed Compare Page and animations");
       assert.deepEqual([first.nodes,first.markers,first.headingFocused,first.backFocused,first.unchangedDraft],
-        [1,baseline?0:1,baseline||kind!=="saved",!baseline&&kind==="saved",true]);
+        [1,baseline?0:1,baseline,!baseline,true]);
       return {host:run.compare(),from,first};
     }
 
@@ -296,7 +296,7 @@ try {
         const original=await host.elementHandle();
         // Admission focus was already checked on the first committed frame.
         // Use the same focus target on both builds for the inherited drawing comparison.
-        if (!baseline && spec.kind==="saved") await part(host,"heading").focus();
+        if (!baseline) await part(host,"heading").focus();
         const loading=await drawing(host);
         assert.equal(loading.parity.draftHidden,true);
         assert.equal(loading.parity.draftCount,1);
@@ -515,7 +515,7 @@ try {
         assert.ok(await sameNode(fresh.host,arrival));
         assert.equal(await fresh.host.getByRole("region",{name:"Text A"}).textContent(),rawA);
         assert.equal(await fresh.host.getByRole("region",{name:"Text B"}).textContent(),headCopy);
-        assert.ok(await focused(part(fresh.host,"heading")));
+        assert.ok(await focused(part(fresh.host,"compare-back")));
         assert.deepEqual(stale.phase(fresh.from),stale.pairs.head);
         await time(stale.page,200);
         assertRails(await drawing(fresh.host),"light",200);
@@ -543,7 +543,7 @@ try {
             const screenshot=output.replace(/\.json$/,"")+"-"+kind+"-"+(title?"named":"unnamed")+".png";
             await host.screenshot({path:screenshot,animations:"disabled"});
             reports.naturalLabels.push({kind,title,visible:await back.innerText(),accessible:expected,box,screenshot});
-            assert.ok(await focused(kind==="saved"?back:part(host,"heading")));
+            assert.ok(await focused(labelMode==="candidate"||kind==="saved"?back:part(host,"heading")));
             run.release();
           } finally {run.release();await run.context.close();}
         }
@@ -556,6 +556,12 @@ try {
               const host=run.compare(), back=part(host,"compare-back");
               const expected=title===null?"Back to text":`Back to ${title}, paragraph 2`;
               await host.getByRole("button",{name:expected,exact:true}).waitFor();
+              const natural=await back.evaluate(el=>{
+                const r=el.getBoundingClientRect();
+                return {active:el===document.activeElement,focusVisible:el.matches(":focus-visible"),
+                  box:[r.x,r.y,r.width,r.height]};
+              });
+              assert.ok(natural.active&&natural.focusVisible,"actual admission focuses the one native Back before releasing reads");
               if(state!=="held")run.release();
               if(state==="ready")await host.getByRole("region",{name:"Text B"}).waitFor();
               else if(state==="failed"){
@@ -672,17 +678,89 @@ try {
               assert.deepEqual([raw.active,raw.outline,raw.transition],[equal.active,equal.outline,equal.transition]);
               assert.equal(await back.innerText(),expected);
               if(zoom) {
-                const screen=output.replace(/\.json$/,"")+"-zoom-"+spec.theme+".png";
+                const screen=output.replace(/\.json$/,"")+"-zoom-"+(kind==="head"?"head-":"")+spec.theme+".png";
                 execFileSync("scrot",[screen],{timeout:5000});
                 zoom.screen=screen;
               }
-              return {spec,visible:expected,visual,raw,equal,zoom};
+              return {spec,visible:expected,natural,visual,raw,equal,zoom};
             } finally {
               if(spec.zoomWindow)execFileSync("xdotool",["key","--clearmodifiers","ctrl+0"],{timeout:5000});
               run.release();
               await run.context.close();
             }
           }
+          async function nativeReturn(kind, close) {
+            const run=await mount({kind,title:"River Gate",width:1360});
+            try {
+              const {page,editor}=run;
+              const room=page.locator('[data-region="text"]');
+              // Pure browser fixture: provide reviewable nonzero scroll by
+              // extending the existing Draft region, without editing Draft.
+              await editor.evaluate(el=>{el.style.minBlockSize="1300px";});
+              await editor.locator(":scope > p").nth(1).click();
+              await page.keyboard.press("End");
+              for(let i=0;i<4;i++)await page.keyboard.press("Shift+ArrowLeft");
+              const inspect=()=>editor.evaluate(el=>{
+                const s=getSelection(), paragraphs=[...el.querySelectorAll(":scope > p")];
+                const para=n=>paragraphs.findIndex(p=>n&&p.contains(n));
+                return {anchor:[para(s.anchorNode),s.anchorOffset],head:[para(s.focusNode),s.focusOffset],
+                  html:el.innerHTML,text:el.textContent,editable:document.activeElement===el,
+                  scroll:el.closest('[data-region="text"]').scrollTop};
+              });
+              await room.evaluate(el=>{el.scrollTop=31;});
+              const before=await inspect();
+              assert.equal(before.editable,true);
+              assert.deepEqual([before.anchor[0],before.head[0]],[1,1]);
+              assert.equal(before.anchor[1]-before.head[1],4);
+              assert.equal(before.scroll,31);
+              const saved=await editor.elementHandle();
+              assert.ok(saved);
+              const launchButton=await run.selection(kind);
+              await native(page,launchButton);
+              const host=run.compare(), back=part(host,"compare-back");
+              await back.waitFor();
+              assert.ok(await focused(back),"actual keyboard admission before replies");
+              assert.equal(await room.evaluate(el=>el.scrollTop),0);
+              await page.waitForFunction(()=>Boolean(document.querySelector('[data-surface="compare"][data-state="loading"]')));
+              run.release();
+              await host.getByRole("region",{name:"Text B"}).waitFor();
+              assert.ok(await focused(back),"settlement cannot change the sole actual Back focus");
+              if(close==="Back")await back.click();else await page.keyboard.press("Escape");
+              await host.waitFor({state:"detached"});
+              const after=await inspect();
+              assert.ok(await sameNode(editor,saved));
+              assert.deepEqual(after,before);
+              assert.ok(run.calls.every(([method])=>method==="GET"));
+              return {kind,close,opening:[before.anchor,before.head],returned:[after.anchor,after.head],
+                sameEditable:true,htmlUnchanged:after.html===before.html,textUnchanged:after.text===before.text,
+                scroll:[before.scroll,after.scroll],editorFocused:after.editable,writes:[]};
+            } finally {run.release();await run.context.close();}
+          }
+          reports.d62NativeReturns=[];
+          for(const kind of ["saved","head"])for(const close of ["Back","Escape"])
+            reports.d62NativeReturns.push(await nativeReturn(kind,close));
+
+          reports.d62RetryFocus=[];
+          for(const kind of ["saved","head"]){
+            const run=await mount({kind,title:"River Gate",mode:"failed"});
+            try{
+              await native(run.page,await run.selection(kind));
+              const host=run.compare(), back=part(host,"compare-back");
+              await back.waitFor();
+              assert.ok(await focused(back));
+              run.release();
+              const retry=part(host,"try-again");
+              await retry.waitFor();
+              assert.ok(await focused(back));
+              await native(run.page,retry);
+              const heading=part(host,"heading");
+              assert.ok(await focused(heading),"explicit native retry must still focus the heading");
+              await host.getByRole("region",{name:"Text B"}).waitFor();
+              assert.ok(await focused(heading),"settlement after retry cannot refocus Back");
+              reports.d62RetryFocus.push({kind,admission:"compare-back",retry:"heading",ready:"heading"});
+            } finally {run.release();await run.context.close();}
+          }
+
           reports.d61Design=[];
           const long="River Gate along the old passage beyond the courtyard and under the evening stars ".repeat(2).trim();
           for(const [kind,states] of [["saved",["held","failed","singleton","ready"]],["head",["held","failed","ready"]]])
@@ -697,6 +775,10 @@ try {
           }
           for(const theme of Object.keys(themes))for(const media of [{reducedMotion:"reduce"},{forcedColors:"active"}]){
             reports.d61Design.push(await designCase({kind:"saved",state:"held",title:long,theme,media,zoomWindow:nativeZoom&&media.reducedMotion==="reduce"}));
+          }
+          reports.d62HeadFocusDesign=[];
+          for(const theme of Object.keys(themes))for(const media of [{reducedMotion:"reduce"},{forcedColors:"active"}]){
+            reports.d62HeadFocusDesign.push(await designCase({kind:"head",state:"held",title:long,theme,media,zoomWindow:nativeZoom&&media.reducedMotion==="reduce"}));
           }
         }
       } else {

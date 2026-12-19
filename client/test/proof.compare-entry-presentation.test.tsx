@@ -71,7 +71,7 @@ test("AXB-0467 BC58-3: abandoned saved responses do not take the fresh head Page
   fresh.focus();
   const nextStart = calls.length;
   fireEvent.click(fresh);
-  const current = target(), heading = screen.getByRole("heading", { name: "Compare versions and Draft head" });
+  const current = target(), currentBack = screen.getByRole("button", { name: "Back to Ashfall, paragraph 1" });
   expect(current).not.toBeNull();
   expect(current).not.toBe(old);
   await screen.findByRole("region", { name: "Text A" });
@@ -83,7 +83,7 @@ test("AXB-0467 BC58-3: abandoned saved responses do not take the fresh head Page
     [admittedReads(start, end), admittedReads(nextStart)], writeTrace()];
   expect(current?.isConnected).toBe(true);
   expect(target()).toBe(current);
-  expect(k).toEqual([current, 1, rawV1, head, heading, [savedPair, headPair], []]);
+  expect(k).toEqual([current, 1, rawV1, head, currentBack, [savedPair, headPair], []]);
   const beforeBack = calls.length;
   fireEvent.click(part(current!, "compare-back"));
   const returned = liveView(ui.container);

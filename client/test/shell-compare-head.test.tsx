@@ -39,7 +39,7 @@ test("AXB-0210 AC1/AC4 same mounted Draft, backwards selection, history and scro
   main.scrollTop = 73;
   const launch = await entry(ui.container);
   fireEvent.click(launch);
-  expect(heading()).toHaveFocus();
+  expect(screen.getByRole("button", { name: "Back to Ashfall, paragraph 1" })).toHaveFocus();
   expect(draftHost).toHaveAttribute("hidden");
   expect(page()).toHaveClass("ax-compare-host", "ax-leaf");
   expect(page()?.firstElementChild).toHaveClass("ax-compare-host__header");
@@ -50,7 +50,9 @@ test("AXB-0210 AC1/AC4 same mounted Draft, backwards selection, history and scro
   expect(screen.getByRole("region", { name: "Text B" }).textContent).toBe(head);
   const back = screen.getByRole("button", { name: "Back to Ashfall, paragraph 1" });
   expect(back).toHaveClass("ax-compare-host__back");
-  main.scrollTop = 19; fireEvent.click(back);
+  act(() => view.dispatch(view.state.tr.setSelection(TextSelection.create(doc, 4))));
+  main.scrollTop = 19;
+  fireEvent.keyDown(back, { key: "Escape" });
   expect(page()).toBeNull(); expect(draftHost).not.toHaveAttribute("hidden");
   expect(main.scrollTop).toBe(73);
   expect(liveView(ui.container)).toBe(view);
