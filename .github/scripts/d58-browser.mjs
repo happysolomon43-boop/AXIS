@@ -582,6 +582,18 @@ try {
               await part(host,"heading").focus();
               await run.page.keyboard.press("Shift+Tab");
               assert.ok(await focused(back));
+              // Browser zoom can put the previous pointer over the enlarged
+              // Back control. Measure the resting focus style with the pointer
+              // in a verified, separate viewport location.
+              const park=await back.evaluate(el=>{
+                const x=1,y=innerHeight-2,hit=document.elementFromPoint(x,y);
+                if(!hit||el.contains(hit))throw Error("No pointer location clear of native Back");
+                return {x,y};
+              });
+              await run.page.mouse.move(park.x,park.y);
+              await run.page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>resolve(null))));
+              assert.equal(await back.evaluate(el=>el.matches(":hover")),false,"resting Back must not be hovered after focus or zoom");
+              assert.ok(await focused(back));
               const visual=await back.evaluate(el=>{
                 const c=getComputedStyle(el), box=el.getBoundingClientRect(), root=document.documentElement;
                 const node=[...el.childNodes].find(n=>n.nodeType===Node.TEXT_NODE&&n.textContent.trim());
@@ -635,9 +647,11 @@ try {
               if(spec.testHover){
                 assert.ok(!visual.coarse&&!zoom,"native hover fixture has a fine pointer and reachable viewport");
                 await back.hover();
+                assert.equal(await back.evaluate(el=>el.matches(":hover")),true,"native Back genuinely hovered");
                 visual.hoverUnderline=await back.evaluate(el=>getComputedStyle(el).textDecorationThickness);
                 assert.equal(visual.hoverUnderline,"2px");
-                await run.page.mouse.move(0,0);
+                await run.page.mouse.move(park.x,park.y);
+                assert.equal(await back.evaluate(el=>el.matches(":hover")),false,"native Back no longer hovered");
                 assert.equal(await back.evaluate(el=>getComputedStyle(el).textDecorationThickness),"1px");
                 assert.ok(await focused(back));
               }
