@@ -195,3 +195,81 @@ export async function getOwnedCurrentChapterText(
   );
   return rows[0]?.content ?? null;
 }
+
+export type CurrentTextScope =
+  | { kind: "chapter"; chapter_id: string }
+  | { kind: "book-drafts"; book_id: string }
+  | { kind: "book"; book_id: string }
+  | { kind: "series" };
+
+export type CurrentTextScopeSource = {
+  book_id: string;
+  chapter_id: string;
+  selection: CurrentChapterTextSelection;
+};
+
+type CurrentScopeRow =
+  | { book_id: null; chapter_id: null; source_kind: null; version_id: null; draft_revision: null }
+  | { book_id: string; chapter_id: string; source_kind: "draft"; version_id: string; draft_revision: number }
+  | { book_id: string; chapter_id: string; source_kind: "book"; version_id: string; draft_revision: null };
+
+export async function getOwnedCurrentTextScope(
+  pool: Pool, ownerId: string, seriesId: string, scope: CurrentTextScope,
+): Promise<CurrentTextScopeSource[] | null> {
+  const values = [seriesId, ownerId];
+  let targetJoin = "";
+  let chapterFilter = "";
+  if (scope.kind === "chapter") {
+    targetJoin = "JOIN books tb ON tb.series_id = s.id JOIN chapters tc ON tc.book_id = tb.id AND tc.id = $3";
+    chapterFilter = "AND c.id = $3";
+    values.push(scope.chapter_id);
+  } else if (scope.kind === "book" || scope.kind === "book-drafts") {
+    targetJoin = "JOIN books tb ON tb.series_id = s.id AND tb.id = $3";
+    chapterFilter = "AND b.id = $3";
+    values.push(scope.book_id);
+  }
+  const bookBranch = scope.kind === "book-drafts" ? "" : `
+         UNION ALL
+         SELECT 'book', v.id, NULL, 1
+         FROM LATERAL (
+           SELECT a.version_id FROM chapter_active a
+           WHERE a.chapter_id = c.id AND a.series_id = s.id
+           ORDER BY a.since_l DESC LIMIT 1
+         ) active
+         JOIN chapter_versions v ON v.id = active.version_id AND v.chapter_id = c.id AND v.series_id = s.id`;
+  const { rows } = await pool.query<CurrentScopeRow>(
+    `SELECT src.book_id, src.chapter_id, src.source_kind, src.version_id, src.draft_revision
+     FROM series s
+     ${targetJoin}
+     LEFT JOIN LATERAL (
+       SELECT b.id AS book_id, c.id AS chapter_id, b.ordinal AS book_ordinal,
+              c.order_key AS chapter_order_key, coord.source_kind, coord.version_id,
+              coord.draft_revision, coord.layer_order
+       FROM books b
+       JOIN chapters c ON c.book_id = b.id
+       JOIN LATERAL (
+         SELECT 'draft' AS source_kind, v.id AS version_id, d.revision AS draft_revision, 0 AS layer_order
+         FROM chapter_drafts d
+         JOIN chapter_versions v ON v.id = d.base_version AND v.chapter_id = c.id AND v.series_id = s.id
+         WHERE d.chapter_id = c.id AND d.revision >= 1
+         ${bookBranch}
+       ) coord ON TRUE
+       WHERE b.series_id = s.id ${chapterFilter}
+     ) src ON TRUE
+     WHERE s.id = $1 AND s.owner_id = $2
+     ORDER BY src.book_ordinal ASC, src.book_id COLLATE "C" ASC,
+              src.chapter_order_key COLLATE "C" ASC, src.chapter_id COLLATE "C" ASC,
+              src.layer_order ASC`,
+    values,
+  );
+  if (rows.length === 0) return null;
+  const sources: CurrentTextScopeSource[] = [];
+  for (const row of rows) {
+    if (row.source_kind === null) continue;
+    const selection: CurrentChapterTextSelection = row.source_kind === "draft"
+      ? { kind: "draft", base_version_id: row.version_id, revision: row.draft_revision }
+      : { kind: "book", version_id: row.version_id };
+    sources.push({ book_id: row.book_id, chapter_id: row.chapter_id, selection });
+  }
+  return sources;
+}
