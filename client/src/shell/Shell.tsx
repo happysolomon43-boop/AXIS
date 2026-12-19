@@ -14,9 +14,10 @@ import type { SeriesTree } from "../api/types";
 import { Binder } from "../binder/Binder";
 import type { ToolbarPullBackPort } from "../binder/BookGroup";
 import { copy } from "../copy";
-import { compareReturnCaption, compareReturnPlace, type ReturnPlace } from "../history/compareReturnPlace";
+import { CompareBack } from "../history/CompareBack";
+import { compareReturnPlace, type ReturnPlace } from "../history/compareReturnPlace";
 import { Draft } from "../draft/Draft";
-import { AxisMark, BinderGlyph, ChevronGlyph } from "../glyphs";
+import { AxisMark, BinderGlyph } from "../glyphs";
 import { ComparePage, type CompareChoice } from "../history/ComparePage";
 import { chooseCompareHeadPair } from "../history/comparePair";
 import { versionId } from "../api/validation";
@@ -527,19 +528,8 @@ function MountedShell({ tree }: { tree: SeriesTree }) {
             event.preventDefault();
             closeCompare(true);
           }}>
-          {(() => {
-            const { full, compact } = compareReturnCaption(session.returnPlace);
-            return <div className="ax-compare-host__header" data-return-caption={compact ? "named" : undefined}>
-              <button type="button" data-part="compare-back" className="ax-compare-host__back" aria-label={full} onClick={() => closeCompare(true)}>
-                <ChevronGlyph direction="left" size={16} />
-                {compact ? <>
-                  <span data-part="compare-back-full">{full}</span>
-                  <span data-part="compare-back-compact">{compact.action}</span>
-                </> : full}
-              </button>
-              {compact && <span data-part="compare-back-context" aria-hidden="true">{compact.chapter}</span>}
-            </div>;
-          })()}
+          <CompareBack place={session.returnPlace} theme={appearance.theme} profile={appearance.profile}
+            size={appearancePreference.size} onReturn={() => closeCompare(true)} />
           <ComparePage key={session.launch} chapterId={session.chapterId} versions={session.versions} a={session.a} b={session.b} headEnabled={session.headEnabled} />
         </div>}
         {settingsSession?.mode === "settings" && <SettingsPage chapterTitle={settingsSession.anchor.title}
