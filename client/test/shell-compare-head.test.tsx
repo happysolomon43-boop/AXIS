@@ -48,7 +48,7 @@ test("AXB-0210 AC1/AC4 same mounted Draft, backwards selection, history and scro
   expect(screen.queryByRole("textbox", { name: "Chapter text" })).toBeNull();
   await screen.findByRole("region", { name: "Text B" });
   expect(screen.getByRole("region", { name: "Text B" }).textContent).toBe(head);
-  const back = screen.getByRole("button", { name: /^Back to text/ });
+  const back = screen.getByRole("button", { name: "Back to Ashfall, paragraph 1" });
   expect(back).toHaveClass("ax-compare-host__back");
   main.scrollTop = 19; fireEvent.click(back);
   expect(page()).toBeNull(); expect(draftHost).not.toHaveAttribute("hidden");

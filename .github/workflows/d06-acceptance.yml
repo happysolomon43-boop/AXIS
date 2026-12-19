@@ -228,6 +228,37 @@ jobs:
             ${{ runner.temp }}/d58-candidate.json
           if-no-files-found: ignore
 
+      - name: D61 native Compare return labels
+        env:
+          AXIS_BROWSER_MODULE: ${{ runner.temp }}/axis-browser/node_modules/playwright/index.mjs
+          AXIS_D58_FIXTURE: ${{ runner.temp }}/d61-label-fixture.json
+        run: |
+          git fetch --no-tags --depth=1 origin 46c801b1973b3a43172b370ed33a8b9c84781c33
+          git worktree add --detach "$RUNNER_TEMP/axis-d61-before" 46c801b1973b3a43172b370ed33a8b9c84781c33
+          test "$(git -C "$RUNNER_TEMP/axis-d61-before" rev-parse HEAD^{tree})" = 2bd266f0485c988dbdaedd44d079c54ee105acb8
+          npm --prefix "$RUNNER_TEMP/axis-d61-before/client" ci --no-audit --no-fund
+          npm --prefix "$RUNNER_TEMP/axis-d61-before/server" ci --no-audit --no-fund
+          npm --prefix "$RUNNER_TEMP/axis-d61-before/client" run build
+          npm --prefix "$RUNNER_TEMP/axis-d61-before/server" run build
+          script="$GITHUB_WORKSPACE/.github/scripts/d58-browser.mjs"
+          (cd "$RUNNER_TEMP/axis-d61-before" && AXIS_D61_LABEL_MODE=predecessor AXIS_D58_OUTPUT="$RUNNER_TEMP/d61-before.json" node "$script")
+          xvfb-run -a -s '-screen 0 1600x1000x24' bash -ec '
+            openbox > "$RUNNER_TEMP/d61-openbox.log" 2>&1 &
+            wm=$!
+            trap "kill $wm 2>/dev/null || true" EXIT
+            AXIS_D61_LABEL_MODE=candidate AXIS_D61_NATIVE_ZOOM=1 AXIS_D58_OUTPUT="$RUNNER_TEMP/d61-after.json" node "$GITHUB_WORKSPACE/.github/scripts/d58-browser.mjs"
+          '
+      - name: Retain D61 native label evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: d61-compare-native-labels
+          path: |
+            ${{ runner.temp }}/d61-before.*
+            ${{ runner.temp }}/d61-after.*
+            ${{ runner.temp }}/d61-*.png
+          if-no-files-found: error
+
       - name: D59 native Draft Full-screen and controlled rendering
         env:
           AXIS_BROWSER_MODULE: ${{ runner.temp }}/axis-browser/node_modules/playwright/index.mjs

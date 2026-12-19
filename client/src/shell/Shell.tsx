@@ -14,6 +14,7 @@ import type { SeriesTree } from "../api/types";
 import { Binder } from "../binder/Binder";
 import type { ToolbarPullBackPort } from "../binder/BookGroup";
 import { copy } from "../copy";
+import { compareReturnPlace, type ReturnPlace } from "../history/compareReturnPlace";
 import { Draft } from "../draft/Draft";
 import { AxisMark, BinderGlyph, ChevronGlyph } from "../glyphs";
 import { ComparePage, type CompareChoice } from "../history/ComparePage";
@@ -43,7 +44,7 @@ type CompareSession = {
   a: string;
   b: string | null;
   headEnabled: boolean;
-  backLabel: string;
+  returnPlace: ReturnPlace;
   scrollTop: number;
 };
 
@@ -188,7 +189,7 @@ function MountedShell({ tree }: { tree: SeriesTree }) {
       || (headEnabled && pendingRestores.current.has(chapterId))) return false;
 
     const next = { launch: ++launch.current, chapterId, versions, a, b, headEnabled,
-      backLabel: `Back to text · Chapter ${chapterId} · block ${currentBlock(live.view)}`,
+      returnPlace: compareReturnPlace(chapterTitle.current, currentBlock(live.view)),
       scrollTop: textRegion.current.scrollTop };
     sessionRef.current = next;
     setSession(next);
@@ -507,7 +508,9 @@ function MountedShell({ tree }: { tree: SeriesTree }) {
           <div className="ax-compare-host__header">
             <button type="button" data-part="compare-back" className="ax-compare-host__back" onClick={() => closeCompare(true)}>
               <ChevronGlyph direction="left" size={16} />
-              {session.backLabel}
+              {session.returnPlace.kind === "named"
+                ? copy["compare.returnNamed"](session.returnPlace.title, session.returnPlace.paragraph)
+                : copy["compare.returnUnknown"]}
             </button>
           </div>
           <ComparePage key={session.launch} chapterId={session.chapterId} versions={session.versions} a={session.a} b={session.b} headEnabled={session.headEnabled} />
