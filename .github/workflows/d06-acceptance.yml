@@ -250,7 +250,25 @@ jobs:
           npm --prefix "$RUNNER_TEMP/axis-d63-d62/client" run build
           npm --prefix "$RUNNER_TEMP/axis-d63-d62/server" run build
           (cd "$RUNNER_TEMP/axis-d63-d62" && AXIS_D61_LABEL_MODE=d62 AXIS_D58_OUTPUT="$RUNNER_TEMP/d63-d62-before.json" node "$script")
-          xvfb-run -a -s '-screen 0 1600x1000x24' bash -ec '
+          git fetch --no-tags --depth=1 origin 9ae35dcc1b4508941b42e7584d9f8cc194e95ba1
+          git worktree add --detach "$RUNNER_TEMP/axis-d64-d63" 9ae35dcc1b4508941b42e7584d9f8cc194e95ba1
+          test "$(git -C "$RUNNER_TEMP/axis-d64-d63" rev-parse HEAD^{tree})" = e4c09a150599df0fa028d510c31e515ce5797ca4
+          npm --prefix "$RUNNER_TEMP/axis-d64-d63/client" ci --no-audit --no-fund
+          npm --prefix "$RUNNER_TEMP/axis-d64-d63/server" ci --no-audit --no-fund
+          npm --prefix "$RUNNER_TEMP/axis-d64-d63/client" run build
+          npm --prefix "$RUNNER_TEMP/axis-d64-d63/server" run build
+          (cd "$RUNNER_TEMP/axis-d64-d63" && AXIS_D61_LABEL_MODE=d64pair AXIS_D58_OUTPUT="$RUNNER_TEMP/d64-pair-d63.json" node "$script")
+          AXIS_D61_LABEL_MODE=d64pair AXIS_D58_OUTPUT="$RUNNER_TEMP/d64-pair-candidate.json" node "$script"
+          node --input-type=module -e 'import assert from "node:assert/strict"; import {readFileSync} from "node:fs";
+            const [old,current]=process.argv.slice(1).map(p=>JSON.parse(readFileSync(p)));
+            assert.equal(old.chromium,current.chromium);
+            for(const report of [old,current]){
+              assert.equal(report.error,undefined);
+              assert.deepEqual([report.d64Pair.controlled.length,report.d64Pair.raw.length],[28,18]);
+            }
+            assert.deepEqual(old.d64Pair,current.d64Pair);' \
+            "$RUNNER_TEMP/d64-pair-d63.json" "$RUNNER_TEMP/d64-pair-candidate.json"
+          xvfb-run -a -s '-screen 0 2200x1100x24' bash -ec '
             openbox > "$RUNNER_TEMP/d61-openbox.log" 2>&1 &
             wm=$!
             trap "kill $wm 2>/dev/null || true" EXIT
@@ -272,6 +290,7 @@ jobs:
           path: |
             ${{ runner.temp }}/d61-before.*
             ${{ runner.temp }}/d63-d62-before.json
+            ${{ runner.temp }}/d64-pair-*.json
             ${{ runner.temp }}/d61-after.*
             ${{ runner.temp }}/d61-*.png
           if-no-files-found: error
