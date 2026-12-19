@@ -273,3 +273,20 @@ export async function getOwnedCurrentTextScope(
   }
   return sources;
 }
+
+export type CurrentScopedTextOutcome =
+  | { source: CurrentTextScopeSource; status: "read"; text: string }
+  | { source: CurrentTextScopeSource; status: "unavailable" };
+
+export async function readOwnedCurrentTextScope(
+  pool: Pool, ownerId: string, seriesId: string, scope: CurrentTextScope,
+): Promise<CurrentScopedTextOutcome[] | null> {
+  const sources = await getOwnedCurrentTextScope(pool, ownerId, seriesId, scope);
+  if (sources === null || sources.length === 0) return sources as null | [];
+  const outcomes: CurrentScopedTextOutcome[] = [];
+  for (const source of sources) {
+    const text = await getOwnedCurrentChapterText(pool, ownerId, seriesId, source.chapter_id, source.selection);
+    outcomes.push(text === null ? { source, status: "unavailable" } : { source, status: "read", text });
+  }
+  return outcomes;
+}
