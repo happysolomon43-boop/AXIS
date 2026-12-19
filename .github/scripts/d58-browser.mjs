@@ -1148,13 +1148,50 @@ try {
                   header.style.paddingInlineEnd=paddingEnd+"px";
                   return {outer,retained,fixed,fraction,targetContent,paddingEnd};
                 });
-                const nofit=await assertCaption(back,title,3);
-                assert.equal(nofit.actual,nofit.full);
-                assert.ok(nofit.budget>0&&Math.abs(nofit.budget-4)<0.05&&
-                  nofit.fullWidth>nofit.budget&&Number.isFinite(nofit.minimumCandidateWidth)&&
-                  nofit.minimumCandidateWidth>nofit.budget,JSON.stringify({laboratory,nofit}));
-                assert.ok(new Set(nofit.lines.map(line=>line.top)).size>1,"full no-fit caption actually wraps");
-                await host.evaluate(el=>el.firstElementChild.style.removeProperty("padding-inline-end"));
+                laboratory.feedback=[];
+                let nofit;
+                try {
+                  // Applying the lab constraint can create vertical overflow and
+                  // change the room's available inline size. Calibrate against
+                  // the actual laid-out text capacity, not the original header.
+                  let stable=0;
+                  for(let i=0;i<6;i++){
+                    await host.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+                    const receipt=await captionReceipt(back,title,3);
+                    const geometry=await host.evaluate(el=>{
+                      const h=el.firstElementChild, room=el.closest('[data-region="text"]');
+                      return {host:el.getBoundingClientRect().width,header:h.getBoundingClientRect().width,
+                        room:room.getBoundingClientRect().width,roomClient:room.clientWidth,
+                        roomHeight:room.clientHeight,roomScrollHeight:room.scrollHeight,
+                        paddingEnd:parseFloat(getComputedStyle(h).paddingInlineEnd),dpr:devicePixelRatio};
+                    });
+                    const budget=receipt.budget;
+                    laboratory.feedback.push({budget,...geometry});
+                    assert.ok(Number.isFinite(budget),JSON.stringify(laboratory));
+                    if(Math.abs(budget-4)<0.05){
+                      if(++stable===2)break;
+                      continue;
+                    }
+                    stable=0;
+                    const next=geometry.paddingEnd+(budget-4)/laboratory.fraction;
+                    assert.ok(Number.isFinite(next)&&next>0&&next<geometry.header,JSON.stringify(laboratory));
+                    await host.evaluate((el,padding)=>{el.firstElementChild.style.paddingInlineEnd=padding+"px";},next);
+                  }
+                  assert.equal(stable,2,JSON.stringify(laboratory));
+                  nofit=await assertCaption(back,title,3);
+                  assert.equal(nofit.actual,nofit.full);
+                  assert.ok(nofit.budget>0&&Math.abs(nofit.budget-4)<0.05&&
+                    nofit.fullWidth>nofit.budget&&Number.isFinite(nofit.minimumCandidateWidth)&&
+                    nofit.minimumCandidateWidth>nofit.budget,JSON.stringify({laboratory,nofit}));
+                  assert.ok(new Set(nofit.lines.map(line=>line.top)).size>1,"full no-fit caption actually wraps");
+                } finally {
+                  const inlineEnd=await host.evaluate(el=>{
+                    const style=el.firstElementChild.style;
+                    style.removeProperty("padding-inline-end");
+                    return style.getPropertyValue("padding-inline-end");
+                  });
+                  assert.equal(inlineEnd,"");
+                }
                 const wideScreen=output.replace(/\.json$/,`-zoom-d64-${kind}-${variant}.png`);
                 await assertCaption(back,title,3);
                 execFileSync("scrot",[wideScreen],{timeout:5000});
