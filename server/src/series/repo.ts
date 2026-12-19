@@ -106,3 +106,51 @@ export async function getSeriesTree(
   );
   return { series, books };
 }
+
+export type CurrentTextSourcePointer = {
+  book_id: string;
+  chapter_id: string;
+  draft_base_version_id: string | null;
+  draft_revision: number | null;
+  latest_version_id: string | null;
+  active_book_version_id: string | null;
+};
+
+type OwnedPointerRow = {
+  [K in keyof CurrentTextSourcePointer]: CurrentTextSourcePointer[K] | null;
+};
+
+function isChapterPointer(row: OwnedPointerRow): row is CurrentTextSourcePointer {
+  return row.chapter_id !== null;
+}
+
+export async function getOwnedCurrentTextSourcePointers(
+  pool: Pool,
+  ownerId: string,
+  seriesId: string,
+): Promise<CurrentTextSourcePointer[] | null> {
+  const { rows } = await pool.query<OwnedPointerRow>(
+    `SELECT b.id AS book_id, c.id AS chapter_id,
+            d.base_version AS draft_base_version_id, d.revision AS draft_revision,
+            latest.id AS latest_version_id, active.version_id AS active_book_version_id
+     FROM series s
+     LEFT JOIN books b ON b.series_id = s.id
+     LEFT JOIN chapters c ON c.book_id = b.id
+     LEFT JOIN chapter_drafts d ON d.chapter_id = c.id
+     LEFT JOIN LATERAL (
+       SELECT v.id FROM chapter_versions v
+       WHERE v.chapter_id = c.id AND v.series_id = s.id
+       ORDER BY v.version_no DESC LIMIT 1
+     ) latest ON TRUE
+     LEFT JOIN LATERAL (
+       SELECT a.version_id FROM chapter_active a
+       WHERE a.chapter_id = c.id AND a.series_id = s.id
+       ORDER BY a.since_l DESC LIMIT 1
+     ) active ON TRUE
+     WHERE s.id = $1 AND s.owner_id = $2
+     ORDER BY b.ordinal ASC, b.id COLLATE "C" ASC,
+              c.order_key COLLATE "C" ASC, c.id COLLATE "C" ASC`,
+    [seriesId, ownerId],
+  );
+  return rows.length === 0 ? null : rows.filter(isChapterPointer);
+}
