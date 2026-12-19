@@ -571,7 +571,7 @@ try {
         const inset=c=>["paddingLeft","paddingRight","borderLeftWidth","borderRightWidth"]
           .reduce((sum,key)=>sum+parseFloat(c[key]),0);
         const fit=parseFloat(getComputedStyle(host).width);
-        let expected=full,budget=null,fullWidth=null,chosenWidth=null,lines=[];
+        let expected=full,budget=null,fullWidth=null,chosenWidth=null,minimumCandidateWidth=null,lines=[];
         if(slot && innerWidth<760) expected="Back";
         else if(slot && fit>759){
           budget=(header.getBoundingClientRect().width-inset(hc))*.4-
@@ -594,6 +594,7 @@ try {
               for(let k=clusters.length-1;k>=2;k--){
                 const next=`Back to ${clusters.slice(0,Math.ceil(k/2)).join("")}…${clusters.slice(-Math.floor(k/2)).join("")}, paragraph ${paragraph}`;
                 const width=measure(next);
+                minimumCandidateWidth=Math.min(minimumCandidateWidth??Infinity,width);
                 if(width<=budget){expected=next;chosenWidth=width;break;}
               }
             }
@@ -602,7 +603,7 @@ try {
           const box=slot.getBoundingClientRect();
           lines=Array.from(range.getClientRects(),r=>({top:r.top,left:r.left,right:r.right,contained:r.left>=box.left-.1&&r.right<=box.right+.1}));
         }
-        return {full,expected,actual:el.innerText,fit,budget,fullWidth,chosenWidth,lines,width:innerWidth};
+        return {full,expected,actual:el.innerText,fit,budget,fullWidth,chosenWidth,minimumCandidateWidth,lines,width:innerWidth};
       },{title,paragraph});
     }
     async function assertCaption(back,title,paragraph) {
@@ -1132,10 +1133,26 @@ try {
                   assert.ok(raw.lines.length>0&&new Set(raw.lines.map(r=>r.top)).size===1&&raw.lines.every(r=>r.contained));
                 } else assert.equal(raw.actual,raw.full);
                 // Separate deliberately constrained laboratory no-fit from natural zoom.
-                await host.evaluate(el=>{el.firstElementChild.style.paddingInlineEnd="calc(100% - 70px)";});
+                const laboratory=await host.evaluate(el=>{
+                  const header=el.firstElementChild, hs=getComputedStyle(header);
+                  const button=header.querySelector('[data-part="compare-back"]'), bs=getComputedStyle(button);
+                  const max=bs.maxInlineSize, fraction=max.endsWith("%")?parseFloat(max)/100:NaN;
+                  const buttonInsets=["paddingInlineStart","paddingInlineEnd","borderInlineStartWidth","borderInlineEndWidth"]
+                    .reduce((sum,field)=>sum+parseFloat(bs[field]),0);
+                  const fixed=button.firstElementChild.getBoundingClientRect().width+parseFloat(bs.columnGap)+buttonInsets;
+                  const targetContent=(fixed+4)/fraction;
+                  const outer=header.getBoundingClientRect().width;
+                  const retained=parseFloat(hs.paddingInlineStart)+parseFloat(hs.borderInlineStartWidth)+parseFloat(hs.borderInlineEndWidth);
+                  const paddingEnd=outer-retained-targetContent;
+                  if(!Number.isFinite(paddingEnd)||paddingEnd<=0) throw Error("Cannot set positive laboratory caption capacity");
+                  header.style.paddingInlineEnd=paddingEnd+"px";
+                  return {outer,retained,fixed,fraction,targetContent,paddingEnd};
+                });
                 const nofit=await assertCaption(back,title,3);
                 assert.equal(nofit.actual,nofit.full);
-                assert.ok(nofit.budget>0&&nofit.fullWidth>nofit.budget);
+                assert.ok(nofit.budget>0&&Math.abs(nofit.budget-4)<0.05&&
+                  nofit.fullWidth>nofit.budget&&Number.isFinite(nofit.minimumCandidateWidth)&&
+                  nofit.minimumCandidateWidth>nofit.budget,JSON.stringify({laboratory,nofit}));
                 assert.ok(new Set(nofit.lines.map(line=>line.top)).size>1,"full no-fit caption actually wraps");
                 await host.evaluate(el=>el.firstElementChild.style.removeProperty("padding-inline-end"));
                 const wideScreen=output.replace(/\.json$/,`-zoom-d64-${kind}-${variant}.png`);
@@ -1152,7 +1169,7 @@ try {
                 assert.ok(await focused(run.editor)&&run.calls.every(([method])=>method==="GET"));
                 const restored=await key();
                 assert.deepEqual(restored,opening);
-                reports.d64WideZoom.push({kind,variant,before,during,raw,nofit,compact,wideScreen,opening,restored});
+                reports.d64WideZoom.push({kind,variant,before,during,raw,laboratory,nofit,compact,wideScreen,opening,restored});
               }finally{
                 xd("key","--clearmodifiers","ctrl+0");
                 run.release();await run.context.close();
