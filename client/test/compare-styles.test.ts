@@ -8,6 +8,7 @@ import page from "../src/styles/page.css?raw";
 // independently exercised decorative suffix, not any existing coverage rule.
 const entryAt = styles.indexOf("\n/* Keep the real border");
 const inherited = styles.slice(0,entryAt);
+const compactAt = styles.indexOf("\n/* D63 compact caption only. */");
 type Hash = { update(value: string): Hash; digest(encoding: "hex"): string };
 async function digest(css: string) {
   const name: string = "node:crypto";
@@ -18,7 +19,8 @@ async function digest(css: string) {
 test("D58 has exactly one scoped suffix after the unchanged D20 drawing", async () => {
   expect(entryAt).toBe(5816);
   expect(await digest(inherited)).toBe("6f6b7b341b07e3cc62baf685c0512acb749d455ead6ad17a9a439d89c74d0df0");
-  expect(await digest(styles.slice(entryAt))).toBe("8a8e75d39756843c67053197e12479304a3c9f16e0f02a02c6f1f784dfea0b06");
+  expect(compactAt).toBeGreaterThan(entryAt);
+  expect(await digest(styles.slice(entryAt,compactAt))).toBe("8a8e75d39756843c67053197e12479304a3c9f16e0f02a02c6f1f784dfea0b06");
 });
 
 const strip = (css: string) => css.replace(/\/\*[\s\S]*?\*\//g, "");
@@ -150,4 +152,14 @@ test("AC4 binds touch, phone, forced colours and the full contrast inert focus r
   });
   expect(action).not.toMatch(/:hover|:active/);
   expect(inherited + action).not.toContain("prefers-reduced-motion");
+});
+
+test("D63 appends only the strictly viewport-scoped compact caption drawing", () => {
+  const compact = styles.slice(compactAt);
+  expect(compact).not.toMatch(/@container|(?:transition|animation|transform|box-shadow|outline)\s*:/);
+  const media = block(compact, "@media (width < 760px)");
+  expect(declarations(media, '.ax-compare-host__header > [data-part="compare-back-context"]')).toMatchObject({
+    "margin-inline-start": "calc(16px + var(--ax-space-3))", "overflow-wrap": "anywhere",
+    "font-size": "12px", "line-height": "16px", "font-weight": "400", "letter-spacing": "0.01em",
+  });
 });

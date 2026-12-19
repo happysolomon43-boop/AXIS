@@ -39,6 +39,11 @@ test.each(launchCases)("AXB-0462/0463: first admitted %s commit owns exactly one
   expect(document.querySelectorAll(selector)).toHaveLength(1);
   expect(page).toContainElement(screen.getByRole("heading", { name }));
   expect(screen.getByRole("button", { name: "Back to Ashfall, paragraph 1" })).toHaveFocus();
+  const captionAction = screen.getByRole("button", { name: /^Back to Ashfall, paragraph 1$/ });
+  expect(captionAction.querySelector('[data-part="compare-back-full"]')).toHaveTextContent("Back to Ashfall, paragraph 1");
+  expect(captionAction.querySelector('[data-part="compare-back-compact"]')).toHaveTextContent(/^Back$/);
+  expect(captionAction.nextElementSibling).toHaveAttribute("data-part", "compare-back-context");
+  expect(captionAction.nextElementSibling).toHaveTextContent(/^Ashfall$/);
   expect(draft).toHaveAttribute("hidden");
   expect(draft).toContainElement(view.dom);
   expect(ui.container.querySelectorAll('[data-part="draft-host"]')).toHaveLength(1);

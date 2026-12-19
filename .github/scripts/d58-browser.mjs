@@ -8,7 +8,7 @@ const { chromium } = await import(pathToFileURL(process.env.AXIS_BROWSER_MODULE)
 const output = process.env.AXIS_D58_OUTPUT;
 const baseline = process.env.AXIS_D58_BASELINE === "1";
 const labelMode = process.env.AXIS_D61_LABEL_MODE;
-assert.ok(!labelMode || labelMode === "predecessor" || labelMode === "candidate");
+assert.ok(!labelMode || ["predecessor","candidate","d62"].includes(labelMode));
 const nativeZoom = process.env.AXIS_D61_NATIVE_ZOOM === "1";
 assert.ok(!nativeZoom || labelMode === "candidate" && process.env.DISPLAY, "Native D61 zoom needs headed X11");
 const fixtureFile = process.env.AXIS_D58_FIXTURE;
@@ -57,11 +57,20 @@ const isPart = (scope, name) => `${scope} [data-part="${name}"]`;
 async function drawing(host, equalCopy=true) {
   return host.evaluate((el,equalCopy) => {
     const back = el.querySelector('[data-part="compare-back"]');
-    const nodes = [...back.childNodes].filter(node => node.nodeType === Node.TEXT_NODE && node.textContent.trim());
-    if (nodes.length !== 1) throw Error("Expected one existing Back text node");
-    const label = nodes[0], natural = label.data;
-    if (equalCopy) label.data = "Back to text";
+    const header = back.parentElement;
+    const context = header.querySelector('[data-part="compare-back-context"]');
+    const glyph = back.querySelector(':scope > svg');
+    const nodes = [...back.childNodes].filter(node => node !== glyph);
+    if (!glyph) throw Error("Expected existing Back glyph");
+    if (equalCopy) {
+      for(const node of nodes) node.remove();
+      context?.remove();
+      back.append(document.createTextNode("Back to text"));
+    }
     try {
+    if (equalCopy && (back.childNodes.length!==2 || back.firstChild!==glyph ||
+        back.lastChild.nodeType!==Node.TEXT_NODE || back.lastChild.data!=="Back to text" ||
+        header.querySelector('[data-part="compare-back-context"]'))) throw Error("Unequal caption specimen");
     const box = node => {
       const {x,y,width,height}=node.getBoundingClientRect();
       return [x,y,width,height];
@@ -114,7 +123,13 @@ async function drawing(host, equalCopy=true) {
     return {parity:{host:box(el),header:box(hs),borderWidth:getComputedStyle(hs).borderBlockEndWidth,sampled,selects,
       draftHidden:draft.hidden,draftCount:el.parentElement.querySelectorAll('[data-part="draft-host"]').length},
       border:color(getComputedStyle(hs).borderBlockEndColor),pseudos,movingElements};
-    } finally { if (equalCopy) label.data = natural; }
+    } finally {
+      if (equalCopy) {
+        back.lastChild.remove();
+        back.append(...nodes);
+        if (context) back.after(context);
+      }
+    }
   },equalCopy);
 }
 
@@ -183,11 +198,11 @@ const reports={parity:[],motion:[],quiet:[],negative:[],chromium:null};
 try {
   await withPreview(async () => {
     // Use the same real fixture identifiers on both arms; label-only runs use
-    // a separate two-paragraph specimen, not the controlled drawing specimen.
+    // a separate three-paragraph specimen, not the controlled drawing specimen.
     let tree,first;
     if (baseline || labelMode==="predecessor") {
       tree=await request(1,"POST","/series",201,{title:"D58 Compare browser"});
-      first=await request(2,"POST",`/books/${tree.books[0].id}/chapters`,201,{content:labelMode?"First paragraph.\n\nSecond paragraph.":headCopy});
+      first=await request(2,"POST",`/books/${tree.books[0].id}/chapters`,201,{content:labelMode?"First paragraph.\n\nSecond paragraph.\n\nThird paragraph.":headCopy});
       await writeFile(fixtureFile,JSON.stringify({tree,first}));
     } else ({tree,first}=JSON.parse(await readFile(fixtureFile,"utf8")));
     const {chapter,version}=first;
@@ -244,7 +259,11 @@ try {
         }
         if(path===base+"/history")return route.fulfill({json:{chapter,versions:mode==="singleton"?[history[1]]:history,active_version_id:null}});
         if(path===base+`/versions/${v1}`)return route.fulfill({json:{chapter,version:baseVersion,blocks:[{ordinal:1,kind:"heading",text:"Ash"}]}});
-        if(path===text(v1)||path===text(v3))return source(route,path===text(v1)?v1:v3,n);
+        if(path===text(v1)||path===text(v3)){
+          assert.equal(q.method(),"GET");
+          assert.equal(q.postData(),null,"Compare text GET carries no body");
+          return source(route,path===text(v1)?v1:v3,n);
+        }
         if(path===work&&n>1&&gate&&mode!=="stale")await pending.promise;
         return route.continue();
       });
@@ -253,9 +272,21 @@ try {
         await part(page,"chapter-open").first().click();
         const editor=part(page,"editor");
         await editor.waitFor();
+        if (labelMode==="candidate" && width===320) {
+          // Wait for the mounted editor to finish opening before sending the
+          // Shell's existing global Binder shortcut; editor startup can move
+          // focus between focusing the door and dispatching Enter.
+          await page.locator('[data-surface="draft"][data-state="clean"]').waitFor();
+          const door=part(page,"binder-door");
+          if(await door.getAttribute("aria-pressed")==="true") {
+            await page.keyboard.press("Control+Shift+Backslash");
+            await page.locator('[data-part="binder-door"][aria-pressed="false"]').waitFor();
+            await page.locator('[data-region="binder"]').waitFor({state:"hidden"});
+          }
+        }
         if(labelMode) {
           const paragraphs=editor.locator(":scope > p");
-          assert.equal(await paragraphs.count(),2);
+          assert.equal(await paragraphs.count(),3);
           await paragraphs.nth(1).click();
         }
         await page.locator('[data-surface="draft"][data-state="clean"]').waitFor();
@@ -523,8 +554,63 @@ try {
       } finally {for(const p of stale.firstPair.values())p.open();stale.release();await stale.context.close();}
     }
 
+    async function widthProbe(compactEnabled) {
+          reports.d63Width=[];
+          for(const kind of ["saved","head"]){
+            const title="The Long Chapter: Ash, Rain & Unfinished Business!";
+            const run=await mount({kind,title,width:761});
+            try {
+              const {page,editor}=run;
+              await editor.locator(":scope > p").nth(2).click();
+              await page.keyboard.press("End");
+              for(let i=0;i<4;i++) await page.keyboard.press("Shift+ArrowLeft");
+              const selection=()=>editor.evaluate(()=>{const s=getSelection();return [s.anchorOffset,s.focusOffset];});
+              const opening=await selection();
+              const opener=await run.selection(kind);
+              const phaseStart=run.calls.length;
+              await native(page,opener);
+              const host=run.compare(), back=part(host,"compare-back"), context=part(host,"compare-back-context");
+              const label="Back to "+title+", paragraph 3";
+              await host.getByRole("button",{name:label,exact:true}).waitFor();
+              const button=await back.elementHandle();
+              await page.waitForFunction(()=>Boolean(document.querySelector('[data-surface="compare"][data-state="loading"]')));
+              const rows=[];
+              for(const width of [759,760]){
+                await page.setViewportSize({width,height:900});
+                assert.equal(await page.evaluate(()=>innerWidth),width);
+                assert.ok(await sameNode(back,button)&&await focused(back));
+                assert.equal(await host.getByRole("button",{name:label,exact:true}).count(),1);
+                assert.equal(await back.innerText(),compactEnabled && width<760?"Back":label);
+                assert.equal(await context.isVisible(),compactEnabled && width<760);
+                if(compactEnabled && width<760){
+                  assert.equal(await context.innerText(),title);
+                  assert.equal(await context.evaluate(el=>el.previousElementSibling.matches('button[data-part="compare-back"]') && el.tabIndex===-1),true);
+                }
+                rows.push({width,label,visible:await back.innerText(),context:compactEnabled && width<760?await context.innerText():null});
+              }
+              await page.setViewportSize({width:900,height:900});
+              await host.evaluate(el=>{el.style.inlineSize="700px";});
+              assert.equal(await back.innerText(),label);
+              assert.equal(await context.isVisible(),false);
+              run.release();
+              await host.getByRole("region",{name:"Text B"}).waitFor();
+              assert.ok(await focused(back));
+              assert.deepEqual(run.phase(phaseStart),run.pairs[kind]);
+              await page.keyboard.press("Escape");
+              await host.waitFor({state:"detached"});
+              assert.ok(await focused(editor));
+              assert.deepEqual(await selection(),opening);
+              assert.ok(run.calls.every(([method])=>method==="GET"));
+              reports.d63Width.push({kind,rows,opening,preserved:true,calls:run.calls});
+            } finally {run.release();await run.context.close();}
+          }
+
+    }
+
     try {
-      if(labelMode) {
+      if(labelMode==="d62") {
+        await widthProbe(false);
+      } else if(labelMode) {
         reports.naturalLabels=[];
         for(const kind of ["saved","head"])for(const title of ["River Gate",null]){
           const run=await mount({kind,title});
@@ -570,7 +656,7 @@ try {
               }
               else if(state==="singleton")await part(host,"one-version").waitFor();
               else assert.match(await part(host,"status").innerText(),/^(Comparing versions…|Opening the saved version and Draft head\.)$/);
-              assert.equal(await back.innerText(),expected);
+              assert.equal(await back.innerText(),title!==null && await run.page.evaluate(()=>innerWidth)<760?"Back":expected);
               let zoom;
               if(spec.zoomWindow){
                 await run.page.bringToFront();
@@ -583,6 +669,26 @@ try {
                 assert.ok(Math.abs(during[0]/before[0]-2)<.025&&Math.abs(during[1]*2-before[1])<=4);
                 zoom={before,during};
               }
+              // Fit-only laboratory cases size the query container, not the
+              // surrounding scroll room. A classic scrollbar can consume part
+              // of that room's inline size, unlike overlay/headless scrollbars.
+              // Prove the measured shortfall is precisely that native gutter
+              // before setting the control specimen's container input.
+              const fitReceipt=spec.fit===undefined?null:await host.evaluate((el,requested)=>{
+                const room=el.closest('[data-region="text"]');
+                const cs=getComputedStyle(room);
+                const border=parseFloat(cs.borderLeftWidth)+parseFloat(cs.borderRightWidth);
+                const roomWidth=room.getBoundingClientRect().width;
+                const roomClient=room.clientWidth;
+                const gutter=room.offsetWidth-roomClient-border;
+                const before=el.getBoundingClientRect().width;
+                if(before!==requested){
+                  if(roomWidth!==requested || before!==roomClient || !(gutter>0) || before+gutter!==requested)
+                    throw Error("Non-scrollbar fit discrepancy: "+JSON.stringify({requested,roomWidth,roomClient,gutter,before}));
+                  el.style.inlineSize=requested+"px";
+                }
+                return {requested,roomWidth,roomClient,gutter,before,after:el.getBoundingClientRect().width,viewport:innerWidth};
+              },spec.fit);
               // Traverse from the heading to the actual native Back control;
               // pointer hover and the heading's focus-ring cannot satisfy this check.
               await part(host,"heading").focus();
@@ -602,7 +708,8 @@ try {
               assert.ok(await focused(back));
               const visual=await back.evaluate(el=>{
                 const c=getComputedStyle(el), box=el.getBoundingClientRect(), root=document.documentElement;
-                const node=[...el.childNodes].find(n=>n.nodeType===Node.TEXT_NODE&&n.textContent.trim());
+                const node=[...el.childNodes].find(n=>n.nodeType===Node.TEXT_NODE&&n.textContent.trim() ||
+                  n instanceof HTMLSpanElement && getComputedStyle(n).display!=="none");
                 const range=document.createRange(); range.selectNodeContents(node);
                 const glyph=el.firstElementChild.getBoundingClientRect();
                 return {
@@ -676,13 +783,65 @@ try {
                 } finally {await heading.evaluate((el,old)=>old===null?el.removeAttribute("style"):el.setAttribute("style",old),style);}
               }
               assert.deepEqual([raw.active,raw.outline,raw.transition],[equal.active,equal.outline,equal.transition]);
-              assert.equal(await back.innerText(),expected);
+              const compact = title!==null && visual.width<760;
+              const context = part(host,"compare-back-context");
+              assert.equal(await back.innerText(),compact?"Back":expected);
+              assert.equal(await context.isVisible(),compact);
+              if(compact) {
+                assert.equal(await context.innerText(),title);
+                const c=await context.evaluate(el=>{
+                  const b=el.previousElementSibling,r=el.getBoundingClientRect(), g=b.firstElementChild.getBoundingClientRect(),
+                    p=b.getBoundingClientRect(), styles=getComputedStyle(el), header=el.parentElement,
+                    h=header.getBoundingClientRect(), hs=getComputedStyle(header);
+                  const range=document.createRange();
+                  range.selectNodeContents(el);
+                  const lines=[...range.getClientRects()].filter(rect=>rect.width>0&&rect.height>0);
+                  const inside=(inner,outer)=>inner.left>=outer.left-1&&inner.right<=outer.right+1&&
+                    inner.top>=outer.top-1&&inner.bottom<=outer.bottom+1;
+                  const canvas=document.createElement("canvas");
+                  canvas.width=canvas.height=1;
+                  const paint=canvas.getContext("2d",{willReadFrequently:true});
+                  const pixel=()=>[...paint.getImageData(0,0,1,1).data];
+                  const colors=[];
+                  for(let n=el;n;n=n.parentElement) colors.push(getComputedStyle(n).backgroundColor);
+                  for(const color of colors.reverse()){
+                    paint.fillStyle=color;
+                    paint.fillRect(0,0,1,1);
+                  }
+                  const fill=pixel();
+                  paint.fillStyle=styles.color;
+                  paint.fillRect(0,0,1,1);
+                  const ink=pixel();
+                  return {box:[r.x,r.y,r.width,r.height],offset:r.x-g.right,adjacent:r.top-p.bottom,
+                    size:styles.fontSize,line:styles.lineHeight,weight:styles.fontWeight,tracking:styles.letterSpacing,
+                    wraps:styles.overflowWrap,overflow:document.documentElement.scrollWidth>innerWidth,
+                    header:[h.x,h.y,h.width,h.height],headerMinimum:hs.minBlockSize,headerPadding:hs.paddingInlineStart,
+                    containment:inside(r,h)&&r.right<=innerWidth&&r.bottom<=innerHeight&&
+                      r.right<=h.right-parseFloat(hs.paddingInlineEnd)+1,
+                    lines:lines.map(q=>[q.x,q.y,q.width,q.height]),
+                    linesContained:lines.length>0&&lines.every(q=>inside(q,r)&&inside(q,h)),
+                    contentUnclipped:el.scrollWidth<=el.clientWidth+1&&el.scrollHeight<=el.clientHeight+1&&
+                      styles.textOverflow!=="ellipsis"&&styles.overflowX==="visible"&&styles.overflowY==="visible",
+                    ink,fill,rate:null};
+                });
+                assert.deepEqual([c.offset,c.adjacent,c.size,c.line,c.weight,c.tracking,c.wraps,c.overflow],
+                  [8,0,"12px","16px","400","0.12px","anywhere",false]);
+                assert.equal(c.headerMinimum,"56px");
+                assert.ok(c.header[3]>=56&&c.containment&&c.linesContained&&c.contentUnclipped,JSON.stringify(c));
+                if (visual.width===320 || zoom) assert.ok(new Set(c.lines.map(line=>line[1])).size>1,"long compact chapter must actually wrap");
+                if(!visual.forced) {
+                  assert.equal(c.fill[3],255,"composed caption background is opaque");
+                  c.rate=contrast(c.ink,c.fill);
+                  assert.ok(c.rate>=4.5,"raw compact chapter text contrast against composed background");
+                }
+                visual.context=c;
+              }
               if(zoom) {
                 const screen=output.replace(/\.json$/,"")+"-zoom-"+(kind==="head"?"head-":"")+spec.theme+".png";
                 execFileSync("scrot",[screen],{timeout:5000});
                 zoom.screen=screen;
               }
-              return {spec,visible:expected,natural,visual,raw,equal,zoom};
+              return {spec,visible:compact?"Back":expected,natural,visual,raw,equal,zoom,fitReceipt};
             } finally {
               if(spec.zoomWindow)execFileSync("xdotool",["key","--clearmodifiers","ctrl+0"],{timeout:5000});
               run.release();
@@ -761,12 +920,27 @@ try {
             } finally {run.release();await run.context.close();}
           }
 
+          // Independently evaluate the authored strict range, not the integer
+          // resize fixture. Reject a max-width mutation even at the same 759px.
+          const css=await readFile("client/src/styles/compare.css","utf-8");
+          const match=css.match(/@media\s*\(width\s*<\s*(\d+(?:\.\d+)?)px\)\s*\{\s*\.ax-compare-host__header:has\(>/);
+          assert.ok(match,"expected strict viewport range on the compact caption station");
+          reports.d63Fractional=[759.5,760].map(width=>width<Number(match[1]));
+          assert.deepEqual(reports.d63Fractional,[true,false]);
+          await widthProbe(true);
+
           reports.d61Design=[];
           const long="River Gate along the old passage beyond the courtyard and under the evening stars ".repeat(2).trim();
           for(const [kind,states] of [["saved",["held","failed","singleton","ready"]],["head",["held","failed","ready"]]])
             for(const state of states)for(const title of [long,null])for(const fit of [759,760])for(const width of [767,768])for(const coarse of [false,true]){
               reports.d61Design.push(await designCase({kind,state,title,fit,width,coarse,theme:"light"}));
             }
+          reports.d63Compact=[];
+          for(const kind of ["saved","head"])for(const theme of Object.keys(themes))for(const coarse of [false,true])for(const title of ["UnbrokenTitle".repeat(16),null]){
+            reports.d63Compact.push(await designCase({
+              kind,state:"held",title,theme,width:320,coarse,
+            }));
+          }
           // At some fitted narrow widths the existing Binder overlay intercepts
           // pointer events. Measure the genuine native hover on an unobscured
           // standard-width specimen; do not force hover through the Binder.
@@ -786,6 +960,23 @@ try {
         await measure({kind,theme,width,coarse:width===320});
       }
       for(const kind of ["saved","head"])for(const fit of [759,760])await measure({kind,theme:"light",width:1360,fit});
+      const canonicalParity=[];
+      for(const kind of ["saved","head"]) {
+        for(const theme of ["light","dark","sepia"]) {
+          canonicalParity.push(
+            {kind,theme,width:320,coarse:true},
+            {kind,theme,width:767,coarse:false},
+            {kind,theme,width:768,coarse:false},
+            {kind,theme,width:1360,coarse:false});
+        }
+      }
+      canonicalParity.push(
+        {kind:"saved",theme:"light",width:1360,fit:759},
+        {kind:"saved",theme:"light",width:1360,fit:760},
+        {kind:"head",theme:"light",width:1360,fit:759},
+        {kind:"head",theme:"light",width:1360,fit:760});
+      assert.equal(canonicalParity.length,28);
+      assert.deepEqual(reports.parity.map(row=>row.spec),canonicalParity);
       if(!baseline) {
         await preferences({reducedMotion:"reduce"});
         await preferences({forcedColors:"active"});
