@@ -55,7 +55,9 @@ async function fixture(browser,texts,withLineage=false){
    const d=e.clipboardData;
    const types=Array.from(d?.types??[]);
    const ticket=d?.getData(mime)??"",html=d?.getData("text/html")??"";
+   const copyMime="application/x-axis-draft-copy";
    window.__d24.events.push({type,trusted:e.isTrusted,types,
+    ...(types.includes(copyMime)?{copyEnvelope:{plain:d.getData("text/plain"),html,ticket:d.getData(copyMime)}}:{}),
     canonical:/^axis-cut-v1:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(ticket),
     htmlClean:!/(?:block_uid|data-block-uid|axis-cut-v1:|dp_[0-9a-f-]{36}|b_[0-9a-f]{12})/.test(html),
     plainPresent:types.includes("text/plain")});
@@ -192,10 +194,17 @@ try{
    await select(f,2,2);
    const singleCopy=await gesture(f,"copy","ctrl+c");
    assert.ok(singleCopy.types.includes(copyMime) && !singleCopy.types.includes(mime));
+   assert.equal(singleCopy.copyEnvelope.plain,D2[2].text);
+   assert.equal(singleCopy.copyEnvelope.html,'<p data-block="paragraph">'+D2[2].text+'</p>');
+   assert.match(singleCopy.copyEnvelope.ticket,/^axis-copy-v1:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
    await saved(f,D2,L0,"D53 native Copy kept the source untouched");
    await caret(f,3);
    const singlePaste=await gesture(f,"paste","ctrl+v");
    assert.ok(singlePaste.types.includes(copyMime) && !singlePaste.types.includes(mime));
+   assert.equal(singlePaste.copyEnvelope.plain,singleCopy.copyEnvelope.plain);
+   assert.equal(singlePaste.copyEnvelope.ticket,singleCopy.copyEnvelope.ticket);
+   record("D53 native Copy envelope",{plain:singleCopy.copyEnvelope.plain,
+    html:singleCopy.copyEnvelope.html,matchedTicket:true});
    await f.page.waitForFunction(()=>document.querySelector('[data-part="editor"]').children.length===5);
    await f.page.waitForFunction(()=>document.querySelector('[data-surface="draft"]').dataset.autosave==="saved");
    const one=await head(f.chapter), copyDoc=one.editor_document, fresh=copyDoc[4]?.paragraph_id;

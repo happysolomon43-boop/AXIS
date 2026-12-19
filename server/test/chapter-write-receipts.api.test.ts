@@ -342,3 +342,51 @@ test("forward migration and rollback preserve existing manuscripts and refuse to
   expect(await runMigrations(pool, dir)).toEqual([]);
   expect((await receipt(body.request_id)).json()).toEqual(verified);
 });
+
+test.each(["versions", "send", "keep-mine"])(
+  "D55 %s rejects non-scalar coordinates before a receipt, preserving earlier gates", async (action) => {
+    expect((await put("Guarded draft.")).statusCode).toBe(200);
+    const before = { ...(await state(pool)), receipts: await rows("chapter_write_receipts") };
+    const notScalar = String.fromCharCode(0xd800);
+    const invalidParent = { path: "/parent_version", message: "must be the id of a version of this chapter" };
+    const cases = [
+      { body: { parent_version: notScalar, base_version: notScalar }, error: invalidParent },
+      { body: { base_version: notScalar }, error: { path: "/base_version", message: "must not contain unpaired surrogates" } },
+      { body: { base_version: "\0", parent_version: notScalar }, error: { path: "/base_version", message: "must not contain NUL" } },
+      { body: { parent_version: "", base_version: notScalar }, error: invalidParent },
+      { body: { content: "\0", parent_version: notScalar }, field: "/content" },
+      { body: { hints: [{ pov: "\0" }], parent_version: notScalar }, field: "/hints" },
+    ];
+    for (const scenario of cases) {
+      const request_id = randomUUID();
+      const payload = { request_id, content: "New text.", base_version: base,
+        base_revision: 1, parent_version: base, ...scenario.body };
+      const owner = await post(action, payload);
+      expect(owner.statusCode).toBe(400);
+      const error = owner.json().error;
+      expect(error).toMatchObject({ code: "validation_failed", message: "Request validation failed" });
+      if (scenario.error) expect(error.details.errors).toEqual([scenario.error]);
+      else expect(error.details.errors[0].path).toBe(scenario.field);
+      const foreign = await f.app.inject({ method: "POST", url: path + "/" + action, headers: bob, payload });
+      expect(foreign.statusCode).toBe(404);
+      expect(foreign.json().error.code).toBe("not_found");
+      expect({ ...(await state(pool)), receipts: await rows("chapter_write_receipts") }).toEqual(before);
+      expect((await receipt(request_id)).json()).toEqual({ receipt: null });
+    }
+  },
+);
+
+test.each(["versions", "send", "keep-mine"])("D55 %s retains exact UTF-8 and immutable replay identity", async action => {
+  const content = "River \u{1f642} e\u0301.";
+  const payload = { ...writeGuard(base), parent_version: base, content };
+  const first = await post(action, payload);
+  expect(first.statusCode, first.body).toBe(201);
+  const before = { ...(await state(pool)), receipts: await rows("chapter_write_receipts") };
+  const second = await post(action, payload);
+  expect(second.statusCode).toBe(200);
+  const id = first.json<WriteResult>().version.id;
+  expect(second.json<WriteResult>().version.id).toBe(id);
+  const bytes = await pool.query("SELECT convert_to(content, 'UTF8') AS body FROM chapter_versions WHERE id=$1", [id]);
+  expect(bytes.rows[0].body).toEqual(Buffer.from(content, "utf8"));
+  expect({ ...(await state(pool)), receipts: await rows("chapter_write_receipts") }).toEqual(before);
+});

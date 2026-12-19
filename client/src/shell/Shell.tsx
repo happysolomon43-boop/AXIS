@@ -1,7 +1,9 @@
 import "./shell.css";
+import "./fullscreen.css";
+import { useBrowserFullscreen } from "./browserFullscreen";
 import "../styles/compare.css";
 import type { EditorView } from "prosemirror-view";
-import type { EditorState } from "prosemirror-state";
+import { TextSelection, type EditorState } from "prosemirror-state";
 import { CommandsPalette } from "../settings/CommandsPalette";
 import { SettingsPage } from "../settings/SettingsPage";
 import { useDeviceAppearance } from "../settings/useDeviceAppearance";
@@ -12,8 +14,10 @@ import type { SeriesTree } from "../api/types";
 import { Binder } from "../binder/Binder";
 import type { ToolbarPullBackPort } from "../binder/BookGroup";
 import { copy } from "../copy";
+import { CompareBack } from "../history/CompareBack";
+import { compareReturnPlace, type ReturnPlace } from "../history/compareReturnPlace";
 import { Draft } from "../draft/Draft";
-import { AxisMark, BinderGlyph, ChevronGlyph } from "../glyphs";
+import { AxisMark, BinderGlyph } from "../glyphs";
 import { ComparePage, type CompareChoice } from "../history/ComparePage";
 import { chooseCompareHeadPair } from "../history/comparePair";
 import { versionId } from "../api/validation";
@@ -34,6 +38,12 @@ type SettingsAnchor = {
 };
 type SettingsSession = { mode: "commands" | "settings"; anchor: SettingsAnchor };
 
+type CompareOpening = Readonly<{
+  view: EditorView;
+  doc: EditorState["doc"];
+  selection: EditorState["selection"];
+}>;
+
 type CompareSession = {
   launch: number;
   chapterId: string;
@@ -41,8 +51,9 @@ type CompareSession = {
   a: string;
   b: string | null;
   headEnabled: boolean;
-  backLabel: string;
+  returnPlace: ReturnPlace;
   scrollTop: number;
+  opening: CompareOpening;
 };
 
 function currentBlock(view: EditorView): number {
@@ -130,6 +141,24 @@ function MountedShell({ tree }: { tree: SeriesTree }) {
   const returning = useRef<{ session: CompareSession; focusEditor: boolean } | null>(null);
   const appearance = usePageAppearance(session ? editor?.view : undefined);
 
+  const compareLaunch = session?.launch;
+  useLayoutEffect(() => {
+    const host = pageHost.current;
+    if (compareLaunch === undefined || !host || typeof window.matchMedia !== "function") return;
+    const quietQueries = [
+      window.matchMedia("(prefers-reduced-motion: reduce)"),
+      window.matchMedia("(forced-colors: active)"),
+    ];
+    const disarm = (event?: MediaQueryListEvent) => {
+      if (event?.matches || quietQueries.some(query => query.matches)) host.dataset.compareEntryQuiet = "true";
+    };
+    disarm();
+    for (const query of quietQueries) query.addEventListener("change", disarm);
+    return () => {
+      for (const query of quietQueries) query.removeEventListener("change", disarm);
+    };
+  }, [compareLaunch]);
+
   function onEditorReady(chapterId: string, view: EditorView) {
     if (openChapterIdRef.current !== chapterId) return;
     editorRef.current?.detach();
@@ -167,9 +196,10 @@ function MountedShell({ tree }: { tree: SeriesTree }) {
       || sessionRef.current || settingsSessionRef.current || lockedRef.current || live.composing || live.view.composing
       || (headEnabled && pendingRestores.current.has(chapterId))) return false;
 
-    const next = { launch: ++launch.current, chapterId, versions, a, b, headEnabled,
-      backLabel: `Back to text · Chapter ${chapterId} · block ${currentBlock(live.view)}`,
-      scrollTop: textRegion.current.scrollTop };
+    const { doc, selection } = live.view.state;
+    const next: CompareSession = { launch: ++launch.current, chapterId, versions, a, b, headEnabled,
+      returnPlace: compareReturnPlace(chapterTitle.current, currentBlock(live.view)),
+      scrollTop: textRegion.current.scrollTop, opening: { view: live.view, doc, selection } };
     sessionRef.current = next;
     setSession(next);
     setHistoryOpen(false);
@@ -194,23 +224,40 @@ function MountedShell({ tree }: { tree: SeriesTree }) {
   useLayoutEffect(() => {
     if (session) {
       if (textRegion.current) textRegion.current.scrollTop = 0;
-      pageHost.current?.querySelector<HTMLElement>('[data-part="heading"]')?.focus({ preventScroll: true });
+      pageHost.current?.querySelector<HTMLButtonElement>('[data-part="compare-back"]')?.focus({ preventScroll: true });
       return;
     }
     const back = returning.current;
     returning.current = null;
     if (!back || back.session.chapterId !== openChapterIdRef.current) return;
-    if (textRegion.current) textRegion.current.scrollTop = back.session.scrollTop;
-    if (!back.focusEditor) return;
+    const room = textRegion.current;
+    if (!back.focusEditor) {
+      if (room) room.scrollTop = back.session.scrollTop;
+      return;
+    }
     const current = editorRef.current;
-    if (current?.chapterId === back.session.chapterId && !current.view.isDestroyed && current.view.dom.isConnected) {
-      current.view.focus();
+    if (current?.chapterId === back.session.chapterId && !current.view.isDestroyed &&
+        current.view.dom.isConnected && room?.contains(current.view.dom)) {
+      const { view } = current;
+      const { opening } = back.session;
+      const { doc, selection, storedMarks } = view.state;
+      if (view === opening.view && doc === opening.doc && !current.composing && !view.composing &&
+          !selection.eq(opening.selection)) {
+        const tr = view.state.tr.setSelection(opening.selection).setMeta("addToHistory", false);
+        const caret = opening.selection instanceof TextSelection ? opening.selection.$cursor : null;
+        if (caret && storedMarks !== null) tr.setStoredMarks(caret.parent.type.allowedMarks(storedMarks));
+        view.dispatch(tr);
+      }
+      view.focus();
     } else {
       historyDoor.current?.focus({ preventScroll: true });
     }
+    if (room) room.scrollTop = back.session.scrollTop;
   }, [session]);
 
   const pageOwnsText = useCallback(() => sessionRef.current !== null || settingsSessionRef.current !== null, []);
+  const fullscreen = useBrowserFullscreen(document, session !== null || settingsSession !== null ? null : openChapterId,
+    () => mounted.current && openChapterIdRef.current !== null && !pageOwnsText());
 
   function admittedSettingsEditor() {
     const live = editorRef.current;
@@ -398,7 +445,7 @@ function MountedShell({ tree }: { tree: SeriesTree }) {
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
-      if (!pageOwnsText() && event.code === "KeyS" && !event.shiftKey && !event.altKey && (event.ctrlKey || event.metaKey)) event.preventDefault();
+      if (openChapterIdRef.current === null && !pageOwnsText() && event.code === "KeyS" && !event.shiftKey && !event.altKey && (event.ctrlKey || event.metaKey)) event.preventDefault();
       if (event.code === "Backslash" && event.shiftKey && (event.ctrlKey || event.metaKey) && !event.altKey) {
         event.preventDefault();
         toggleBinder();
@@ -470,9 +517,9 @@ function MountedShell({ tree }: { tree: SeriesTree }) {
             toolbarPullBackBusy={binderPort.current?.isBusy()} toolbarPullBackAutomatic={binderPort.current?.isToolbarAutomatic(openChapterId)}
             toolbarPullBackRestoreBusy={pendingRestores.current.has(openChapterId)} onToolbarPullBack={startToolbarPullBack} reloadToken={reload.token} restoredVersionId={reload.version}
             onDocumentChange={() => { documentChanges.current++; }} syncRefreshToken={syncRefreshToken} pullBackMetadataToken={pullBackMetadataToken} pullBackMetadataToolbarOrigin={pullBackMetadataToolbarOrigin} onLockChange={onLockChange} onWritten={onWritten}
-            onEditorReady={view => onEditorReady(openChapterId, view)} onEditorDispose={onEditorDispose} pageOwnsText={pageOwnsText} />
+            onEditorReady={view => onEditorReady(openChapterId, view)} onEditorDispose={onEditorDispose} pageOwnsText={pageOwnsText} fullscreenAction={fullscreen.action} />
         </div>}
-        {session && <div ref={pageHost} className="ax-compare-host ax-leaf" data-region="page"
+        {session && <div key={session.launch} ref={pageHost} className="ax-compare-host ax-leaf" data-region="page" data-compare-entry="true"
           data-theme={appearance.theme} data-profile={appearance.profile}
           style={{ "--ax-page-size": appearancePreference.size + "px" } as CSSProperties} onKeyDown={event => {
             if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing) return;
@@ -481,17 +528,15 @@ function MountedShell({ tree }: { tree: SeriesTree }) {
             event.preventDefault();
             closeCompare(true);
           }}>
-          <div className="ax-compare-host__header">
-            <button type="button" data-part="compare-back" className="ax-compare-host__back" onClick={() => closeCompare(true)}>
-              <ChevronGlyph direction="left" size={16} />
-              {session.backLabel}
-            </button>
-          </div>
+          <CompareBack place={session.returnPlace} theme={appearance.theme} profile={appearance.profile}
+            size={appearancePreference.size} onReturn={() => closeCompare(true)} />
           <ComparePage key={session.launch} chapterId={session.chapterId} versions={session.versions} a={session.a} b={session.b} headEnabled={session.headEnabled} />
         </div>}
         {settingsSession?.mode === "settings" && <SettingsPage chapterTitle={settingsSession.anchor.title}
           returnLabel={settingsSession.anchor.label} appearance={appearancePreference} onReturn={dismissSettings} />}
       </main>
+      <p className="ax-shell__fullscreen-status" data-part="draft-fullscreen-status" role="status"
+        aria-live="polite" aria-atomic="true" data-theme={appearancePreference.theme}>{fullscreen.notice}</p>
       {settingsSession?.mode === "commands" && <CommandsPalette onDismiss={dismissSettings} onSettings={chooseSettings} />}
       {historyOpen && openChapterId !== null &&
         <Drawer title={copy["history.title"]} onClose={closeHistory}>

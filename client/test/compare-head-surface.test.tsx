@@ -94,7 +94,7 @@ test("AXB-0208 AC4 failed head retry and saved-only selection preserve original 
   await screen.findByRole("region", { name: "Text B" });
   expect(screen.getByRole("heading")).toHaveFocus();
   fireEvent.change(screen.getByLabelText("Version B"), { target: { value: v3 } });
-  expect(screen.getByRole("status").textContent).toBe("Diffing at ledger 43");
+  expect(screen.getByRole("status").textContent).toBe("Comparing versions…");
   expect(part("head-disclosure")).toBeNull();
   expect(root()).not.toHaveAttribute("data-head-pair");
   await act(async () => held.resolve(ok(text(v3))));

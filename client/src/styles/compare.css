@@ -194,3 +194,58 @@
 @media (forced-colors: active) {
   .ax-compare__text { border: 1px solid CanvasText; background-color: Canvas; }
 }
+
+/* Keep the real border's footprint; animate only the admitted entry's empty rails. */
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .ax-compare-host[data-compare-entry="true"]:not([data-compare-entry-quiet="true"]) > .ax-compare-host__header {
+    position: relative;
+    border-block-end-color: transparent;
+  }
+  .ax-compare-host[data-compare-entry="true"]:not([data-compare-entry-quiet="true"]) > .ax-compare-host__header::before,
+  .ax-compare-host[data-compare-entry="true"]:not([data-compare-entry-quiet="true"]) > .ax-compare-host__header::after {
+    content: "";
+    position: absolute;
+    inset-inline: 0;
+    inset-block-end: -1px;
+    block-size: 1px;
+    pointer-events: none;
+    animation-duration: var(--ax-dur-page);
+    animation-fill-mode: forwards;
+  }
+  .ax-compare-host[data-compare-entry="true"]:not([data-compare-entry-quiet="true"]) > .ax-compare-host__header::before {
+    background-color: var(--ax-color-surface-raised);
+    animation-name: ax-compare-entry-out;
+    animation-timing-function: cubic-bezier(0.7, 0, 0.84, 0);
+  }
+  .ax-compare-host[data-compare-entry="true"]:not([data-compare-entry-quiet="true"]) > .ax-compare-host__header::after {
+    background-color: var(--ax-color-border-hair);
+    animation-name: ax-compare-entry-in;
+    animation-timing-function: var(--ax-ease-out);
+  }
+}
+
+@keyframes ax-compare-entry-out { from { opacity: 1; } to { opacity: 0; } }
+@keyframes ax-compare-entry-in { from { opacity: 0; } to { opacity: 1; } }
+
+/* D63 compact caption only. */
+.ax-compare-host__header > [data-part="compare-back-context"],
+.ax-compare-host__back > [data-part="compare-back-compact"] { display: none; }
+@media (width < 760px) {
+  .ax-compare-host__header:has(> [data-part="compare-back-context"]) {
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+  }
+  .ax-compare-host__back > [data-part="compare-back-full"] { display: none; }
+  .ax-compare-host__back > [data-part="compare-back-compact"] { display: block; }
+  .ax-compare-host__header > [data-part="compare-back-context"] {
+    display: block;
+    margin-inline-start: calc(16px + var(--ax-space-3));
+    overflow-wrap: anywhere;
+    color: var(--ax-color-text-primary);
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: 400;
+    letter-spacing: 0.01em;
+  }
+}

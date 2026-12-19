@@ -9,7 +9,7 @@ permissions:
 jobs:
   acceptance:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     services:
       postgres:
         image: postgres:15
@@ -33,6 +33,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
+      - name: D56 test-only Reading shared-field fixture
+        run: node --test server/test/reading-envelope-fixture.test.mjs
       - name: D35 real DOCX and EPUB fixture acceptance
         run: |
           python3 .github/scripts/d35_verify_formats.py
@@ -190,6 +192,214 @@ jobs:
         env:
           AXIS_BROWSER_MODULE: ${{ runner.temp }}/axis-browser/node_modules/playwright/index.mjs
         run: node .github/scripts/d14-browser.mjs
+
+      - name: D57 History name-settle computed browser acceptance
+        env:
+          AXIS_BROWSER_MODULE: ${{ runner.temp }}/axis-browser/node_modules/playwright/index.mjs
+        run: node .github/scripts/d57-browser.mjs
+
+      - name: D58 Compare Page entry and exact D57 drawing parity
+        env:
+          AXIS_BROWSER_MODULE: ${{ runner.temp }}/axis-browser/node_modules/playwright/index.mjs
+          AXIS_D58_FIXTURE: ${{ runner.temp }}/d58-fixture.json
+        run: |
+          git fetch --no-tags --depth=1 origin c21204086f5252a29db37c0abe2f31b07db12a31
+          git worktree add --detach "$RUNNER_TEMP/axis-d58-d57" c21204086f5252a29db37c0abe2f31b07db12a31
+          test "$(git -C "$RUNNER_TEMP/axis-d58-d57" rev-parse HEAD^{tree})" = 5bcbc2e8d9b95e8c1e548a91e41243ab0eb989d3
+          npm --prefix "$RUNNER_TEMP/axis-d58-d57/client" ci --no-audit --no-fund
+          npm --prefix "$RUNNER_TEMP/axis-d58-d57/server" ci --no-audit --no-fund
+          npm --prefix "$RUNNER_TEMP/axis-d58-d57/client" run build
+          npm --prefix "$RUNNER_TEMP/axis-d58-d57/server" run build
+          script="$GITHUB_WORKSPACE/.github/scripts/d58-browser.mjs"
+          (cd "$RUNNER_TEMP/axis-d58-d57" && AXIS_D58_BASELINE=1 AXIS_D58_OUTPUT="$RUNNER_TEMP/d58-d57.json" node "$script")
+          AXIS_D58_OUTPUT="$RUNNER_TEMP/d58-candidate.json" node "$script"
+          node --input-type=module -e 'import assert from "node:assert/strict"; import {readFileSync} from "node:fs";
+            const [before,after]=process.argv.slice(1).map(p=>JSON.parse(readFileSync(p)));
+            assert.equal(before.parity.length,28); assert.deepEqual(after.parity,before.parity);
+            console.log("D58 inherited Compare drawing/focus matches all 28 exact D57 baselines.");' \
+            "$RUNNER_TEMP/d58-d57.json" "$RUNNER_TEMP/d58-candidate.json"
+      - name: Retain D58 browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: d58-compare-entry-browser
+          path: |
+            ${{ runner.temp }}/d58-d57.json
+            ${{ runner.temp }}/d58-candidate.json
+          if-no-files-found: ignore
+
+      - name: D61 native Compare return labels
+        env:
+          AXIS_BROWSER_MODULE: ${{ runner.temp }}/axis-browser/node_modules/playwright/index.mjs
+          AXIS_D58_FIXTURE: ${{ runner.temp }}/d61-label-fixture.json
+        run: |
+          git fetch --no-tags --depth=1 origin 46c801b1973b3a43172b370ed33a8b9c84781c33
+          git worktree add --detach "$RUNNER_TEMP/axis-d61-before" 46c801b1973b3a43172b370ed33a8b9c84781c33
+          test "$(git -C "$RUNNER_TEMP/axis-d61-before" rev-parse HEAD^{tree})" = 2bd266f0485c988dbdaedd44d079c54ee105acb8
+          npm --prefix "$RUNNER_TEMP/axis-d61-before/client" ci --no-audit --no-fund
+          npm --prefix "$RUNNER_TEMP/axis-d61-before/server" ci --no-audit --no-fund
+          npm --prefix "$RUNNER_TEMP/axis-d61-before/client" run build
+          npm --prefix "$RUNNER_TEMP/axis-d61-before/server" run build
+          script="$GITHUB_WORKSPACE/.github/scripts/d58-browser.mjs"
+          (cd "$RUNNER_TEMP/axis-d61-before" && AXIS_D61_LABEL_MODE=predecessor AXIS_D58_OUTPUT="$RUNNER_TEMP/d61-before.json" node "$script")
+          git fetch --no-tags --depth=1 origin 0d1f13a8a2cd35dadd6e623716184a76400d1032
+          git worktree add --detach "$RUNNER_TEMP/axis-d63-d62" 0d1f13a8a2cd35dadd6e623716184a76400d1032
+          test "$(git -C "$RUNNER_TEMP/axis-d63-d62" rev-parse HEAD^{tree})" = 652bc46a6c48fdae2c6bcb7ea0f292f3928bc581
+          npm --prefix "$RUNNER_TEMP/axis-d63-d62/client" ci --no-audit --no-fund
+          npm --prefix "$RUNNER_TEMP/axis-d63-d62/server" ci --no-audit --no-fund
+          npm --prefix "$RUNNER_TEMP/axis-d63-d62/client" run build
+          npm --prefix "$RUNNER_TEMP/axis-d63-d62/server" run build
+          (cd "$RUNNER_TEMP/axis-d63-d62" && AXIS_D61_LABEL_MODE=d62 AXIS_D58_OUTPUT="$RUNNER_TEMP/d63-d62-before.json" node "$script")
+          git fetch --no-tags --depth=1 origin 9ae35dcc1b4508941b42e7584d9f8cc194e95ba1
+          git worktree add --detach "$RUNNER_TEMP/axis-d64-d63" 9ae35dcc1b4508941b42e7584d9f8cc194e95ba1
+          test "$(git -C "$RUNNER_TEMP/axis-d64-d63" rev-parse HEAD^{tree})" = e4c09a150599df0fa028d510c31e515ce5797ca4
+          npm --prefix "$RUNNER_TEMP/axis-d64-d63/client" ci --no-audit --no-fund
+          npm --prefix "$RUNNER_TEMP/axis-d64-d63/server" ci --no-audit --no-fund
+          npm --prefix "$RUNNER_TEMP/axis-d64-d63/client" run build
+          npm --prefix "$RUNNER_TEMP/axis-d64-d63/server" run build
+          (cd "$RUNNER_TEMP/axis-d64-d63" && AXIS_D61_LABEL_MODE=d64pair AXIS_D58_OUTPUT="$RUNNER_TEMP/d64-pair-d63.json" node "$script")
+          AXIS_D61_LABEL_MODE=d64pair AXIS_D58_OUTPUT="$RUNNER_TEMP/d64-pair-candidate.json" node "$script"
+          node --input-type=module -e 'import assert from "node:assert/strict"; import {readFileSync} from "node:fs";
+            const [old,current]=process.argv.slice(1).map(p=>JSON.parse(readFileSync(p)));
+            assert.equal(old.chromium,current.chromium);
+            for(const report of [old,current]){
+              assert.equal(report.error,undefined);
+              assert.deepEqual([report.d64Pair.controlled.length,report.d64Pair.raw.length],[28,18]);
+            }
+            assert.deepEqual(old.d64Pair,current.d64Pair);' \
+            "$RUNNER_TEMP/d64-pair-d63.json" "$RUNNER_TEMP/d64-pair-candidate.json"
+          xvfb-run -a -s '-screen 0 2200x1100x24' bash -ec '
+            openbox > "$RUNNER_TEMP/d61-openbox.log" 2>&1 &
+            wm=$!
+            trap "kill $wm 2>/dev/null || true" EXIT
+            AXIS_D61_LABEL_MODE=candidate AXIS_D61_NATIVE_ZOOM=1 AXIS_D58_OUTPUT="$RUNNER_TEMP/d61-after.json" node "$GITHUB_WORKSPACE/.github/scripts/d58-browser.mjs"
+          '
+          node --input-type=module -e 'import assert from "node:assert/strict"; import {readFileSync} from "node:fs";
+            const [old,current]=process.argv.slice(1).map(p=>JSON.parse(readFileSync(p)));
+            assert.equal(old.chromium,current.chromium);
+            assert.equal(old.d63Width.length,2); assert.equal(current.d63Width.length,2);
+            const invariant=({kind,opening,preserved,calls,rows})=>({kind,opening,preserved,calls:calls.map(x=>JSON.stringify(x)).sort(),
+              rows:rows.map(({width,label})=>({width,label}))});
+            assert.deepEqual(old.d63Width.map(invariant),current.d63Width.map(invariant));' \
+            "$RUNNER_TEMP/d63-d62-before.json" "$RUNNER_TEMP/d61-after.json"
+      - name: Retain D61 native label evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: d61-compare-native-labels
+          path: |
+            ${{ runner.temp }}/d61-before.*
+            ${{ runner.temp }}/d63-d62-before.json
+            ${{ runner.temp }}/d64-pair-*.json
+            ${{ runner.temp }}/d61-after.*
+            ${{ runner.temp }}/d61-*.png
+          if-no-files-found: error
+
+      - name: D59 native Draft Full-screen and controlled rendering
+        env:
+          AXIS_BROWSER_MODULE: ${{ runner.temp }}/axis-browser/node_modules/playwright/index.mjs
+          AXIS_D59_FIXTURE: ${{ runner.temp }}/d59-fixture.json
+          AXIS_D59_PARITY: ${{ runner.temp }}/d59-d58.json
+        run: |
+          git fetch --no-tags --depth=1 origin 986738fe154f757a103f9be9df7d8098b97e3746
+          git worktree add --detach "$RUNNER_TEMP/axis-d59-d58" 986738fe154f757a103f9be9df7d8098b97e3746
+          test "$(git -C "$RUNNER_TEMP/axis-d59-d58" rev-parse HEAD^{tree})" = 0b070e90d8b3183f405377d35a57a3f937405195
+          npm --prefix "$RUNNER_TEMP/axis-d59-d58/client" ci --no-audit --no-fund
+          npm --prefix "$RUNNER_TEMP/axis-d59-d58/server" ci --no-audit --no-fund
+          npm --prefix "$RUNNER_TEMP/axis-d59-d58/client" run build
+          npm --prefix "$RUNNER_TEMP/axis-d59-d58/server" run build
+          xvfb-run -a -s '-screen 0 1600x1000x24' bash -ec '
+            openbox > "$RUNNER_TEMP/d59-openbox.log" 2>&1 &
+            wm=$!
+            trap "kill $wm 2>/dev/null || true" EXIT
+            script="$GITHUB_WORKSPACE/.github/scripts/d59-browser-fullscreen.mjs"
+            (cd "$RUNNER_TEMP/axis-d59-d58" && AXIS_D59_BASELINE=1 AXIS_D59_OUTPUT="$AXIS_D59_PARITY" node "$script")
+            AXIS_D59_OUTPUT="$RUNNER_TEMP/d59-candidate.json" node "$script"
+          '
+      - name: Retain D59 browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: d59-draft-native-fullscreen-browser
+          path: |
+            ${{ runner.temp }}/d59-candidate.json
+            ${{ runner.temp }}/d59-d58.json
+            ${{ runner.temp }}/d59-openbox.log
+          if-no-files-found: error
+      - name: D60 History All day disclosures, D59 parity and native zoom
+        env:
+          AXIS_BROWSER_MODULE: ${{ runner.temp }}/axis-browser/node_modules/playwright/index.mjs
+          AXIS_D60_FIXTURE: ${{ runner.temp }}/d60-fixture.json
+          AXIS_D60_PARITY: ${{ runner.temp }}/d60-d59.json
+        run: |
+          git fetch --no-tags --depth=1 origin 0805783f079f6a34290bdf8e313745fecaa90991
+          git worktree add --detach "$RUNNER_TEMP/axis-d60-d59" 0805783f079f6a34290bdf8e313745fecaa90991
+          test "$(git -C "$RUNNER_TEMP/axis-d60-d59" rev-parse HEAD^{tree})" = d0c9cf180e3bee80defc10f1357e625ecc96892d
+          for package in client server; do
+            cmp "$package/package-lock.json" "$RUNNER_TEMP/axis-d60-d59/$package/package-lock.json"
+            npm --prefix "$RUNNER_TEMP/axis-d60-d59/$package" ci --no-audit --no-fund
+            npm --prefix "$RUNNER_TEMP/axis-d60-d59/$package" run build
+          done
+          xvfb-run -a -s '-screen 0 1600x1000x24' bash -ec '
+            openbox > "$RUNNER_TEMP/d60-openbox.log" 2>&1 &
+            wm=$!
+            trap "kill $wm 2>/dev/null || true" EXIT
+            script="$GITHUB_WORKSPACE/.github/scripts/d60-browser-history-checkpoints.mjs"
+            (cd "$RUNNER_TEMP/axis-d60-d59" && AXIS_D60_BASELINE=1 AXIS_D60_OUTPUT="$AXIS_D60_PARITY" node "$script")
+            AXIS_D60_OUTPUT="$RUNNER_TEMP/d60-candidate.json" node "$script"
+          '
+      - name: Retain D60 browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: d60-history-checkpoint-days-browser
+          path: |
+            ${{ runner.temp }}/d60-candidate.json
+            ${{ runner.temp }}/d60-d59.json
+            ${{ runner.temp }}/d60-openbox.log
+            ${{ runner.temp }}/d60-native-*.png
+          if-no-files-found: error
+      - name: Install pinned D55 Chromium headless shell
+        run: '"$RUNNER_TEMP/axis-browser/node_modules/.bin/playwright" install chromium --only-shell'
+      - name: D55 Chromium protocol composition and Snapshot admission
+        env:
+          AXIS_BROWSER_MODULE: ${{ runner.temp }}/axis-browser/node_modules/playwright/index.mjs
+          AXIS_BROWSER_EXECUTABLE: ''
+          AXIS_D55_CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: node .github/scripts/d55-browser.mjs
+      - name: Build exact D54 for D55 settled parity
+        run: |
+          git fetch --no-tags --depth=1 origin fcccac16c5333609928c2dcc483b07ec9b20c421
+          git worktree add --detach "$RUNNER_TEMP/axis-d55-base" fcccac16c5333609928c2dcc483b07ec9b20c421
+          test "$(git -C "$RUNNER_TEMP/axis-d55-base" rev-parse HEAD^{tree})" = a373d3e8f57625d6b5f1fc4b57e27625ff12a2d2
+          cmp client/package-lock.json "$RUNNER_TEMP/axis-d55-base/client/package-lock.json"
+          cmp server/package-lock.json "$RUNNER_TEMP/axis-d55-base/server/package-lock.json"
+          npm --prefix "$RUNNER_TEMP/axis-d55-base/client" ci --no-audit --no-fund
+          npm --prefix "$RUNNER_TEMP/axis-d55-base/server" ci --no-audit --no-fund
+          VITE_AXIS_USER=usr_alice npm --prefix "$RUNNER_TEMP/axis-d55-base/client" run build
+          npm --prefix "$RUNNER_TEMP/axis-d55-base/server" run build
+      - name: Compare D55 settled behavior against D54
+        env:
+          AXIS_BROWSER_MODULE: ${{ runner.temp }}/axis-browser/node_modules/playwright/index.mjs
+          AXIS_BROWSER_EXECUTABLE: ''
+          AXIS_D55_CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          script="$GITHUB_WORKSPACE/.github/scripts/d55-settled-parity.mjs"
+          AXIS_D55_OUTPUT="$RUNNER_TEMP/d55-candidate.json" node "$script"
+          (cd "$RUNNER_TEMP/axis-d55-base" && AXIS_D55_OUTPUT="$RUNNER_TEMP/d55-d54.json" node "$script")
+          node --test .github/scripts/d55-d59-settled-compare.test.mjs
+          node .github/scripts/d55-d59-settled-compare.mjs "$RUNNER_TEMP/d55-d54.json" "$RUNNER_TEMP/d55-candidate.json" > "$RUNNER_TEMP/d55-d59-accounting.json"
+      - name: Retain D55 browser protocol evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: d55-browser-protocol-evidence
+          path: |
+            ${{ runner.temp }}/axis-d55-native-composition.json
+            ${{ runner.temp }}/d55-d54.json
+            ${{ runner.temp }}/d55-candidate.json
+            ${{ runner.temp }}/d55-d59-accounting.json
+          if-no-files-found: ignore
 
       - name: D15 computed History lifecycle acceptance
         env:

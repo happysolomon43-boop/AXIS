@@ -180,6 +180,7 @@ test("single whole paragraph COPY preserves source, and Undo/Redo carries the ne
     expect(data.getData("text/html")).not.toContain(O);
     expect(ui.changed).not.toHaveBeenCalled();
     expect(docToEditorDocument(v.state.doc)).toEqual(D0);
+    data.setData("text/html","<p><strong>Different pasted markup.</strong></p>");
     select(v,end(v,3));expect(gesture(v,"paste",data).defaultPrevented).toBe(true);
     const proof={kind:"copy",old_id:O,new_id:Q};
     expect(docToEditorDocument(v.state.doc)).toEqual([...D0,{kind:"paragraph",text:"River.",paragraph_id:Q}]);
@@ -204,5 +205,75 @@ test.each(["changed bytes","plain override","source edited","new mount"])("copy 
     if(mode==="plain override")fireEvent.keyDown(ui.view.dom,{key:"V",code:"KeyV",ctrlKey:true,shiftKey:true});
     select(ui.view,end(ui.view,3));gesture(ui.view,"paste",data);
     expect(ui.read().every(r=>r.kind!=="copy")).toBe(true);
+  }finally{ui.unmount();mint.mockRestore();}
+});
+
+function observeAxisCopy(view:EditorView){
+  const handlers=view.props.handleDOMEvents;
+  const copy=handlers?.copy;
+  if(!copy)throw Error("Expected the mounted Draft Copy handler");
+  let last:{handled:boolean|void;prevented:boolean;postedPlain:string;postedTicket:string}|undefined;
+  act(()=>view.setProps({handleDOMEvents:{...handlers,copy(owner,event){
+    const handled=copy(owner,event);
+    const postedPlain=ClipboardDouble.prototype.getData.call(event.clipboardData,"text/plain");
+    const postedTicket=ClipboardDouble.prototype.getData.call(event.clipboardData,COPY_MIME);
+    last={handled,prevented:event.defaultPrevented,postedPlain,postedTicket};
+    return handled;
+  }}}));
+  return ()=>{
+    if(!last)throw Error("The mounted Draft Copy handler did not observe the event");
+    return last;
+  };
+}
+
+test.each(["empty","changed","throws"] as const)("native Copy fallback when same-event HTML readback is %s",mode=>{
+  const mint=vi.spyOn(crypto,"randomUUID").mockReturnValue(T);
+  const ui=direct(),v=ui.view;
+  try {
+    const observe=observeAxisCopy(v);
+    const data=new class extends ClipboardDouble {
+      override getData(type:string){
+        if(type==="text/html"){
+          if(mode==="throws")throw Error("same event readback unavailable");
+          return mode==="empty"?"":"<p>Different.</p>";
+        }
+        return super.getData(type);
+      }
+    };
+    select(v,start(v,1),end(v,1));const prior=v.state;
+    gesture(v,"copy",data);
+    // Check immediately after Axis. ProseMirror's later ordinary handler may prevent native default.
+    const attempt=observe();
+    expect(attempt).toEqual({handled:false,prevented:false,postedPlain:"River.",postedTicket:"axis-copy-v1:"+T});
+    expect(v.state).toBe(prior);expect(ui.read()).toEqual(L0);
+    expect(ui.changed).not.toHaveBeenCalled();expect(ui.allocate).not.toHaveBeenCalled();
+    expect(ui.failed).not.toHaveBeenCalled();
+    const offered=new ClipboardDouble();
+    offered.setData("text/plain",attempt.postedPlain);
+    offered.setData(COPY_MIME,attempt.postedTicket);
+    select(v,end(v,3));gesture(v,"paste",offered);
+    expect(ui.read()).toEqual(L0);
+    expect(docToEditorDocument(v.state.doc)[1]).toEqual(D0[1]);
+  }finally{ui.unmount();mint.mockRestore();}
+});
+
+test("an unsuccessful second Copy does not retain the previous Copy episode",()=>{
+  const mint=vi.spyOn(crypto,"randomUUID").mockReturnValueOnce(T).mockReturnValue(T2);
+  const ui=direct(),v=ui.view;
+  try {
+    const observe=observeAxisCopy(v);
+    const old=new ClipboardDouble();
+    select(v,start(v,1),end(v,1));
+    expect(gesture(v,"copy",old).defaultPrevented).toBe(true);
+    expect(observe().handled).toBe(true);
+    const next=new class extends ClipboardDouble {
+      override getData(type:string){return type==="text/html"?"<p>Different.</p>":super.getData(type);}
+    };
+    select(v,start(v,2),end(v,2));
+    gesture(v,"copy",next);
+    expect(observe()).toEqual({handled:false,prevented:false,postedPlain:"Mere.",postedTicket:"axis-copy-v1:"+T2});
+    select(v,end(v,3));gesture(v,"paste",old);
+    expect(ui.read()).toEqual(L0);
+    expect(docToEditorDocument(v.state.doc)[1]).toEqual(D0[1]);
   }finally{ui.unmount();mint.mockRestore();}
 });

@@ -10,6 +10,8 @@ import type { ChapterHistory, HistoryItem, NamedSnapshot, VersionText, SnapshotL
 import { ApiError } from "../api/http";
 import { integer, object, validVersionSource, versionId } from "../api/validation";
 import { copy } from "../copy";
+import { ChevronGlyph } from "../glyphs";
+import { checkpointDays } from "./checkpointDays";
 import type { CompareChoice } from "./ComparePage";
 import { chooseComparePair, chooseCompareHeadPair } from "./comparePair";
 import { formatVersionDate, previewBlocks, sourceWord, wordsLabel } from "./historyFormat";
@@ -108,7 +110,8 @@ type LabelAttempt = { id:string; original:NamedSnapshot; body:SnapshotLabelActio
 type Undo = { original:NamedSnapshot; marker:SnapshotLifecycle };
 type LabelUI = {phase:"idle"|"mutating"|"checking"|"unconfirmed"; status:string; failure:string; attempt:LabelAttempt|null; undo:Undo|null};
 const initialLabel:LabelUI={phase:"idle",status:"",failure:"",attempt:null,undo:null};
-const sameSnapshot=(a:NamedSnapshot|null,b:NamedSnapshot)=>!!a&&a.name===b.name&&a.l_seq===b.l_seq&&a.created_at===b.created_at&&a.chapter_id===b.chapter_id&&a.version_id===b.version_id;
+type SnapshotNameIntent = Pick<NamedSnapshot, "chapter_id" | "version_id" | "l_seq" | "name" | "created_at">;
+const sameSnapshot=(a:NamedSnapshot|null,b:SnapshotNameIntent)=>!!a&&a.name===b.name&&a.l_seq===b.l_seq&&a.created_at===b.created_at&&a.chapter_id===b.chapter_id&&a.version_id===b.version_id;
 function usableMarker(item:HistoryItem):SnapshotLifecycle|null {
   return validSnapshotLifecycle(item.snapshot_lifecycle) && typeof item.can_name_snapshot==="boolean" &&
     (item.snapshot===null || (savedSnapshot(item)!==null && item.can_name_snapshot===false)) ? item.snapshot_lifecycle:null;
@@ -149,7 +152,7 @@ function VersionDetail({ selection, onRetry, actions, item }: { selection: Selec
   );
 }
 
-function VersionEntry({ item, timeZone, inBook, selection, onOpen, onRetry, actions, namingAction }: {
+function VersionEntry({ item, timeZone, inBook, selection, onOpen, onRetry, actions, namingAction, nameSettling, memberId, folded }: {
   item: HistoryItem;
   timeZone?: string;
   inBook: boolean;
@@ -158,16 +161,19 @@ function VersionEntry({ item, timeZone, inBook, selection, onOpen, onRetry, acti
   onRetry: (id: string) => void;
   actions?: ReactNode;
   namingAction?: ReactNode;
+  nameSettling: boolean;
+  memberId?: string;
+  folded?: boolean;
 }) {
   const button = useRef<HTMLButtonElement>(null);
-  const date = formatVersionDate(item.at, timeZone);
+  const date = typeof item.at === "string" ? formatVersionDate(item.at, timeZone) : "";
   const source = sourceWord(item.source);
   const isCheckpoint = item.source === "checkpoint";
   const words = wordsLabel(item.word_count);
   const mark = inBook ? copy["history.inBook"] : "";
   const label = [date, source, words, mark].filter(Boolean).join(", ");
   return (
-    <li className="ax-history__version" data-part="version" data-version-id={item.id}>
+    <li id={memberId} hidden={folded || undefined} className="ax-history__version" data-part="version" data-version-id={item.id}>
       <button ref={button} type="button" className="ax-history__open" data-part="version-open" aria-expanded={selection !== null}
         aria-label={label} onClick={(event) => {
           event.currentTarget.focus();
@@ -179,7 +185,7 @@ function VersionEntry({ item, timeZone, inBook, selection, onOpen, onRetry, acti
         {inBook && <span className="ax-history__in-book" data-part="in-book">{mark}</span>}
         {selection !== null && <span className="ax-history__underline" data-part="version-underline" aria-hidden="true" />}
       </button>
-      {savedSnapshot(item) && <div className="ax-history__snapshot-name" data-part="snapshot-name">
+      {savedSnapshot(item) && <div className="ax-history__snapshot-name" data-part="snapshot-name" data-name-settle={nameSettling ? "true" : undefined}>
         <span className="ax-history__snapshot-key" aria-hidden="true">{isCheckpoint ? "A" : "S"}</span>
         <div><p className="ax-history__snapshot-source">{copy[isCheckpoint ? "history.snapshot.automaticSource" : "history.snapshot.namedSource"]}</p>
           <bdi className="ax-history__snapshot-label">{savedSnapshot(item)!.name}</bdi></div>
@@ -237,6 +243,7 @@ function MountedHistory({ chapterId, seriesId, refreshToken = 0, timeZone, locke
   const [naming, setNaming] = useState<Naming | null>(null);
   const namingRef = useRef<Naming | null>(null);
   const [nameStatus, setNameStatus] = useState("");
+  const [nameSettle, setNameSettle] = useState<SnapshotNameIntent | null>(null);
   const formId = useId();
   const reasonGroup = useId();
   const form = useRef<HTMLFormElement>(null);
@@ -307,6 +314,7 @@ function MountedHistory({ chapterId, seriesId, refreshToken = 0, timeZone, locke
   }
   function finishLabel(a:LabelAttempt,reply:SnapshotLabelResult,history?:ChapterHistory) {
     if(!live.current||labelRef.current.attempt!==a)return;
+    setNameSettle(previous => previous?.chapter_id === reply.chapter_id && previous.version_id === reply.version_id ? null : previous);
     const removed=a.body.action==="remove";
     rememberFocus(removed?"snapshot-remove-undo":"version-open",removed?undefined:a.id);
     if(history)setHistory(history);else patchLabel(reply);
@@ -525,6 +533,7 @@ function MountedHistory({ chapterId, seriesId, refreshToken = 0, timeZone, locke
     if (!live.current || labelBlocked() || operation.current || namingRef.current?.phase === "pending" || namingRef.current?.phase === "settled"
       || item.chapter_id !== initialChapter || list.state !== "ready"
       || !list.history.versions.some(row => row.id === item.id && row.chapter_id === initialChapter && row.l_seq === item.l_seq && eligible(row))) return;
+    setNameSettle(null);
     opener.current = button;
     focusNext.current = { kind: "input" };
     setNameStatus("");
@@ -559,6 +568,8 @@ function MountedHistory({ chapterId, seriesId, refreshToken = 0, timeZone, locke
       if (saved && saved.l_seq === target.cut) {
         if (form.current?.contains(document.activeElement)) focusNext.current = { kind: "row", id: target.id };
         mergeSnapshot(saved);
+        const { chapter_id, version_id, l_seq, name, created_at } = saved;
+        setNameSettle({ chapter_id, version_id, l_seq, name, created_at });
         if (labelRef.current.undo?.original.version_id === target.id) {
           rememberFocus("version-open", target.id);
           changeLabel({...labelRef.current, undo:null});
@@ -619,6 +630,62 @@ function MountedHistory({ chapterId, seriesId, refreshToken = 0, timeZone, locke
     ? freezeCompareCatalogue(initialChapter, catalogueRows) : null, [initialChapter, hasCompare, catalogueRows]);
   const visible = catalogueRows?.map((item, index) => ({ item, index }))
     .filter(({ item }) => filter === "all" || !!savedSnapshot(item)) ?? [];
+  // Only the first occurrence of an id is rendered; use the same effective projection for the cue.
+  const nameSettleHost = nameSettle ? visible.find(({ item }) => item.id === nameSettle.version_id)?.item : undefined;
+  const settledItem = nameSettle && nameSettleHost && sameSnapshot(savedSnapshot(nameSettleHost), nameSettle) ? nameSettleHost : null;
+  useLayoutEffect(() => {
+    if (list.state === "ready" && nameSettle && !settledItem) setNameSettle(null);
+  }, [list.state, nameSettle, settledItem]);
+  const dayIdPrefix = useId();
+  // The accepted list requires a string, not the canonical version-ID syntax.
+  // Escape UTF-16 code units outside the safe set, including the escape marker.
+  const dayMemberId = (id: string) => dayIdPrefix + "-" + id.replace(/[^a-zA-Z0-9_-]/g,
+    unit => "%" + unit.charCodeAt(0).toString(16).padStart(4, "0"));
+  const dayGroups = checkpointDays(catalogueRows ?? [], timeZone);
+  const dayByFirstIndex = new Map(dayGroups.map(day => [day.firstIndex, day] as const));
+  const dayByVersion = new Map(dayGroups.flatMap(day => day.members.map(member => [member.id, day.key] as const)));
+  const projection = JSON.stringify(dayGroups);
+  const [disclosure, setDisclosure] = useState(() => ({
+    projection: "", filter, byVersion: new Map<string, string>(), expanded: new Set<string>(),
+  }));
+  const dayFocus = useRef<{ node: HTMLElement; day?: string; version?: string } | null>(null);
+  let expandedDays = disclosure.expanded;
+  if (filter !== disclosure.filter || projection !== disclosure.projection) {
+    const keys = new Set(dayGroups.map(day => day.key));
+    expandedDays = new Set([...expandedDays].filter(key => keys.has(key)));
+    if (filter === "all") {
+      const focused = dayFocus.current;
+      const focusedVersion = focused?.node === root.current?.ownerDocument.activeElement ? focused?.version : undefined;
+      for (const id of [selection?.id, restore?.attempt.id, labelUI.attempt?.original.version_id, naming?.id, focusedVersion]) {
+        if (id === undefined) continue;
+        const nextDay = dayByVersion.get(id);
+        if (nextDay && (disclosure.filter === "named" || disclosure.byVersion.get(id) !== nextDay)) expandedDays.add(nextDay);
+      }
+    }
+    setDisclosure({ projection, filter, byVersion: dayByVersion, expanded: expandedDays });
+  }
+  useLayoutEffect(() => {
+    const previous = dayFocus.current;
+    const section = root.current;
+    if (!previous || !section) return;
+    const doc = section.ownerDocument;
+    if (previous.node.isConnected && !previous.node.closest("[hidden]")) {
+      if (doc.activeElement !== previous.node) dayFocus.current = null;
+      else if (previous.version !== undefined) {
+        // A retained node does not fire focus again when its day changes.
+        const day = filter === "all" ? dayByVersion.get(previous.version) : undefined;
+        dayFocus.current = day ? { ...previous, day } : null;
+      }
+      return;
+    }
+    dayFocus.current = null;
+    if (doc.activeElement !== doc.body && doc.activeElement !== previous.node) return;
+    const survivingDay = (previous.version === undefined ? undefined : dayByVersion.get(previous.version)) ?? previous.day;
+    const dayButton = [...section.querySelectorAll<HTMLButtonElement>('[data-part="checkpoint-day"]')]
+      .find(button => button.dataset.dayKey === survivingDay);
+    (dayButton ?? section.querySelector<HTMLElement>('[data-part="snapshot-' + filter + '"]') ?? section).focus();
+  });
+
   const displayedVersions = new Set<string>();
   const comparePair = selection?.state === "ready" && compareChoices
     ? chooseComparePair(compareChoices.map(choice => choice.id), selection.id) : null;
@@ -652,8 +719,26 @@ function MountedHistory({ chapterId, seriesId, refreshToken = 0, timeZone, locke
       reasonGroup={reasonGroup} reason={historyReason("open",inert,reasonState)}
       onClick={event => openNaming(item, event.currentTarget)}><span>{copy["history.snapshot.action"]}</span></HistoryReasonButton>;
   }
+  function toggleDay(key: string) {
+    const isOpen = expandedDays.has(key);
+    if (isOpen && (operation.current || labelBlocked() || namingRef.current)) return;
+    if (isOpen) setSelection(current => current && dayByVersion.get(current.id) === key ? null : current);
+    setDisclosure(previous => {
+      const expanded = new Set(previous.expanded);
+      if (isOpen) expanded.delete(key);
+      else expanded.add(key);
+      return { ...previous, expanded };
+    });
+  }
   return (
-    <section ref={root} className="ax-history" data-surface="history" data-state={list.state} data-snapshot-lifecycle={labelUI.phase} tabIndex={-1}>
+    <section ref={root} onFocusCapture={event => {
+      const node = event.target;
+      if (!(node instanceof HTMLElement)) return;
+      const version = node.closest<HTMLElement>('[data-part="version"]')?.dataset.versionId;
+      const day = node.closest<HTMLElement>('[data-part="checkpoint-day"]')?.dataset.dayKey ??
+        (version !== undefined && filter === "all" ? dayByVersion.get(version) : undefined);
+      dayFocus.current = day ? { node, day, version } : null;
+    }} className="ax-history" data-surface="history" data-state={list.state} data-snapshot-lifecycle={labelUI.phase} tabIndex={-1}>
       {list.state === "loading" && <p className="ax-history__reading" data-part="reading" role="status">{copy["history.reading"]}<span className="ax-reading-rule" data-part="reading-rule" aria-hidden="true" /></p>}
       {list.state === "failed" && <>
         <p className="ax-history__note" data-part="read-failure" role="status">{copy["history.readFailed"]}</p>
@@ -677,7 +762,7 @@ function MountedHistory({ chapterId, seriesId, refreshToken = 0, timeZone, locke
         </>}
         <div role="group" aria-label={copy["history.snapshot.filter"]} data-part="snapshot-filter" className="ax-history__snapshot-filter">
           {(["named", "all"] as const).map(value => <button key={value} type="button" data-part={value === "named" ? "snapshot-named" : "snapshot-all"}
-            className="ax-history__snapshot-filter-button" aria-pressed={filter === value} onClick={() => setFilter(value)}>
+            className="ax-history__snapshot-filter-button" aria-pressed={filter === value} onClick={() => { if (value !== filter) { setNameSettle(null); setFilter(value); } }}>
             {copy[value === "named" ? "history.snapshot.named" : "history.snapshot.all"]}
             {filter === value && <span className="ax-history__snapshot-underline" aria-hidden="true" />}
           </button>)}
@@ -724,12 +809,32 @@ function MountedHistory({ chapterId, seriesId, refreshToken = 0, timeZone, locke
               {newest && eligible(newest) && nameAction(newest)}
             </div> : <p className="ax-history__empty" data-part="empty">{copy["history.empty"]}</p>
           : <ul className="ax-history__list" data-part="version-list">
-            {visible.map(({ item, index }) => {
-              if (displayedVersions.has(item.id)) return null;
+            {visible.flatMap(({ item, index }) => {
+              if (displayedVersions.has(item.id)) return [];
               displayedVersions.add(item.id);
               const selected = selection?.id === item.id ? selection : null;
               const restoring = restore?.state === "restoring" && restore.attempt.id === item.id;
-              return <VersionEntry key={item.id} item={item}
+              const day = filter === "all" ? dayByVersion.get(item.id) : undefined;
+              const group = day ? dayByFirstIndex.get(index) : undefined;
+              const opened = day !== undefined && expandedDays.has(day);
+              const disclosureRow = group &&
+                <li key={"day:" + group.key} className="ax-history__checkpoint-day">
+                  <button type="button" className="ax-history__checkpoint-day-toggle" data-part="checkpoint-day"
+                    data-day-key={group.key} aria-expanded={opened}
+                    aria-controls={group.members.map(member => dayMemberId(member.id)).join(" ")}
+                    aria-disabled={opened && lifecycleInert || undefined}
+                    onClick={event => { event.currentTarget.focus(); toggleDay(group.key); }}>
+                    <span className="ax-history__checkpoint-day-glyph" aria-hidden="true">
+                      {opened ? <ChevronGlyph direction="down" /> : <>
+                        <span className="ax-history__checkpoint-day-ltr"><ChevronGlyph direction="right" /></span>
+                        <span className="ax-history__checkpoint-day-rtl"><ChevronGlyph direction="left" /></span>
+                      </>}
+                    </span>
+                    <span className="ax-history__checkpoint-day-label">{copy["history.checkpointDay"](group.label, group.members.length)}</span>
+                  </button>
+                </li>;
+              return [disclosureRow, <VersionEntry key={item.id} item={item} nameSettling={settledItem === item}
+                memberId={day ? dayMemberId(item.id) : undefined} folded={day !== undefined && !opened}
                 timeZone={timeZone} inBook={item.id === list.history.active_version_id}
                 selection={selected} namingAction={eligible(item) ? nameAction(item) : undefined} onOpen={toggleVersion} onRetry={(id) => { void readVersion(id); }}
                 actions={(onCompare || onCompareHead || index !== 0 || (savedSnapshot(item)&&usableMarker(item))) && selected?.state === "ready" &&
@@ -743,7 +848,7 @@ function MountedHistory({ chapterId, seriesId, refreshToken = 0, timeZone, locke
                     {onCompareHead && <CompareAction head enabled={compareHeadEnabled} launch={() => launchCompareHead(item.id)} />}
                     {index !== 0 && locked && <p className="ax-history__note" data-part="restore-blocked" role="status">{copy["history.restoreBlocked"]}</p>}
                     {savedSnapshot(item)&&usableMarker(item)&&labelButton("snapshot-remove",copy["history.snapshotLifecycle.remove"],lifecycleInert,()=>removeLabel(item))}
-                  </div>} />;
+                  </div>} />];
             })}
           </ul>}
       </>}

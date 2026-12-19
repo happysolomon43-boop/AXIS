@@ -48,7 +48,7 @@ test("AC2 exposes exact text and the empty description only when both sides sett
     { method: "GET", path: textPath(v3), reply: () => b.promise },
   ]);
   mount();
-  expect(screen.getByRole("status")).toHaveTextContent("Diffing at ledger 43");
+  expect(screen.getByRole("status")).toHaveTextContent("Comparing versions…");
   expect(screen.queryAllByRole("region")).toHaveLength(0);
   await act(async () => a.resolve(ok(text(v1))));
   expect(screen.queryAllByRole("region")).toHaveLength(0);
