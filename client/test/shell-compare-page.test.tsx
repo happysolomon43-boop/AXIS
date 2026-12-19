@@ -190,6 +190,8 @@ test("AXB-0488 uses the neutral name when the admitted chapter has no title", as
   fireEvent.click(await compareEntry(container));
   const back = await screen.findByRole("button", { name: "Back to text" });
   expect(back.textContent).toBe("Back to text");
+  expect(back).toHaveAttribute("aria-label", "Back to text");
+  expect(back.parentElement?.querySelector('[data-part="compare-back-context"]')).toBeNull();
 });
 
 test("AXB-0499 retired A cannot move or focus either Draft; B recovers its own opening selection", async () => {
@@ -299,6 +301,9 @@ test("AXB-0487 captures the named place at admission, not the subsequent live se
   act(() => view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, pos))));
   fireEvent.click(await compareEntry(container));
   const back = await screen.findByRole("button",{name:"Back to River Gate, paragraph 14"});
+  expect(back).toHaveAttribute("aria-label", "Back to River Gate, paragraph 14");
+  expect(back.nextElementSibling).toHaveTextContent(/^River Gate$/);
+  expect(back.nextElementSibling).toHaveAttribute("aria-hidden", "true");
   act(() => view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 2))));
   await screen.findByRole("region", { name: "Text A" });
   const versionA = screen.getByLabelText("Version A");

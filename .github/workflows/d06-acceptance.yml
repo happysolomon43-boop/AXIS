@@ -242,12 +242,28 @@ jobs:
           npm --prefix "$RUNNER_TEMP/axis-d61-before/server" run build
           script="$GITHUB_WORKSPACE/.github/scripts/d58-browser.mjs"
           (cd "$RUNNER_TEMP/axis-d61-before" && AXIS_D61_LABEL_MODE=predecessor AXIS_D58_OUTPUT="$RUNNER_TEMP/d61-before.json" node "$script")
+          git fetch --no-tags --depth=1 origin 0d1f13a8a2cd35dadd6e623716184a76400d1032
+          git worktree add --detach "$RUNNER_TEMP/axis-d63-d62" 0d1f13a8a2cd35dadd6e623716184a76400d1032
+          test "$(git -C "$RUNNER_TEMP/axis-d63-d62" rev-parse HEAD^{tree})" = 652bc46a6c48fdae2c6bcb7ea0f292f3928bc581
+          npm --prefix "$RUNNER_TEMP/axis-d63-d62/client" ci --no-audit --no-fund
+          npm --prefix "$RUNNER_TEMP/axis-d63-d62/server" ci --no-audit --no-fund
+          npm --prefix "$RUNNER_TEMP/axis-d63-d62/client" run build
+          npm --prefix "$RUNNER_TEMP/axis-d63-d62/server" run build
+          (cd "$RUNNER_TEMP/axis-d63-d62" && AXIS_D61_LABEL_MODE=d62 AXIS_D58_OUTPUT="$RUNNER_TEMP/d63-d62-before.json" node "$script")
           xvfb-run -a -s '-screen 0 1600x1000x24' bash -ec '
             openbox > "$RUNNER_TEMP/d61-openbox.log" 2>&1 &
             wm=$!
             trap "kill $wm 2>/dev/null || true" EXIT
             AXIS_D61_LABEL_MODE=candidate AXIS_D61_NATIVE_ZOOM=1 AXIS_D58_OUTPUT="$RUNNER_TEMP/d61-after.json" node "$GITHUB_WORKSPACE/.github/scripts/d58-browser.mjs"
           '
+          node --input-type=module -e 'import assert from "node:assert/strict"; import {readFileSync} from "node:fs";
+            const [old,current]=process.argv.slice(1).map(p=>JSON.parse(readFileSync(p)));
+            assert.equal(old.chromium,current.chromium);
+            assert.equal(old.d63Width.length,2); assert.equal(current.d63Width.length,2);
+            const invariant=({kind,opening,preserved,calls,rows})=>({kind,opening,preserved,calls:calls.map(x=>JSON.stringify(x)).sort(),
+              rows:rows.map(({width,label})=>({width,label}))});
+            assert.deepEqual(old.d63Width.map(invariant),current.d63Width.map(invariant));' \
+            "$RUNNER_TEMP/d63-d62-before.json" "$RUNNER_TEMP/d61-after.json"
       - name: Retain D61 native label evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -255,6 +271,7 @@ jobs:
           name: d61-compare-native-labels
           path: |
             ${{ runner.temp }}/d61-before.*
+            ${{ runner.temp }}/d63-d62-before.json
             ${{ runner.temp }}/d61-after.*
             ${{ runner.temp }}/d61-*.png
           if-no-files-found: error
