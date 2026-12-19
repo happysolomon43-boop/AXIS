@@ -154,3 +154,44 @@ export async function getOwnedCurrentTextSourcePointers(
   );
   return rows.length === 0 ? null : rows.filter(isChapterPointer);
 }
+
+export type CurrentChapterTextSelection =
+  | { kind: "draft"; base_version_id: string; revision: number }
+  | { kind: "book"; version_id: string };
+
+export async function getOwnedCurrentChapterText(
+  pool: Pool, ownerId: string, seriesId: string, chapterId: string,
+  selection: CurrentChapterTextSelection,
+): Promise<string | null> {
+  if (selection.kind === "draft") {
+    if (!Number.isInteger(selection.revision) || selection.revision < 1 || selection.revision > 2147483647) return null;
+    const { rows } = await pool.query<{ content: string }>(
+      `SELECT d.content AS content
+       FROM chapters c
+       JOIN books b ON b.id = c.book_id
+       JOIN series s ON s.id = b.series_id
+       JOIN chapter_drafts d ON d.chapter_id = c.id AND d.base_version = $4 AND d.revision = $5
+       JOIN chapter_versions v ON v.id = d.base_version AND v.chapter_id = c.id AND v.series_id = s.id
+       WHERE s.id = $1 AND s.owner_id = $2 AND c.id = $3`,
+      [seriesId, ownerId, chapterId, selection.base_version_id, selection.revision],
+    );
+    return rows[0]?.content ?? null;
+  }
+
+  const { rows } = await pool.query<{ content: string }>(
+    `SELECT v.content AS content
+     FROM chapters c
+     JOIN books b ON b.id = c.book_id
+     JOIN series s ON s.id = b.series_id
+     JOIN LATERAL (
+       SELECT a.version_id FROM chapter_active a
+       WHERE a.chapter_id = c.id AND a.series_id = s.id
+       ORDER BY a.since_l DESC LIMIT 1
+     ) active ON TRUE
+     JOIN chapter_versions v ON v.id = active.version_id AND v.id = $4
+       AND v.chapter_id = c.id AND v.series_id = s.id
+     WHERE s.id = $1 AND s.owner_id = $2 AND c.id = $3`,
+    [seriesId, ownerId, chapterId, selection.version_id],
+  );
+  return rows[0]?.content ?? null;
+}
